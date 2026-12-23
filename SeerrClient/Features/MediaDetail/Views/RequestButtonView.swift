@@ -1,57 +1,71 @@
 // RequestButtonView.swift
 // SeerrClient
 //
-// Status-aware request button for media detail screens. Changes label, icon,
-// and color based on the current media availability status. The actual request
-// form is deferred to Week 6 — this button triggers the sheet binding.
+// Liquid Glass status-aware request button with live inline download progress
+// and 1-tap "Watch in Infuse" button when available.
 
 import SwiftUI
 
 // MARK: - RequestButtonView
 
-/// A button whose appearance adapts to the media's current request/availability status.
-///
-/// For TV shows, Pending and Processing states remain actionable so users can
-/// request additional unrequested seasons — matching the Jellyseerr web UI.
 struct RequestButtonView: View {
 
-    /// The media info containing status. Nil means not yet loaded.
     let mediaInfo: MediaInfo?
-    /// Whether this is a TV show (enables "request more seasons" for Pending/Processing states).
     var isTvShow: Bool = false
-    /// Binding to trigger the request sheet.
     @Binding var showRequestSheet: Bool
-    /// Request ID of the active request, if one exists. When set, a "Manage Request"
-    /// navigation link is shown below the main button so users can view or act on it.
     var activeRequestId: Int? = nil
+    var liveDownloads: [DownloadingItem] = []
+
+    private var effectiveDownloads: [DownloadingItem] {
+        let fromInfo = mediaInfo?.activeDownloads ?? []
+        return !liveDownloads.isEmpty ? liveDownloads : fromInfo
+    }
 
     var body: some View {
         let config = buttonConfig(for: mediaInfo?.status)
 
-        VStack(spacing: 10) {
-            Button {
-                if config.isActionable {
-                    showRequestSheet = true
+        AdaptiveGlassGroup(spacing: 10) {
+            VStack(spacing: 10) {
+                if !effectiveDownloads.isEmpty {
+                    InlineDownloadProgressStrip(items: effectiveDownloads)
                 }
-            } label: {
-                Label(config.label, systemImage: config.icon)
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(config.tint)
-            .disabled(!config.isActionable)
-            .accessibilityLabel(config.accessibilityLabel)
 
-            if let requestId = activeRequestId {
-                NavigationLink(value: RequestNavDestination(requestID: requestId)) {
-                    Label("Manage Request", systemImage: "slider.horizontal.3")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                if mediaInfo?.status == 5 {
+                    Button {
+                        NotificationManager.shared.openInfuseApp()
+                    } label: {
+                        Label("Watch in Infuse", systemImage: "play.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                    }
+                    .liquidGlassProminentButton(tint: .green)
+                    .accessibilityLabel("Watch in Infuse")
+                } else {
+                    Button {
+                        if config.isActionable {
+                            showRequestSheet = true
+                        }
+                    } label: {
+                        Label(config.label, systemImage: config.icon)
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                    }
+                    .liquidGlassProminentButton(tint: config.tint)
+                    .disabled(!config.isActionable)
+                    .accessibilityLabel(config.accessibilityLabel)
                 }
-                .buttonStyle(.bordered)
+
+                if let requestId = activeRequestId {
+                    NavigationLink(value: RequestNavDestination(requestID: requestId)) {
+                        Label("Manage Request", systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    }
+                    .liquidGlassSecondaryButton()
+                }
             }
         }
         .padding(.horizontal)
@@ -79,7 +93,7 @@ struct RequestButtonView: View {
         }
 
         switch status {
-        case 5: // Available
+        case 5:
             return ButtonConfig(
                 label: "Available",
                 icon: "checkmark.circle.fill",
@@ -87,7 +101,7 @@ struct RequestButtonView: View {
                 isActionable: false,
                 accessibilityLabel: "Already available"
             )
-        case 2: // Pending
+        case 2:
             if isTvShow {
                 return ButtonConfig(
                     label: "Request More",
@@ -104,7 +118,7 @@ struct RequestButtonView: View {
                 isActionable: false,
                 accessibilityLabel: "Request is pending approval"
             )
-        case 3: // Processing
+        case 3:
             if isTvShow {
                 return ButtonConfig(
                     label: "Request More",
@@ -115,13 +129,13 @@ struct RequestButtonView: View {
                 )
             }
             return ButtonConfig(
-                label: "Requested",
-                icon: "arrow.triangle.2.circlepath",
-                tint: .purple,
+                label: effectiveDownloads.isEmpty ? "Requested" : "Downloading…",
+                icon: effectiveDownloads.isEmpty ? "arrow.triangle.2.circlepath" : "arrow.down.circle.fill",
+                tint: effectiveDownloads.isEmpty ? .purple : .blue,
                 isActionable: false,
                 accessibilityLabel: "Request is being processed"
             )
-        case 4: // Partially Available
+        case 4:
             return ButtonConfig(
                 label: "Request More",
                 icon: "plus.circle.fill",
@@ -129,7 +143,7 @@ struct RequestButtonView: View {
                 isActionable: true,
                 accessibilityLabel: "Partially available. Tap to request remaining."
             )
-        default: // Unknown or 1 (no status)
+        default:
             return ButtonConfig(
                 label: "Request",
                 icon: "plus.circle.fill",

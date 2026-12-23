@@ -1,7 +1,8 @@
 // RequestListView.swift
 // SeerrClient
 //
-// Request tab screen with filters, pagination, and navigation to request detail.
+// Liquid Glass Requests screen with iPhone Duo adaptive 1/2-column grid,
+// glass filter chips, inline live download progress, and pagination.
 
 import SwiftUI
 
@@ -18,13 +19,23 @@ struct RequestListView: View {
     // MARK: - Dependencies
 
     @Environment(AppState.self) private var appState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     // MARK: - State
 
     @State private var viewModel: RequestListViewModel?
 
-    // .processing is omitted — it's a transient server state, not a user-facing filter.
     private let visibleFilters: [RequestFilter] = [.all, .pending, .approved, .declined, .available]
+
+    private var gridColumns: [GridItem] {
+        if horizontalSizeClass == .regular {
+            return [
+                GridItem(.flexible(minimum: 280), spacing: 14),
+                GridItem(.flexible(minimum: 280), spacing: 14)
+            ]
+        }
+        return [GridItem(.flexible())]
+    }
 
     // MARK: - Body
 
@@ -92,57 +103,52 @@ struct RequestListView: View {
                         filteredEmptyState(vm)
                     }
                 } else {
-                    LazyVStack(spacing: 12) {
-                        ForEach(vm.visibleRequests, id: \.id) { request in
-                            let metadata = vm.metadataByRequestID[request.id]
-                            NavigationLink(value: RequestNavDestination(requestID: request.id)) {
-                                RequestCardView(
-                                    request: request,
-                                    title: metadata?.title,
-                                    posterPath: metadata?.posterPath,
-                                    mediaType: metadata?.mediaType
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("requests.card.\(request.id)")
-                            .onAppear { vm.onRequestAppear(request) }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                // Delete — admin or request owner (pending only)
-                                if vm.canDelete(request, currentUserID: appState.currentUser?.id) {
-                                    Button(role: .destructive) {
-                                        vm.deleteRequest(request, currentUserID: appState.currentUser?.id)
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
-                                    }
+                    AdaptiveGlassGroup(spacing: 12) {
+                        LazyVGrid(columns: gridColumns, spacing: 12) {
+                            ForEach(vm.visibleRequests, id: \.id) { request in
+                                let metadata = vm.metadataByRequestID[request.id]
+                                NavigationLink(value: RequestNavDestination(requestID: request.id)) {
+                                    RequestCardView(
+                                        request: request,
+                                        title: metadata?.title,
+                                        posterPath: metadata?.posterPath,
+                                        mediaType: metadata?.mediaType
+                                    )
                                 }
-                            }
-                            .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                                // Approve — admin, pending requests only
-                                if vm.isAdmin && request.status == 1 {
-                                    Button {
-                                        vm.approveRequest(request)
-                                    } label: {
-                                        Label("Approve", systemImage: "checkmark")
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("requests.card.\(request.id)")
+                                .onAppear { vm.onRequestAppear(request) }
+                                .contextMenu {
+                                    if vm.isAdmin && request.status == 1 {
+                                        Button {
+                                            vm.approveRequest(request)
+                                        } label: {
+                                            Label("Approve", systemImage: "checkmark.circle")
+                                        }
                                     }
-                                    .tint(.green)
-                                }
-                                // Decline — admin, pending or approved requests
-                                if vm.isAdmin && (request.status == 1 || request.status == 2) {
-                                    Button {
-                                        vm.declineRequest(request)
-                                    } label: {
-                                        Label("Decline", systemImage: "xmark")
+                                    if vm.isAdmin && (request.status == 1 || request.status == 2) {
+                                        Button {
+                                            vm.declineRequest(request)
+                                        } label: {
+                                            Label("Decline", systemImage: "xmark.circle")
+                                        }
                                     }
-                                    .tint(.orange)
+                                    if vm.canDelete(request, currentUserID: appState.currentUser?.id) {
+                                        Button(role: .destructive) {
+                                            vm.deleteRequest(request, currentUserID: appState.currentUser?.id)
+                                        } label: {
+                                            Label("Delete", systemImage: "trash")
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
 
-                        if vm.isLoadingMore {
-                            ProgressView()
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                        }
+                    if vm.isLoadingMore {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
                     }
                 }
             }
@@ -188,11 +194,14 @@ struct RequestListView: View {
                 mediaSegmentControl(vm)
                 filterRow(vm)
 
-                ForEach(0..<6, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(Color(.systemGray5))
-                        .frame(height: 114)
-                        .overlay { ShimmerView() }
+                LazyVGrid(columns: gridColumns, spacing: 12) {
+                    ForEach(0..<6, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Color(.systemGray5))
+                            .frame(height: 118)
+                            .overlay { ShimmerView() }
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
                 }
             }
             .padding(.horizontal)
@@ -218,7 +227,7 @@ struct RequestListView: View {
                     Button("Try Again") {
                         vm.retry()
                     }
-                    .buttonStyle(.borderedProminent)
+                    .liquidGlassProminentButton()
                 }
             }
             .padding(.horizontal)
@@ -253,17 +262,21 @@ struct RequestListView: View {
     @ViewBuilder
     private func filterRow(_ vm: RequestListViewModel) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(visibleFilters, id: \.self) { filter in
-                    RequestFilterChip(
-                        label: filter.displayName,
-                        isSelected: vm.selectedFilter == filter
-                    ) {
-                        vm.selectFilter(filter)
+            AdaptiveGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(visibleFilters, id: \.self) { filter in
+                        RequestFilterChip(
+                            label: filter.displayName,
+                            isSelected: vm.selectedFilter == filter
+                        ) {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                vm.selectFilter(filter)
+                            }
+                        }
                     }
                 }
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 4)
         }
     }
 
@@ -299,12 +312,14 @@ private struct RequestFilterChip: View {
     var body: some View {
         Button(action: action) {
             Text(label)
-                .font(.callout.weight(.medium))
+                .font(.callout.weight(.semibold))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .background(isSelected ? Color.accentColor : Color(.systemGray5))
                 .foregroundStyle(isSelected ? .white : .primary)
-                .clipShape(Capsule())
+                .liquidGlassPill(
+                    tint: isSelected ? .accentColor : nil,
+                    interactive: true
+                )
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(label) filter")

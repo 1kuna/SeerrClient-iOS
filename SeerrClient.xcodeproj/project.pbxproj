@@ -7,6 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		E7A000000000000000000011 /* DownloadModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A000000000000000000010 /* DownloadModels.swift */; };
+		E7A000000000000000000013 /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A000000000000000000012 /* NotificationManager.swift */; };
+		E7A000000000000000000015 /* DownloadMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A000000000000000000014 /* DownloadMonitor.swift */; };
+		E7A000000000000000000017 /* LiquidGlassDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A000000000000000000016 /* LiquidGlassDesignSystem.swift */; };
+		E7A000000000000000000019 /* DownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A000000000000000000018 /* DownloadsView.swift */; };
+		E7A00000000000000000001B /* PreferencesSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A00000000000000000001A /* PreferencesSections.swift */; };
+		E7A00000000000000000001D /* DownloadModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A00000000000000000001C /* DownloadModelsTests.swift */; };
 		00CD2AC36BEF7ECB7469CBA7 /* RequestButtonView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 006621B1BAB219A3DA268155 /* RequestButtonView.swift */; };
 		04D761CC68BB6CC8A8394348 /* RequestRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 611335D5B4B13E4CCE58A230 /* RequestRepository.swift */; };
 		0D2AAA4FFBC176FD640845F2 /* WatchlistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0008919C3BEB59A2D341CC18 /* WatchlistView.swift */; };
@@ -115,6 +122,13 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		E7A000000000000000000010 /* DownloadModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadModels.swift; sourceTree = "<group>"; };
+		E7A000000000000000000012 /* NotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationManager.swift; sourceTree = "<group>"; };
+		E7A000000000000000000014 /* DownloadMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadMonitor.swift; sourceTree = "<group>"; };
+		E7A000000000000000000016 /* LiquidGlassDesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlassDesignSystem.swift; sourceTree = "<group>"; };
+		E7A000000000000000000018 /* DownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsView.swift; sourceTree = "<group>"; };
+		E7A00000000000000000001A /* PreferencesSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesSections.swift; sourceTree = "<group>"; };
+		E7A00000000000000000001C /* DownloadModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadModelsTests.swift; sourceTree = "<group>"; };
 		0008919C3BEB59A2D341CC18 /* WatchlistView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchlistView.swift; sourceTree = "<group>"; };
 		006621B1BAB219A3DA268155 /* RequestButtonView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestButtonView.swift; sourceTree = "<group>"; };
 		01BAF214E68CE207CB709358 /* StatusBadgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBadgeView.swift; sourceTree = "<group>"; };
@@ -220,6 +234,31 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		E7A000000000000000000001 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				E7A000000000000000000014 /* DownloadMonitor.swift */,
+				E7A000000000000000000012 /* NotificationManager.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		E7A000000000000000000002 /* Downloads */ = {
+			isa = PBXGroup;
+			children = (
+				E7A000000000000000000003 /* Views */,
+			);
+			path = Downloads;
+			sourceTree = "<group>";
+		};
+		E7A000000000000000000003 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				E7A000000000000000000018 /* DownloadsView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
 		004F44999B4462628033354E /* ViewModels */ = {
 			isa = PBXGroup;
 			children = (
@@ -292,6 +331,7 @@
 		2E923D3650FF5155D531868D /* Core */ = {
 			isa = PBXGroup;
 			children = (
+				E7A000000000000000000001 /* Services */,
 				C14B77DC4DAAA329610B5F51 /* Models */,
 				A6630818BF449B532B1A3A95 /* Navigation */,
 				29FA13DAA52BDF7547B1739E /* Networking */,
@@ -319,6 +359,7 @@
 		3382CBACDCC430B31FF6B8B5 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				E7A00000000000000000001C /* DownloadModelsTests.swift */,
 				CC0E8AF893654BCD6C39AC12 /* DiscoverMediaItemTests.swift */,
 				31A65F11D0875344C5E92CB0 /* SeerrModelsTests.swift */,
 				66E1E51275191AF431112E6C /* ServerDetectionResultTests.swift */,
@@ -496,6 +537,7 @@
 		B29B254700932AB71E9ECB63 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				E7A000000000000000000016 /* LiquidGlassDesignSystem.swift */,
 				8B06681BFD58F3624A783EF4 /* ShimmerView.swift */,
 			);
 			path = Views;
@@ -504,6 +546,7 @@
 		B6A0E75702CEE690EB8E95AF /* Features */ = {
 			isa = PBXGroup;
 			children = (
+				E7A000000000000000000002 /* Downloads */,
 				E9C2835CC74C61C871EE206D /* Auth */,
 				4D2B3290AEE4A326F2D9E5F3 /* Discover */,
 				64ED1F29AD48B647809B7C39 /* MediaDetail */,
@@ -518,6 +561,7 @@
 		BB21A7C79B2C15D2677E5988 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				E7A00000000000000000001A /* PreferencesSections.swift */,
 				6EFE9A3868A19863AAB5B71E /* AboutSection.swift */,
 				E64979A476B83BBC55926763 /* AppearanceSection.swift */,
 				9BB8BDD36E7E8BA1633E119B /* ProfileHeaderSection.swift */,
@@ -532,6 +576,7 @@
 		C14B77DC4DAAA329610B5F51 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				E7A000000000000000000010 /* DownloadModels.swift */,
 				CA9E349149C88570515FD1F3 /* SeerrModels.swift */,
 				DBEB581AA47ACD7AC2BF46A2 /* ServerConfiguration.swift */,
 			);
@@ -801,6 +846,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E7A000000000000000000011 /* DownloadModels.swift in Sources */,
+				E7A000000000000000000013 /* NotificationManager.swift in Sources */,
+				E7A000000000000000000015 /* DownloadMonitor.swift in Sources */,
+				E7A000000000000000000017 /* LiquidGlassDesignSystem.swift in Sources */,
+				E7A000000000000000000019 /* DownloadsView.swift in Sources */,
+				E7A00000000000000000001B /* PreferencesSections.swift in Sources */,
 				F5E75B8DCEA4839422965BF1 /* APIEndpoints.swift in Sources */,
 				CA8605D14239CC1AEA63810E /* APIError.swift in Sources */,
 				3A1AD2811B79C6CE0AEEEB54 /* AboutSection.swift in Sources */,
@@ -879,6 +930,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E7A00000000000000000001D /* DownloadModelsTests.swift in Sources */,
 				D2A000000000000000000001 /* AboutContentTests.swift in Sources */,
 				F4A000000000000000000001 /* AppStateNavigationTests.swift in Sources */,
 				C1A000000000000000000001 /* CollectionDetailViewModelTests.swift in Sources */,

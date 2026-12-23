@@ -828,6 +828,36 @@ public struct MediaInfo: Codable, Sendable, Hashable {
     /// Whether the current user has this item on their watchlist.
     /// Present on media detail responses in Seerr 2.x and later.
     public let watchlisted: Bool?
+    /// Active standard download queue entries from Radarr/Sonarr.
+    public let downloadStatus: [DownloadingItem]?
+    /// Active 4K download queue entries from Radarr/Sonarr.
+    public let downloadStatus4k: [DownloadingItem]?
+
+    public init(
+        id: Int?,
+        tmdbId: Int?,
+        tvdbId: Int?,
+        status: Int?,
+        seasons: [MediaInfoSeason]?,
+        requests: [MediaRequest]?,
+        createdAt: String?,
+        updatedAt: String?,
+        watchlisted: Bool?,
+        downloadStatus: [DownloadingItem]? = nil,
+        downloadStatus4k: [DownloadingItem]? = nil
+    ) {
+        self.id = id
+        self.tmdbId = tmdbId
+        self.tvdbId = tvdbId
+        self.status = status
+        self.seasons = seasons
+        self.requests = requests
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.watchlisted = watchlisted
+        self.downloadStatus = downloadStatus
+        self.downloadStatus4k = downloadStatus4k
+    }
 }
 
 /// Per-season availability status within MediaInfo.

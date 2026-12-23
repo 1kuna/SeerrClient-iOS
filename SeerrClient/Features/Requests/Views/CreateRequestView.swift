@@ -1,9 +1,9 @@
 // CreateRequestView.swift
 // SeerrClient
 //
-// Sheet form used to submit a new media request. For TV shows, displays
-// per-season status (available, requested, pending) and only allows
-// requesting unrequested seasons — matching the Jellyseerr web UI behavior.
+// Liquid Glass request sheet with front-and-center resolution/quality preset
+// pills (defaulting to 4K Compact 5-15GB), TV season selection, and live
+// DownloadMonitor + NotificationManager integration.
 
 import SwiftUI
 
@@ -14,6 +14,8 @@ struct CreateRequestView: View {
     // MARK: - Dependencies
 
     @Environment(AppState.self) private var appState
+    @Environment(DownloadMonitor.self) private var downloadMonitor
+    @Environment(RequestPreferencesStore.self) private var preferences
     @Environment(\.dismiss) private var dismiss
 
     // MARK: - Input
@@ -29,7 +31,8 @@ struct CreateRequestView: View {
     // MARK: - State
 
     @State private var repository: RequestRepository?
-    @State private var is4K = false
+    @State private var selectedPreset: QualityResolutionPreset = RequestPreferencesStore.shared.defaultPreset
+    @State private var is4KServerSlot = false
     @State private var allSeasons = true
     @State private var selectedSeasonNumbers = Set<Int>()
     @State private var isSubmitting = false
@@ -37,6 +40,9 @@ struct CreateRequestView: View {
     @State private var submitTask: Task<Void, Never>?
     @State private var qualityProfiles: [ServiceProfile] = []
     @State private var selectedProfileId: Int? = nil
+    @State private var showAdvancedProfiles = false
+
+    private let primaryPresets: [QualityResolutionPreset] = [.fourKCompact, .hd1080p, .fourKFull]
 
     // MARK: - Init
 
@@ -61,74 +67,61 @@ struct CreateRequestView: View {
     // MARK: - Body
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    resolutionPickerCard
 
-            Form {
-                Section("Request Options") {
-                    Toggle("Request in 4K", isOn: $is4K)
+                    if mediaType == .tv {
+                        tvSeasonCard
+                    }
 
-                    if !qualityProfiles.isEmpty {
-                        Picker("Quality Profile", selection: $selectedProfileId) {
-                            Text("Server Default").tag(Optional<Int>.none)
-                            ForEach(qualityProfiles, id: \.id) { profile in
-                                Text(profile.name ?? "Profile \(profile.id ?? 0)")
-                                    .tag(Optional(profile.id))
-                            }
+                    if let errorMessage {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red)
+                            Text(errorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
                         }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .liquidGlassCard(cornerRadius: 14, tint: .red.opacity(0.2))
                     }
-                }
 
-                if mediaType == .tv {
-                    tvSeasonSection
+                    submitButton
                 }
-
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
+                .padding()
+            }
+            .navigationTitle("Request \(mediaType == .movie ? "Movie" : "TV Show")")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
                     }
-                }
-
-                Section {
-                    Button {
-                        submitRequest()
-                    } label: {
-                        if isSubmitting {
-                            HStack {
-                                ProgressView()
-                                Text("Submitting...")
-                            }
-                            .frame(maxWidth: .infinity)
-                        } else {
-                            Text("Submit Request")
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(isSubmitDisabled)
                 }
             }
         }
         .task {
             guard repository == nil else { return }
             guard let client = appState.apiClient else { return }
+            selectedPreset = preferences.defaultPreset
             let repo = RequestRepository(apiClient: client)
             repository = repo
-            // Load quality profiles in background — failure is logged; picker stays hidden on error
             Task {
                 do {
-                    qualityProfiles = try await mediaType == .movie
+                    let profiles = try await mediaType == .movie
                         ? repo.fetchRadarrProfiles()
                         : repo.fetchSonarrProfiles()
+                    qualityProfiles = profiles
+                    applyPreset(selectedPreset, using: profiles)
                 } catch {
                     AppLogger.warning("CreateRequestView: quality profiles fetch failed for \(mediaType.rawValue): \(error)")
                 }
             }
         }
         .onAppear {
-            // If there are already requested seasons, default to individual selection mode
             if mediaType == .tv && !requestableSeasonNumbers.isEmpty && hasAnyRequestedOrAvailableSeasons {
                 allSeasons = false
             }
@@ -138,53 +131,139 @@ struct CreateRequestView: View {
         }
     }
 
-    // MARK: - Header
+    // MARK: - Resolution & Quality Card
 
     @ViewBuilder
-    private var headerBar: some View {
-        HStack {
-            Button("Cancel") {
-                dismiss()
+    private var resolutionPickerCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Resolution & Quality", systemImage: "4k.tv.fill")
+                    .font(.headline)
+                    .symbolRenderingMode(.hierarchical)
+
+                Spacer()
+
+                if let activeName = resolvedProfileName {
+                    Text(activeName)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .liquidGlassPill(tint: .blue.opacity(0.25), interactive: false)
+                }
             }
 
-            Spacer()
+            AdaptiveGlassGroup(spacing: 10) {
+                HStack(spacing: 10) {
+                    ForEach(primaryPresets) { preset in
+                        let isSelected = selectedPreset == preset && !showAdvancedProfiles
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                showAdvancedProfiles = false
+                                selectedPreset = preset
+                                applyPreset(preset, using: qualityProfiles)
+                            }
+                        } label: {
+                            VStack(spacing: 5) {
+                                Image(systemName: preset.systemImage)
+                                    .font(.title3)
+                                Text(preset.shortTitle)
+                                    .font(.caption.weight(.bold))
+                                    .lineLimit(1)
+                                Text(preset.badgeText)
+                                    .font(.caption2)
+                                    .foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .padding(.horizontal, 6)
+                            .foregroundStyle(isSelected ? .white : .primary)
+                            .liquidGlassCard(
+                                cornerRadius: 16,
+                                tint: isSelected ? .blue : nil,
+                                interactive: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
 
-            Text("Create Request")
-                .font(.headline)
+            Text(selectedPreset.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
-            Spacer()
+            if !qualityProfiles.isEmpty {
+                DisclosureGroup("All Server Profiles & Options", isExpanded: $showAdvancedProfiles) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Picker("Quality Profile", selection: $selectedProfileId) {
+                            Text("Server Default").tag(Optional<Int>.none)
+                            ForEach(qualityProfiles, id: \.id) { profile in
+                                Text(profile.name ?? "Profile \(profile.id ?? 0)")
+                                    .tag(Optional(profile.id))
+                            }
+                        }
+                        .pickerStyle(.menu)
 
-            // Keeps title visually centered against the Cancel button.
-            Color.clear.frame(width: 52, height: 1)
+                        Toggle("Use Separate 4K Seerr Slot", isOn: $is4KServerSlot)
+                            .font(.subheadline)
+                    }
+                    .padding(.top, 8)
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            }
         }
-        .padding(.horizontal)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        .padding(16)
+        .liquidGlassCard(cornerRadius: 22)
+    }
+
+    private var resolvedProfileName: String? {
+        if let selectedProfileId,
+           let matched = qualityProfiles.first(where: { $0.id == selectedProfileId })?.name {
+            return matched
+        }
+        return selectedPreset.badgeText
+    }
+
+    private func applyPreset(_ preset: QualityResolutionPreset, using profiles: [ServiceProfile]) {
+        if let match = preset.matchingProfile(in: profiles) {
+            selectedProfileId = match.id
+        } else {
+            selectedProfileId = nil
+        }
+        // Keep standard Seerr slot so requests don't duplicate between HD and 4K slots
+        // unless the user explicitly toggles the separate 4K slot in Advanced Options.
+        is4KServerSlot = false
     }
 
     // MARK: - TV Seasons
 
     @ViewBuilder
-    private var tvSeasonSection: some View {
-        Section("Seasons") {
+    private var tvSeasonCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Seasons", systemImage: "rectangle.stack.fill")
+                .font(.headline)
+                .symbolRenderingMode(.hierarchical)
+
             if requestableSeasonNumbers.isEmpty && hasAnyRequestedOrAvailableSeasons {
                 Text("All seasons have already been requested or are available.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
-                if hasAnyRequestedOrAvailableSeasons {
-                    // Some seasons already requested — show individual selection only
-                    seasonListView
-                } else {
-                    // No seasons requested yet — show All Seasons toggle
+                if !hasAnyRequestedOrAvailableSeasons {
                     Toggle("All Seasons", isOn: $allSeasons)
+                        .font(.subheadline.weight(.medium))
+                }
 
-                    if !allSeasons {
-                        seasonListView
-                    }
+                if hasAnyRequestedOrAvailableSeasons || !allSeasons {
+                    seasonListView
                 }
             }
         }
+        .padding(16)
+        .liquidGlassCard(cornerRadius: 22)
     }
 
     @ViewBuilder
@@ -194,9 +273,9 @@ struct CreateRequestView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } else {
-            ForEach(availableSeasonNumbers, id: \.self) { (seasonNumber: Int) in
-                let status = seasonStatus(for: seasonNumber)
-                HStack {
+            VStack(spacing: 8) {
+                ForEach(availableSeasonNumbers, id: \.self) { (seasonNumber: Int) in
+                    let status = seasonStatus(for: seasonNumber)
                     Button {
                         if status == .requestable {
                             toggleSeason(seasonNumber)
@@ -204,10 +283,19 @@ struct CreateRequestView: View {
                     } label: {
                         HStack {
                             Text("Season \(seasonNumber)")
+                                .font(.subheadline.weight(.medium))
                                 .foregroundStyle(status == .requestable ? .primary : .secondary)
                             Spacer()
                             seasonStatusView(status: status, seasonNumber: seasonNumber)
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(
+                            selectedSeasonNumbers.contains(seasonNumber)
+                                ? Color.accentColor.opacity(0.14)
+                                : Color.primary.opacity(0.04),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
                     }
                     .buttonStyle(.plain)
                     .disabled(status != .requestable)
@@ -246,6 +334,32 @@ struct CreateRequestView: View {
         }
     }
 
+    // MARK: - Submit Button
+
+    @ViewBuilder
+    private var submitButton: some View {
+        Button {
+            submitRequest()
+        } label: {
+            if isSubmitting {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Submitting…")
+                }
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+            } else {
+                Label("Request · \(resolvedProfileName ?? selectedPreset.shortTitle)", systemImage: "arrow.down.circle.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
+        }
+        .liquidGlassProminentButton(tint: .blue)
+        .disabled(isSubmitDisabled)
+    }
+
     // MARK: - Season Status Logic
 
     private enum SeasonAvailability {
@@ -257,7 +371,6 @@ struct CreateRequestView: View {
     }
 
     private func seasonStatus(for seasonNumber: Int) -> SeasonAvailability {
-        // Check availability from mediaInfo.seasons (media server status)
         if let mediaSeasons = mediaInfo?.seasons {
             if let mediaSeason = mediaSeasons.first(where: { $0.seasonNumber == seasonNumber }) {
                 switch mediaSeason.status {
@@ -268,10 +381,8 @@ struct CreateRequestView: View {
             }
         }
 
-        // Check if season is in any active (non-declined, non-completed) request
         if let requests = mediaInfo?.requests {
             for request in requests {
-                // Skip declined (3) and completed (5) requests
                 guard request.status != 3 else { continue }
                 if let seasonRequests = request.seasons {
                     if seasonRequests.contains(where: { $0.seasonNumber == seasonNumber }) {
@@ -310,7 +421,6 @@ struct CreateRequestView: View {
             if tvdbId == nil {
                 return true
             }
-            // If there are requested seasons, "all seasons" toggle is hidden — must select individual seasons
             if hasAnyRequestedOrAvailableSeasons {
                 if selectedSeasonNumbers.isEmpty {
                     return true
@@ -318,7 +428,6 @@ struct CreateRequestView: View {
             } else if !allSeasons && selectedSeasonNumbers.isEmpty {
                 return true
             }
-            // Disable if all seasons are already requested
             if requestableSeasonNumbers.isEmpty {
                 return true
             }
@@ -348,7 +457,6 @@ struct CreateRequestView: View {
 
         if mediaType == .tv {
             if hasAnyRequestedOrAvailableSeasons {
-                // When some seasons are already requested, always send specific season numbers
                 let selected = selectedSeasonNumbers.sorted()
                 if selected.isEmpty {
                     errorMessage = "Select at least one season to request."
@@ -382,7 +490,7 @@ struct CreateRequestView: View {
             tvdbId: mediaType == .tv ? tvdbId : nil,
             seasons: seasonsToRequest,
             seasonsAll: requestAllSeasons,
-            is4k: is4K,
+            is4k: is4KServerSlot,
             serverId: nil,
             profileId: selectedProfileId,
             rootFolder: nil,
@@ -397,7 +505,14 @@ struct CreateRequestView: View {
             do {
                 _ = try await repository.createRequest(body: requestBody)
                 guard !Task.isCancelled else { return }
-                AppLogger.info("CreateRequestView: request created for mediaID \(mediaId) type \(mediaType.rawValue)")
+                AppLogger.info("CreateRequestView: request created for mediaID \(mediaId) type \(mediaType.rawValue) profile=\(String(describing: selectedProfileId))")
+
+                // Gently prompt for notifications if enabled and not yet asked
+                if preferences.notificationsEnabled && NotificationManager.shared.authorizationStatus == .notDetermined {
+                    _ = await NotificationManager.shared.requestAuthorization()
+                }
+                Task { await downloadMonitor.refreshNow() }
+
                 onSuccess?()
                 if dismissOnSuccess {
                     dismiss()

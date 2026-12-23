@@ -12,6 +12,7 @@ struct ProfileView: View {
     // MARK: - Dependencies
 
     @Environment(AppState.self) private var appState
+    @Environment(RequestPreferencesStore.self) private var requestPreferences
 
     // MARK: - State
 
@@ -99,6 +100,10 @@ struct ProfileView: View {
             }
 
             RequestSummarySection(requestCounts: viewModel.requestCounts, isAdmin: viewModel.isAdmin)
+
+            RequestQualityPreferencesSection(preferences: requestPreferences)
+
+            NotificationPreferencesSection(preferences: requestPreferences)
 
             AppearanceSection(
                 selectedTheme: Binding(

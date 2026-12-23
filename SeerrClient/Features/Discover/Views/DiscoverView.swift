@@ -1,27 +1,29 @@
 // DiscoverView.swift
 // SeerrClient
 //
-// The main Discover tab screen. Displays a vertical list of horizontal slider
-// rows, each containing media cards from the server's discover configuration.
-// Supports pull-to-refresh, loading skeletons, empty state, and error + retry.
+// Primary Discover screen with floating Liquid Glass live downloads banner and
+// adaptive card sizing for iPhone Duo (5.4" outer <-> 7.6" unfolded inner).
 
 import SwiftUI
 
 // MARK: - DiscoverView
 
-/// The primary Discover screen showing server-configured content sliders.
-///
-/// Reads `AppState` from the environment to obtain the API client, then
-/// creates a `DiscoverViewModel` to manage loading state.
 struct DiscoverView: View {
 
     // MARK: - Dependencies
 
     @Environment(AppState.self) private var appState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    var onOpenDownloads: (() -> Void)? = nil
 
     // MARK: - State
 
     @State private var viewModel: DiscoverViewModel?
+
+    private var adaptiveCardSize: MediaCardSize {
+        horizontalSizeClass == .regular ? .large : .medium
+    }
 
     // MARK: - Body
 
@@ -35,14 +37,12 @@ struct DiscoverView: View {
         }
         .navigationTitle("Discover")
         .task {
-            // Create the VM on first appear; re-use on subsequent appearances.
             if viewModel == nil {
                 guard let client = appState.apiClient else { return }
                 let repo = DiscoverRepository(apiClient: client)
                 viewModel = DiscoverViewModel(repository: repo)
             }
             guard let vm = viewModel else { return }
-            // If a previous task was cancelled mid-load, retry.
             if vm.loadState == .loading {
                 await vm.retry()
             } else {
@@ -75,9 +75,13 @@ struct DiscoverView: View {
     @ViewBuilder
     private func loadedContent(_ vm: DiscoverViewModel) -> some View {
         ScrollView {
-            LazyVStack(spacing: 24) {
+            LazyVStack(spacing: horizontalSizeClass == .regular ? 28 : 22) {
+                if let onOpenDownloads {
+                    LiveDownloadsBannerView(onTap: onOpenDownloads)
+                }
+
                 ForEach(vm.sliderRows) { row in
-                    DiscoverSliderView(content: row)
+                    DiscoverSliderView(content: row, cardSize: adaptiveCardSize)
                 }
             }
             .padding(.vertical)
@@ -94,7 +98,7 @@ struct DiscoverView: View {
         ScrollView {
             LazyVStack(spacing: 24) {
                 ForEach(0..<4, id: \.self) { _ in
-                    SkeletonSliderView()
+                    SkeletonSliderView(cardSize: adaptiveCardSize)
                 }
             }
             .padding(.vertical)
@@ -114,7 +118,7 @@ struct DiscoverView: View {
             Button("Refresh") {
                 Task { await vm.refresh() }
             }
-            .buttonStyle(.bordered)
+            .liquidGlassSecondaryButton()
             .disabled(vm.isRefreshing)
         }
     }
@@ -131,7 +135,7 @@ struct DiscoverView: View {
             Button("Try Again") {
                 Task { await vm.retry() }
             }
-            .buttonStyle(.borderedProminent)
+            .liquidGlassProminentButton()
         }
     }
 }
@@ -144,4 +148,5 @@ struct DiscoverView: View {
     DiscoverView()
         .environment(state)
         .environment(store)
+        .environment(DownloadMonitor())
 }

@@ -11,6 +11,7 @@ import Foundation
 enum AppTab: Hashable {
     case discover
     case search
+    case downloads
     case requests
     case watchlist
     case profile

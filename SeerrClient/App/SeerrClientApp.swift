@@ -1,31 +1,24 @@
 // SeerrClientApp.swift
 // SeerrClient
 //
-// App entry point. Bootstraps the shared AppState and injects it into the
-// SwiftUI environment so every view in the hierarchy can reach it.
+// App entry point. Bootstraps shared AppState, ServerStore, DownloadMonitor,
+// RequestPreferencesStore, NotificationManager, and BGAppRefreshTask handling.
 
+import BackgroundTasks
 import SwiftUI
 
 // MARK: - App Entry Point
 
-/// The @main entry point for SeerrClient.
-///
-/// Responsibilities:
-/// - Creates the singleton `AppState` that tracks the active server and auth status.
-/// - Creates the singleton `ServerStore` for persisting server configurations.
-/// - Injects both into the SwiftUI environment.
-/// - Presents `ContentView` as the root scene.
 @main
 struct SeerrClientApp: App {
 
     // MARK: - Shared State
 
-    /// Persistent store for server configurations.
     @State private var serverStore: ServerStore
-
-    /// Global observable app state (current server, auth, navigation).
-    /// Receives the shared `serverStore` so the API client can persist TOFU fingerprints.
     @State private var appState: AppState
+    @State private var downloadMonitor: DownloadMonitor
+    @State private var requestPreferences: RequestPreferencesStore
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let store = ServerStore()
@@ -37,6 +30,12 @@ struct SeerrClientApp: App {
             UITestAppBootstrapper.configureIfNeeded(appState: state, serverStore: store)
         }
         _appState = State(initialValue: state)
+        _downloadMonitor = State(initialValue: DownloadMonitor())
+        _requestPreferences = State(initialValue: RequestPreferencesStore.shared)
+
+        if !uiTestConfiguration.isEnabled {
+            NotificationManager.shared.configure()
+        }
     }
 
     // MARK: - Scene
@@ -46,6 +45,28 @@ struct SeerrClientApp: App {
             ContentView()
                 .environment(appState)
                 .environment(serverStore)
+                .environment(downloadMonitor)
+                .environment(requestPreferences)
+                .onAppear {
+                    downloadMonitor.attach(appState: appState)
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    switch newPhase {
+                    case .active:
+                        downloadMonitor.startPollingIfNeeded()
+                        Task { await downloadMonitor.refreshNow() }
+                    case .background:
+                        NotificationManager.shared.scheduleBackgroundRefresh()
+                    default:
+                        break
+                    }
+                }
+        }
+        .backgroundTask(.appRefresh(NotificationManager.backgroundRefreshTaskID)) {
+            await MainActor.run {
+                NotificationManager.shared.scheduleBackgroundRefresh()
+            }
+            _ = await downloadMonitor.refreshNow()
         }
     }
 }

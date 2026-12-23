@@ -1,33 +1,24 @@
 // ContentView.swift
 // SeerrClient
 //
-// Root view that reads AppState from the environment and switches between the
-// server-setup onboarding flow, the login screen, and the main tab interface.
-// No business logic lives here — it is purely a navigation branch point.
+// Root view that switches between server setup, login, and the adaptive main
+// interface. Built for fluid iPhone Duo folding/unfolding (5.4" outer screen
+// <-> 7.6" inner display) using sidebar-adaptable TabView and preserved state.
 
 import SwiftUI
 
 // MARK: - ContentView
 
-/// Root view for SeerrClient.
-///
-/// Reads `AppState` from the environment and presents the correct top-level
-/// experience:
-/// - **Server Setup** — no server configured yet → `ServerListView`
-/// - **Login** — server selected but user not yet authenticated → `LoginView`
-/// - **Main Interface** — fully authenticated; shows the primary tab bar.
 struct ContentView: View {
 
     // MARK: - Dependencies
 
     @Environment(AppState.self) private var appState
     @Environment(ServerStore.self) private var serverStore
+    @Environment(DownloadMonitor.self) private var downloadMonitor
 
-    // MARK: - Launch Phase
+    // MARK: - Launch Phase & Preserved Navigation State
 
-    /// True for the first 2.5 s of the app's life — drives the launch animation overlay.
-    /// Lives here (not in LoginView) so task-cancellation from auth state transitions
-    /// cannot shorten the minimum display time.
     @State private var isInLaunchPhase = !UITestLaunchConfiguration.current.disableLaunchAnimation
     @State private var selectedTab = UITestLaunchConfiguration.current.initialTab
 
@@ -50,13 +41,11 @@ struct ContentView: View {
             } else if appState.showMainInterface {
                 mainInterfacePlaceholder
             } else {
-                // Transitional state: server selected, loading auth — show spinner.
                 loadingView
             }
         }
         .animation(.easeInOut(duration: 0.25), value: appState.showServerSetup)
         .animation(.easeInOut(duration: 0.25), value: appState.showMainInterface)
-        // Launch animation — overlaid at this level so it survives auth state transitions.
         .overlay {
             if isInLaunchPhase {
                 LaunchAnimationView()
@@ -66,19 +55,26 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.45), value: isInLaunchPhase)
         .task {
             guard isInLaunchPhase else { return }
-            // Hold the launch animation for exactly 2.5 s then fade out.
             try? await Task.sleep(for: .seconds(2.5))
             isInLaunchPhase = false
         }
         .onChange(of: appState.activeServer?.id) { _, newValue in
             guard newValue != nil else { return }
             selectedTab = defaultSessionTab
+            downloadMonitor.reset()
+        }
+        .onChange(of: appState.showMainInterface) { _, isAuthenticated in
+            if isAuthenticated {
+                downloadMonitor.attach(appState: appState)
+                Task { await downloadMonitor.refreshNow() }
+            } else {
+                downloadMonitor.reset()
+            }
         }
     }
 
     // MARK: - Main Interface
 
-    /// Main tab interface with Discover, Search, Requests, Watchlist, and Profile tabs.
     @ViewBuilder
     private var mainInterfacePlaceholder: some View {
 #if DEBUG
@@ -94,11 +90,21 @@ struct ContentView: View {
                     }
             }
         case .mainTabs:
-            standardMainInterface
+            adaptiveMainInterface
         }
 #else
-        standardMainInterface
+        adaptiveMainInterface
 #endif
+    }
+
+    /// Uses iOS 26 Liquid Glass floating adaptive tab chrome (`.sidebarAdaptable`
+    /// + `.tabBarMinimizeBehavior(.onScrollDown)`) so the tab bar stays compact
+    /// on the 5.4" outer screen and adapts smoothly on the 7.6" unfolded iPhone Duo
+    /// inner display while preserving navigation stacks across transitions.
+    @ViewBuilder
+    private var adaptiveMainInterface: some View {
+        standardMainInterface
+            .liquidGlassAdaptiveTabChrome()
     }
 
     @ViewBuilder
@@ -107,7 +113,7 @@ struct ContentView: View {
 
         TabView(selection: $selectedTab) {
             NavigationStack {
-                DiscoverView()
+                DiscoverView(onOpenDownloads: { selectedTab = .downloads })
                     .navigationDestination(for: MovieNavDestination.self) { dest in
                         MovieDetailView(movieId: dest.id, movieTitle: dest.title)
                     }
@@ -141,6 +147,22 @@ struct ContentView: View {
             }
             .tabItem { Label("Search", systemImage: "magnifyingglass") }
             .tag(AppTab.search)
+
+            NavigationStack {
+                DownloadsView()
+                    .navigationDestination(for: MovieNavDestination.self) { dest in
+                        MovieDetailView(movieId: dest.id, movieTitle: dest.title)
+                    }
+                    .navigationDestination(for: TvNavDestination.self) { dest in
+                        TvShowDetailView(tvId: dest.id, showTitle: dest.title)
+                    }
+                    .navigationDestination(for: RequestNavDestination.self) { dest in
+                        RequestDetailView(requestID: dest.requestID)
+                    }
+            }
+            .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
+            .badge(downloadMonitor.activeCount)
+            .tag(AppTab.downloads)
 
             NavigationStack {
                 RequestListView()
@@ -182,7 +204,6 @@ struct ContentView: View {
         }
     }
 
-    /// Animated splash shown while session restoration is in progress.
     @ViewBuilder
     private var loadingView: some View {
         LaunchAnimationView()
@@ -197,35 +218,6 @@ struct ContentView: View {
     ContentView()
         .environment(state)
         .environment(store)
-}
-
-#Preview("Authenticated") {
-    let store = ServerStore()
-    let state = AppState(serverStore: store)
-    let server = ServerConfiguration(
-        displayName: "Home Seerr",
-        baseURL: "http://192.168.1.50:5055",
-        backendType: .jellyseerr
-    )
-    let mockUser = User(
-        id: 1,
-        email: "admin@example.com",
-        displayName: nil,
-        username: "admin",
-        plexToken: nil,
-        plexUsername: nil,
-        userType: 2,
-        permissions: 2,
-        avatar: nil,
-        createdAt: "2024-01-01T00:00:00Z",
-        updatedAt: "2024-01-01T00:00:00Z",
-        requestCount: 0
-    )
-    ContentView()
-        .environment(state)
-        .environment(store)
-        .onAppear {
-            state.selectServer(server)
-            state.setAuthenticatedUser(mockUser)
-        }
+        .environment(DownloadMonitor())
+        .environment(RequestPreferencesStore.shared)
 }

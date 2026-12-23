@@ -104,11 +104,32 @@
     <key>UILaunchStoryboardName</key>
     <string>LaunchScreen</string>
 
+    <!-- Native iPhone Duo / iPad resizable full-screen & multitasking support -->
+    <key>UIRequiresFullScreen</key>
+    <false/>
+
+    <!-- Background App Refresh for download & availability notifications -->
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>fetch</string>
+    </array>
+
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
+    <array>
+        <string>com.kuna.SeerrClient.refresh</string>
+    </array>
+
+    <!-- Allow 1-tap "Watch in Infuse" deep-link launch -->
+    <key>LSApplicationQueriesSchemes</key>
+    <array>
+        <string>infuse</string>
+    </array>
+
     <!-- Main SwiftUI scene configuration -->
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>
-        <false/>
+        <true/>
         <key>UISceneConfigurations</key>
         <dict>
             <key>UIWindowSceneSessionRoleApplication</key>

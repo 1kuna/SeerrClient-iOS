@@ -1,7 +1,8 @@
 // RequestDetailView.swift
 // SeerrClient
 //
-// Detail screen for an individual media request.
+// Liquid Glass detail screen for an individual media request, featuring live
+// download progress, 1-tap Watch in Infuse when ready, and admin actions.
 
 import SwiftUI
 
@@ -110,8 +111,24 @@ struct RequestDetailView: View {
     @ViewBuilder
     private func loadedContent(request: MediaRequest, vm: RequestDetailViewModel) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 mediaHeader(request, metadata: vm.mediaMetadata)
+
+                if let downloads = request.media?.activeDownloads, !downloads.isEmpty {
+                    InlineDownloadProgressStrip(items: downloads)
+                }
+
+                if request.media?.status == 5 {
+                    Button {
+                        NotificationManager.shared.openInfuseApp()
+                    } label: {
+                        Label("Watch in Infuse", systemImage: "play.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                    }
+                    .liquidGlassProminentButton(tint: .green)
+                }
 
                 VStack(alignment: .leading, spacing: 10) {
                     detailRow(title: "Status", value: RequestPresentation.statusTitle(for: request.status))
@@ -131,11 +148,9 @@ struct RequestDetailView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                .padding(16)
+                .liquidGlassCard(cornerRadius: 20)
 
-                // Admin actions: approve (pending only), decline (pending or approved)
-                // Compute isAdmin from appState directly — avoids stale value from ViewModel init.
                 if isAdmin && (request.status == 1 || request.status == 2) {
                     adminActions(request: request, vm: vm)
                 }
@@ -147,6 +162,9 @@ struct RequestDetailView: View {
                 }
             }
             .padding()
+        }
+        .refreshable {
+            vm.retry()
         }
     }
 
@@ -162,7 +180,7 @@ struct RequestDetailView: View {
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                 default:
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Color(.systemGray5))
                         .overlay {
                             Image(systemName: "film")
@@ -172,7 +190,8 @@ struct RequestDetailView: View {
                 }
             }
             .frame(width: 100, height: 150)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
 
             VStack(alignment: .leading, spacing: 10) {
                 Text(
@@ -185,15 +204,17 @@ struct RequestDetailView: View {
                     .font(.title3.weight(.semibold))
                     .lineLimit(3)
 
-                RequestStatusBadgeView(status: request.status)
+                HStack(spacing: 8) {
+                    RequestStatusBadgeView(status: request.status)
 
-                if request.is4k == true {
-                    Text("4K")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.blue)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.blue.opacity(0.12), in: Capsule())
+                    if request.is4k == true {
+                        Text("4K")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.blue)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .liquidGlassPill(tint: .blue.opacity(0.24), interactive: false)
+                    }
                 }
             }
 
@@ -209,44 +230,42 @@ struct RequestDetailView: View {
             Text("Admin Actions")
                 .font(.headline)
 
-            HStack(spacing: 12) {
-                // Approve only visible for pending requests
-                if request.status == 1 {
+            AdaptiveGlassGroup(spacing: 12) {
+                HStack(spacing: 12) {
+                    if request.status == 1 {
+                        Button {
+                            vm.approveRequest()
+                        } label: {
+                            if vm.isApproving {
+                                ProgressView()
+                                    .frame(maxWidth: .infinity)
+                            } else {
+                                Text("Approve")
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .liquidGlassProminentButton(tint: .green)
+                        .disabled(vm.isApproving || vm.isDeclining || vm.isDeleting)
+                    }
+
                     Button {
-                        vm.approveRequest()
+                        vm.declineRequest()
                     } label: {
-                        if vm.isApproving {
+                        if vm.isDeclining {
                             ProgressView()
                                 .frame(maxWidth: .infinity)
                         } else {
-                            Text("Approve")
+                            Text("Decline")
                                 .frame(maxWidth: .infinity)
                         }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.green)
+                    .liquidGlassProminentButton(tint: .red)
                     .disabled(vm.isApproving || vm.isDeclining || vm.isDeleting)
                 }
-
-                // Decline visible for pending and approved requests
-                Button {
-                    vm.declineRequest()
-                } label: {
-                    if vm.isDeclining {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        Text("Decline")
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .disabled(vm.isApproving || vm.isDeclining || vm.isDeleting)
             }
         }
-        .padding(14)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .padding(16)
+        .liquidGlassCard(cornerRadius: 20)
     }
 
     // MARK: - Error
@@ -261,14 +280,12 @@ struct RequestDetailView: View {
             Button("Try Again") {
                 vm.retry()
             }
-            .buttonStyle(.borderedProminent)
+            .liquidGlassProminentButton()
         }
     }
 
     // MARK: - Helpers
 
-    /// Computed from AppState so it stays current if the user object loads after
-    /// the ViewModel is initialised — fixes buttons not appearing on first visit.
     private var isAdmin: Bool {
         ((appState.currentUser?.permissions ?? 0) & 2) != 0
     }
@@ -287,7 +304,6 @@ struct RequestDetailView: View {
     }
 
     private func canDeleteRequest(_ request: MediaRequest, currentUserID: Int?) -> Bool {
-        // Admin can delete any request; owner can delete own pending request
         if isAdmin { return true }
         return request.status == 1 && request.requestedBy?.id == currentUserID
     }

@@ -1,7 +1,8 @@
 // RequestCardView.swift
 // SeerrClient
 //
-// Reusable request row card with poster, metadata, and status badge.
+// Reusable Liquid Glass request row card with poster, metadata, status badge,
+// 4K indicator, and inline live download progress bar when actively downloading.
 
 import SwiftUI
 
@@ -35,7 +36,6 @@ enum RequestPresentation {
     }
 
     static func requesterName(for request: MediaRequest) -> String {
-        // Prefer username, then plexUsername, then email (Jellyfin users), then ID fallback.
         request.requestedBy?.username
             ?? request.requestedBy?.plexUsername
             ?? request.requestedBy?.email
@@ -86,16 +86,20 @@ enum RequestPresentation {
 
 struct RequestStatusBadgeView: View {
     let status: Int
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let color = RequestPresentation.statusColor(for: status)
-        Text(RequestPresentation.statusTitle(for: status))
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(colorScheme == .dark ? color : .white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(colorScheme == .dark ? color.opacity(0.25) : color, in: Capsule())
+        HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(RequestPresentation.statusTitle(for: status))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .liquidGlassPill(tint: color.opacity(0.28), interactive: false)
     }
 }
 
@@ -108,37 +112,60 @@ struct RequestCardView: View {
     var mediaType: MediaRequestMediaType? = nil
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            posterThumbnail
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                posterThumbnail
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(RequestPresentation.title(for: request, preferredTitle: title, explicitType: mediaType))
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(RequestPresentation.title(for: request, preferredTitle: title, explicitType: mediaType))
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
 
-                Text(RequestPresentation.mediaTypeLabel(for: request, explicitType: mediaType))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Text(RequestPresentation.mediaTypeLabel(for: request, explicitType: mediaType))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
 
-                Text("Requested by \(RequestPresentation.requesterName(for: request))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                        if request.is4k == true {
+                            Text("4K")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.blue)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .liquidGlassPill(tint: .blue.opacity(0.22), interactive: false)
+                        }
+                    }
 
-                HStack(spacing: 8) {
-                    Text(RequestPresentation.relativeDate(for: request))
+                    Text("Requested by \(RequestPresentation.requesterName(for: request))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
 
-                    RequestStatusBadgeView(status: request.status)
+                    HStack(spacing: 8) {
+                        Text(RequestPresentation.relativeDate(for: request))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        RequestStatusBadgeView(status: request.status)
+
+                        if request.media?.status == 5 {
+                            Label("Ready", systemImage: "checkmark.circle.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.green)
+                        }
+                    }
                 }
+
+                Spacer(minLength: 0)
             }
 
-            Spacer(minLength: 0)
+            if let downloads = request.media?.activeDownloads, !downloads.isEmpty {
+                InlineDownloadProgressStrip(items: downloads)
+            }
         }
-        .padding(12)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .padding(14)
+        .liquidGlassCard(cornerRadius: 18, interactive: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
     }
@@ -154,7 +181,7 @@ struct RequestCardView: View {
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             default:
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Color(.systemGray5))
                     .overlay {
                         Image(systemName: "film")
@@ -164,7 +191,7 @@ struct RequestCardView: View {
             }
         }
         .frame(width: 60, height: 90)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     // MARK: - Accessibility

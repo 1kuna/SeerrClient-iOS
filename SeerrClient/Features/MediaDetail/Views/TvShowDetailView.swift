@@ -1,24 +1,23 @@
 // TvShowDetailView.swift
 // SeerrClient
 //
-// Full detail screen for a TV show. Shows hero backdrop+poster, metadata,
-// cast carousel, season picker, episode list, and request button.
-// Uses dual state machines: one for show details, one for season episodes.
+// Full TV show detail screen with native iOS 26 Liquid Glass styling, live
+// download progress integration, and an iPhone Duo unfolded 2-column Cinema
+// layout when horizontalSizeClass == .regular.
 
 import SwiftUI
 
 // MARK: - TvShowDetailView
 
-/// Full TV show detail screen accessible from Discover and Search.
 struct TvShowDetailView: View {
 
     // MARK: - Dependencies
 
     @Environment(AppState.self) private var appState
+    @Environment(DownloadMonitor.self) private var downloadMonitor
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    /// The TMDB TV show ID to load.
     let tvId: Int
-    /// The show title for the navigation bar (known before detail loads).
     let showTitle: String
 
     // MARK: - State
@@ -66,7 +65,6 @@ struct TvShowDetailView: View {
                     initiallyOnWatchlist: appState.watchlistedTmdbIds.contains(tvId),
                     allowsWatchlistMutations: appState.activeServerCapabilities?.supportsWatchlistWrite ?? false
                 )
-                // Keep AppState.watchlistedTmdbIds in sync when the user taps the bookmark.
                 vm.onWatchlistChanged = { [weak appState] tmdbId, isNowOnWatchlist in
                     appState?.recordWatchlistMembershipChange(
                         tmdbId: tmdbId,
@@ -122,44 +120,64 @@ struct TvShowDetailView: View {
 
     @ViewBuilder
     private func loadedContent(_ tvShow: TvDetails, vm: TvShowDetailViewModel) -> some View {
+        let firstYear = tvShow.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
+        let endYear: String? = {
+            if tvShow.inProduction == true {
+                return "Present"
+            }
+            return tvShow.lastAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
+        }()
+        let runtime: String? = {
+            if let eps = tvShow.numberOfEpisodes, let seasons = tvShow.numberOfSeason {
+                return "\(seasons) seasons, \(eps) episodes"
+            }
+            return nil
+        }()
+        let liveItems = downloadMonitor.activeDownloads(for: tvShow.id ?? tvId, mediaType: .tv).map(\.item)
+        let activeRequestId = tvShow.mediaInfo?.requests?.first { $0.status == 1 || $0.status == 2 }?.id
+
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                // Hero
-                MediaDetailHeroView(
-                    backdropPath: tvShow.backdropPath,
-                    posterPath: tvShow.posterPath,
-                    mediaInfo: tvShow.mediaInfo
-                )
+            VStack(alignment: .leading, spacing: 22) {
+                if horizontalSizeClass == .regular {
+                    duoCinemaHeader(
+                        tvShow: tvShow,
+                        vm: vm,
+                        firstYear: firstYear,
+                        endYear: endYear,
+                        runtime: runtime,
+                        liveItems: liveItems,
+                        activeRequestId: activeRequestId
+                    )
+                } else {
+                    MediaDetailHeroView(
+                        backdropPath: tvShow.backdropPath,
+                        posterPath: tvShow.posterPath,
+                        mediaInfo: tvShow.mediaInfo
+                    )
 
-                // Metadata
-                let firstYear = tvShow.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
-                let endYear: String? = {
-                    // For shows still in production, show "Present".
-                    // For shows that have ended (Ended, Canceled, etc.) show the last air year.
-                    if tvShow.inProduction == true {
-                        return "Present"
-                    }
-                    // Treat any non-in-production show with a lastAirDate as ended.
-                    return tvShow.lastAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
-                }()
-                let runtime: String? = {
-                    if let eps = tvShow.numberOfEpisodes, let seasons = tvShow.numberOfSeason {
-                        return "\(seasons) seasons, \(eps) episodes"
-                    }
-                    return nil
-                }()
+                    MediaMetadataView(
+                        title: tvShow.name ?? showTitle,
+                        tagline: tvShow.tagline,
+                        overview: tvShow.overview,
+                        year: firstYear,
+                        endYear: endYear,
+                        runtime: runtime,
+                        rating: tvShow.voteAverage,
+                        genres: tvShow.genres,
+                        status: tvShow.status
+                    )
 
-                MediaMetadataView(
-                    title: tvShow.name ?? showTitle,
-                    tagline: tvShow.tagline,
-                    overview: tvShow.overview,
-                    year: firstYear,
-                    endYear: endYear,
-                    runtime: runtime,
-                    rating: tvShow.voteAverage,
-                    genres: tvShow.genres,
-                    status: tvShow.status
-                )
+                    RequestButtonView(
+                        mediaInfo: tvShow.mediaInfo,
+                        isTvShow: true,
+                        showRequestSheet: Binding(
+                            get: { vm.showRequestSheet },
+                            set: { vm.showRequestSheet = $0 }
+                        ),
+                        activeRequestId: activeRequestId,
+                        liveDownloads: liveItems
+                    )
+                }
 
                 // Cast
                 CastCarouselView(credits: tvShow.credits)
@@ -178,17 +196,6 @@ struct TvShowDetailView: View {
                 if !vm.similar.isEmpty {
                     MediaHorizontalRowView(title: "Similar Shows", items: vm.similar)
                 }
-
-                // Request Button
-                RequestButtonView(
-                    mediaInfo: tvShow.mediaInfo,
-                    isTvShow: true,
-                    showRequestSheet: Binding(
-                        get: { vm.showRequestSheet },
-                        set: { vm.showRequestSheet = $0 }
-                    ),
-                    activeRequestId: tvShow.mediaInfo?.requests?.first { $0.status == 1 || $0.status == 2 }?.id
-                )
 
                 Spacer(minLength: 40)
             }
@@ -210,12 +217,97 @@ struct TvShowDetailView: View {
         }
     }
 
+    // MARK: - iPhone Duo Unfolded Cinema Header
+
+    @ViewBuilder
+    private func duoCinemaHeader(
+        tvShow: TvDetails,
+        vm: TvShowDetailViewModel,
+        firstYear: String?,
+        endYear: String?,
+        runtime: String?,
+        liveItems: [DownloadingItem],
+        activeRequestId: Int?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ZStack(alignment: .topTrailing) {
+                AsyncImage(url: TMDBImageURL.backdrop(path: tvShow.backdropPath, size: .w780)) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().aspectRatio(contentMode: .fill)
+                    default:
+                        Color(.systemGray5)
+                    }
+                }
+                .frame(height: 240)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [.clear, Color(.systemBackground).opacity(0.85), Color(.systemBackground)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 110)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+
+                StatusBadgeView(statusCode: tvShow.mediaInfo?.status)
+                    .padding(14)
+            }
+            .padding(.horizontal)
+
+            HStack(alignment: .top, spacing: 20) {
+                VStack(spacing: 14) {
+                    AsyncImage(url: TMDBImageURL.poster(path: tvShow.posterPath, size: .w342)) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().aspectRatio(2.0 / 3.0, contentMode: .fit)
+                        default:
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color(.systemGray5))
+                                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                        }
+                    }
+                    .frame(width: 190)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
+
+                    RequestButtonView(
+                        mediaInfo: tvShow.mediaInfo,
+                        isTvShow: true,
+                        showRequestSheet: Binding(
+                            get: { vm.showRequestSheet },
+                            set: { vm.showRequestSheet = $0 }
+                        ),
+                        activeRequestId: activeRequestId,
+                        liveDownloads: liveItems
+                    )
+                    .frame(width: 220)
+                }
+
+                MediaMetadataView(
+                    title: tvShow.name ?? showTitle,
+                    tagline: tvShow.tagline,
+                    overview: tvShow.overview,
+                    year: firstYear,
+                    endYear: endYear,
+                    runtime: runtime,
+                    rating: tvShow.voteAverage,
+                    genres: tvShow.genres,
+                    status: tvShow.status
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal)
+        }
+    }
+
     // MARK: - Season Section
 
     @ViewBuilder
     private func seasonSection(seasons: [Season], vm: TvShowDetailViewModel) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Season Picker
             HStack {
                 Text("Season")
                     .font(.title3.bold())
@@ -235,7 +327,6 @@ struct TvShowDetailView: View {
             }
             .padding(.horizontal)
 
-            // Episode List
             if let loadedSeason = vm.season {
                 EpisodeListView(season: loadedSeason, loadState: vm.seasonState)
             } else {
@@ -252,7 +343,7 @@ struct TvShowDetailView: View {
                         Button("Retry") {
                             Task { await vm.retrySeason() }
                         }
-                        .buttonStyle(.bordered)
+                        .liquidGlassSecondaryButton()
                     }
                     .frame(maxWidth: .infinity)
                     .padding()
@@ -275,7 +366,7 @@ struct TvShowDetailView: View {
             Button("Try Again") {
                 Task { await vm.retryDetails() }
             }
-            .buttonStyle(.borderedProminent)
+            .liquidGlassProminentButton()
         }
     }
 }

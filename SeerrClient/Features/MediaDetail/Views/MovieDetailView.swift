@@ -1,23 +1,23 @@
 // MovieDetailView.swift
 // SeerrClient
 //
-// Full detail screen for a movie. Shows hero backdrop+poster, metadata,
-// cast carousel, and request button. Loads details on appear via ViewModel.
+// Full movie detail screen with native iOS 26 Liquid Glass styling, live
+// download progress integration, and an iPhone Duo unfolded 2-column Cinema
+// layout when horizontalSizeClass == .regular.
 
 import SwiftUI
 
 // MARK: - MovieDetailView
 
-/// Full movie detail screen accessible from Discover and Search.
 struct MovieDetailView: View {
 
     // MARK: - Dependencies
 
     @Environment(AppState.self) private var appState
+    @Environment(DownloadMonitor.self) private var downloadMonitor
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    /// The TMDB movie ID to load.
     let movieId: Int
-    /// The movie title for the navigation bar (known before detail loads).
     let movieTitle: String
 
     // MARK: - State
@@ -65,7 +65,6 @@ struct MovieDetailView: View {
                     initiallyOnWatchlist: appState.watchlistedTmdbIds.contains(movieId),
                     allowsWatchlistMutations: appState.activeServerCapabilities?.supportsWatchlistWrite ?? false
                 )
-                // Keep AppState.watchlistedTmdbIds in sync when the user taps the bookmark.
                 vm.onWatchlistChanged = { [weak appState] tmdbId, isNowOnWatchlist in
                     appState?.recordWatchlistMembershipChange(
                         tmdbId: tmdbId,
@@ -100,13 +99,11 @@ struct MovieDetailView: View {
     private var loadingContent: some View {
         ScrollView {
             VStack(spacing: 0) {
-                // Backdrop skeleton
                 Rectangle()
                     .fill(Color(.systemGray5))
                     .aspectRatio(16.0 / 9.0, contentMode: .fit)
                     .overlay { ShimmerView() }
 
-                // Metadata skeleton
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(0..<3, id: \.self) { _ in
                         RoundedRectangle(cornerRadius: 4)
@@ -123,40 +120,47 @@ struct MovieDetailView: View {
 
     @ViewBuilder
     private func loadedContent(_ movie: MovieDetails, vm: MovieDetailViewModel) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                // Hero
-                MediaDetailHeroView(
-                    backdropPath: movie.backdropPath,
-                    posterPath: movie.posterPath,
-                    mediaInfo: movie.mediaInfo
-                )
+        let liveItems = downloadMonitor.activeDownloads(for: movie.id ?? movieId, mediaType: .movie).map(\.item)
+        let activeRequestId = movie.mediaInfo?.requests?.first { $0.status == 1 || $0.status == 2 }?.id
 
-                // Metadata
-                MediaMetadataView(
-                    title: movie.title ?? movieTitle,
-                    tagline: movie.tagline,
-                    overview: movie.overview,
-                    year: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-                    endYear: nil,
-                    runtime: movie.runtime.flatMap { "\($0) min" },
-                    rating: movie.voteAverage,
-                    genres: movie.genres,
-                    status: movie.status
-                )
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if horizontalSizeClass == .regular {
+                    // iPhone Duo unfolded (7.6" inner display) 2-column Cinema Layout
+                    duoCinemaHeader(movie: movie, vm: vm, liveItems: liveItems, activeRequestId: activeRequestId)
+                } else {
+                    // Compact 5.4" outer display layout
+                    MediaDetailHeroView(
+                        backdropPath: movie.backdropPath,
+                        posterPath: movie.posterPath,
+                        mediaInfo: movie.mediaInfo
+                    )
+
+                    MediaMetadataView(
+                        title: movie.title ?? movieTitle,
+                        tagline: movie.tagline,
+                        overview: movie.overview,
+                        year: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                        endYear: nil,
+                        runtime: movie.runtime.flatMap { "\($0) min" },
+                        rating: movie.voteAverage,
+                        genres: movie.genres,
+                        status: movie.status
+                    )
+
+                    RequestButtonView(
+                        mediaInfo: movie.mediaInfo,
+                        showRequestSheet: Binding(
+                            get: { vm.showRequestSheet },
+                            set: { vm.showRequestSheet = $0 }
+                        ),
+                        activeRequestId: activeRequestId,
+                        liveDownloads: liveItems
+                    )
+                }
 
                 // Cast
                 CastCarouselView(credits: movie.credits)
-
-                // Recommendations
-                if !vm.recommendations.isEmpty {
-                    MediaHorizontalRowView(title: "Recommendations", items: vm.recommendations)
-                }
-
-                // Similar Movies
-                if !vm.similar.isEmpty {
-                    MediaHorizontalRowView(title: "Similar Movies", items: vm.similar)
-                }
 
                 // Collection entry point
                 if let collection = movie.collection,
@@ -178,23 +182,22 @@ struct MovieDetailView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.tertiary)
                         }
-                        .padding()
-                        .background(Color(.secondarySystemGroupedBackground))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .padding(16)
+                        .liquidGlassCard(cornerRadius: 18, interactive: true)
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal)
                 }
 
-                // Request Button
-                RequestButtonView(
-                    mediaInfo: movie.mediaInfo,
-                    showRequestSheet: Binding(
-                        get: { vm.showRequestSheet },
-                        set: { vm.showRequestSheet = $0 }
-                    ),
-                    activeRequestId: movie.mediaInfo?.requests?.first { $0.status == 1 || $0.status == 2 }?.id
-                )
+                // Recommendations
+                if !vm.recommendations.isEmpty {
+                    MediaHorizontalRowView(title: "Recommendations", items: vm.recommendations)
+                }
+
+                // Similar Movies
+                if !vm.similar.isEmpty {
+                    MediaHorizontalRowView(title: "Similar Movies", items: vm.similar)
+                }
 
                 Spacer(minLength: 40)
             }
@@ -213,6 +216,88 @@ struct MovieDetailView: View {
         }
     }
 
+    // MARK: - iPhone Duo Unfolded Cinema Header
+
+    @ViewBuilder
+    private func duoCinemaHeader(
+        movie: MovieDetails,
+        vm: MovieDetailViewModel,
+        liveItems: [DownloadingItem],
+        activeRequestId: Int?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ZStack(alignment: .topTrailing) {
+                AsyncImage(url: TMDBImageURL.backdrop(path: movie.backdropPath, size: .w780)) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().aspectRatio(contentMode: .fill)
+                    default:
+                        Color(.systemGray5)
+                    }
+                }
+                .frame(height: 240)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [.clear, Color(.systemBackground).opacity(0.85), Color(.systemBackground)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 110)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+
+                StatusBadgeView(statusCode: movie.mediaInfo?.status)
+                    .padding(14)
+            }
+            .padding(.horizontal)
+
+            HStack(alignment: .top, spacing: 20) {
+                VStack(spacing: 14) {
+                    AsyncImage(url: TMDBImageURL.poster(path: movie.posterPath, size: .w342)) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().aspectRatio(2.0 / 3.0, contentMode: .fit)
+                        default:
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color(.systemGray5))
+                                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                        }
+                    }
+                    .frame(width: 190)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
+
+                    RequestButtonView(
+                        mediaInfo: movie.mediaInfo,
+                        showRequestSheet: Binding(
+                            get: { vm.showRequestSheet },
+                            set: { vm.showRequestSheet = $0 }
+                        ),
+                        activeRequestId: activeRequestId,
+                        liveDownloads: liveItems
+                    )
+                    .frame(width: 220)
+                }
+
+                MediaMetadataView(
+                    title: movie.title ?? movieTitle,
+                    tagline: movie.tagline,
+                    overview: movie.overview,
+                    year: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                    endYear: nil,
+                    runtime: movie.runtime.flatMap { "\($0) min" },
+                    rating: movie.voteAverage,
+                    genres: movie.genres,
+                    status: movie.status
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal)
+        }
+    }
+
     // MARK: - Error
 
     @ViewBuilder
@@ -225,7 +310,7 @@ struct MovieDetailView: View {
             Button("Try Again") {
                 Task { await vm.retry() }
             }
-            .buttonStyle(.borderedProminent)
+            .liquidGlassProminentButton()
         }
     }
 }
