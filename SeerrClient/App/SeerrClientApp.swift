@@ -41,6 +41,7 @@ struct SeerrClientApp: App {
     // MARK: - Scene
 
     var body: some Scene {
+        let monitor = downloadMonitor
         WindowGroup {
             ContentView()
                 .environment(appState)
@@ -66,7 +67,7 @@ struct SeerrClientApp: App {
             await MainActor.run {
                 NotificationManager.shared.scheduleBackgroundRefresh()
             }
-            _ = await downloadMonitor.refreshNow()
+            _ = await monitor.refreshNow()
         }
     }
 }

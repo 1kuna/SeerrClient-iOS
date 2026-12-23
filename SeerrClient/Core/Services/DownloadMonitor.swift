@@ -106,7 +106,7 @@ public final class DownloadMonitor {
 
     // MARK: - Lifecycle
 
-    public func attach(appState: AppState) {
+    func attach(appState: AppState) {
         self.appState = appState
         startPollingIfNeeded()
     }
