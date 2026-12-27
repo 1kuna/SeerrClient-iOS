@@ -246,21 +246,37 @@ struct RequestDetailView: View {
                         }
                         .liquidGlassProminentButton(tint: .green)
                         .disabled(vm.isApproving || vm.isDeclining || vm.isDeleting)
-                    }
 
-                    Button {
-                        vm.declineRequest()
-                    } label: {
-                        if vm.isDeclining {
-                            ProgressView()
-                                .frame(maxWidth: .infinity)
-                        } else {
-                            Text("Decline")
-                                .frame(maxWidth: .infinity)
+                        Button {
+                            vm.declineRequest()
+                        } label: {
+                            if vm.isDeclining {
+                                ProgressView()
+                                    .frame(maxWidth: .infinity)
+                            } else {
+                                Text("Decline")
+                                    .frame(maxWidth: .infinity)
+                            }
                         }
+                        .liquidGlassProminentButton(tint: .red)
+                        .disabled(vm.isApproving || vm.isDeclining || vm.isDeleting)
+                    } else if request.status == 2 {
+                        // Seerr only allows POST /decline on pending (status == 1) requests;
+                        // approved requests are cancelled via DELETE /request/:id.
+                        Button(role: .destructive) {
+                            vm.deleteRequest()
+                        } label: {
+                            if vm.isDeleting {
+                                ProgressView()
+                                    .frame(maxWidth: .infinity)
+                            } else {
+                                Label("Cancel / Delete Request", systemImage: "trash")
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .liquidGlassProminentButton(tint: .red)
+                        .disabled(vm.isApproving || vm.isDeclining || vm.isDeleting)
                     }
-                    .liquidGlassProminentButton(tint: .red)
-                    .disabled(vm.isApproving || vm.isDeclining || vm.isDeleting)
                 }
             }
         }

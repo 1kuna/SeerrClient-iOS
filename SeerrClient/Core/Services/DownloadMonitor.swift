@@ -319,7 +319,9 @@ public final class DownloadMonitor {
                 }
 
                 let mediaStatus = req.media?.status ?? 1
-                if stdDownloads.isEmpty && fourKDownloads.isEmpty && req.status == 2 && (mediaStatus == 2 || mediaStatus == 3) {
+                let alreadyInJellyfin = tmdbID.flatMap { JellyfinService.shared.findItem(tmdbId: $0, mediaType: mediaType) } != nil
+
+                if stdDownloads.isEmpty && fourKDownloads.isEmpty && req.status == 2 && (mediaStatus == 2 || mediaStatus == 3) && !alreadyInJellyfin {
                     // Promote immediately from qBittorrent before Seerr's 60s Download Sync catches up!
                     if let liveTorrent = matchActiveQbitTorrent(forTitle: title, torrents: qbitTorrents, excluding: matchedTorrentHashes) {
                         if let h = liveTorrent.hash { matchedTorrentHashes.insert(h) }
@@ -363,7 +365,7 @@ public final class DownloadMonitor {
                     }
                 }
 
-                if mediaStatus == 5 || mediaStatus == 4 {
+                if mediaStatus == 5 || mediaStatus == 4 || alreadyInJellyfin {
                     let completedKey = "\(mediaType.rawValue)-\(tmdbID ?? req.id)"
                     if seenCompletedTmdbKeys.insert(completedKey).inserted {
                         newCompleted.append(RecentCompletedEntry(

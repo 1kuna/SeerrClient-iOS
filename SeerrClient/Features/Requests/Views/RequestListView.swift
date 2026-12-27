@@ -126,7 +126,7 @@ struct RequestListView: View {
                                             Label("Approve", systemImage: "checkmark.circle")
                                         }
                                     }
-                                    if vm.isAdmin && (request.status == 1 || request.status == 2) {
+                                    if vm.isAdmin && request.status == 1 {
                                         Button {
                                             vm.declineRequest(request)
                                         } label: {
