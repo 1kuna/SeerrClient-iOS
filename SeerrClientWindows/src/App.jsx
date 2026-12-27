@@ -1,0 +1,635 @@
+// src/App.jsx
+// Kuna Seerr for Windows — Discover, Library, Search, Live Downloads, Settings
+// Full parity with iOS/iPadOS/tvOS + cross-device Jellyfin watch progress sync.
+
+import React, { useEffect, useState, useCallback } from 'react';
+import {
+  Film, PlaySquare, Search, ArrowDownCircle, Settings,
+  Minus, Square, X, Wifi, Globe, Play, RefreshCw, LogOut, CheckCircle2, Tv
+} from 'lucide-react';
+import VideoPlayerModal from './components/VideoPlayerModal.jsx';
+import RequestModal from './components/RequestModal.jsx';
+
+function formatBytes(b) {
+  if (!b || b <= 0) return '0 MB';
+  const gb = b / 1e9;
+  return gb >= 1 ? `${gb.toFixed(2)} GB` : `${(b / 1e6).toFixed(0)} MB`;
+}
+
+function formatSpeed(bps) {
+  if (!bps || bps < 1024) return null;
+  const mb = bps / 1048576;
+  return mb >= 1 ? `${mb.toFixed(1)} MB/s` : `${Math.round(bps / 1024)} KB/s`;
+}
+
+function formatETA(sec) {
+  if (!sec || !Number.isFinite(sec) || sec <= 0 || sec > 8640000) return null;
+  const total = Math.round(sec);
+  if (total < 60) return `${total}s left`;
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  return h > 0 ? `${h}h ${m}m left` : `${m}m left`;
+}
+
+export default function App() {
+  const [cfg, setCfg] = useState(null);
+  const [tab, setTab] = useState('discover');
+  const [signedIn, setSignedIn] = useState(false);
+
+  // Sign-in form
+  const [loginForm, setLoginForm] = useState({
+    localSeerrURL: 'http://192.168.0.64:5055',
+    remoteSeerrURL: 'https://z-home-media.tail82cb7a.ts.net',
+    localJellyfinURL: 'http://192.168.0.64:8096',
+    remoteJellyfinURL: 'https://z-home-media.tail82cb7a.ts.net:8443',
+    username: 'kuna',
+    password: '',
+  });
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginErr, setLoginErr] = useState('');
+
+  // Data
+  const [trending, setTrending] = useState([]);
+  const [popMovies, setPopMovies] = useState([]);
+  const [popTV, setPopTV] = useState([]);
+  const [movieProfiles, setMovieProfiles] = useState([]);
+  const [tvProfiles, setTvProfiles] = useState([]);
+  const [continueWatching, setContinueWatching] = useState([]);
+  const [libMovies, setLibMovies] = useState([]);
+  const [libShows, setLibShows] = useState([]);
+  const [libFilter, setLibFilter] = useState('all');
+  const [activeDownloads, setActiveDownloads] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+
+  // Modals
+  const [selectedSeerrItem, setSelectedSeerrItem] = useState(null);
+  const [playingItem, setPlayingItem] = useState(null);
+  const [selectedSeries, setSelectedSeries] = useState(null);
+  const [seriesEpisodes, setSeriesEpisodes] = useState([]);
+
+  // Load persisted config on launch
+  useEffect(() => {
+    window.kunaAPI.state.get().then((s) => {
+      setCfg(s);
+      setLoginForm((prev) => ({
+        ...prev,
+        localSeerrURL: s.localSeerrURL || prev.localSeerrURL,
+        remoteSeerrURL: s.remoteSeerrURL || prev.remoteSeerrURL,
+        localJellyfinURL: s.localJellyfinURL || prev.localJellyfinURL,
+        remoteJellyfinURL: s.remoteJellyfinURL || prev.remoteJellyfinURL,
+        username: s.username || prev.username,
+      }));
+      if (s.seerrCookie && s.jellyfinToken) {
+        setSignedIn(true);
+      }
+    });
+  }, []);
+
+  const refreshLibrary = useCallback(async (userIdOverride) => {
+    const uid = userIdOverride || cfg?.jellyfinUserId;
+    if (!uid) return;
+    const fields = 'Overview,MediaSources,ProviderIds,UserData';
+    const [cw, mv, tv] = await Promise.all([
+      window.kunaAPI.jellyfin({ path: `/Users/${uid}/Items/Resume?Limit=12&Recursive=true&MediaTypes=Video&Fields=${fields}` }).catch(() => ({ Items: [] })),
+      window.kunaAPI.jellyfin({ path: `/Users/${uid}/Items?IncludeItemTypes=Movie&Recursive=true&SortBy=DateCreated,SortName&SortOrder=Descending&Fields=${fields}` }).catch(() => ({ Items: [] })),
+      window.kunaAPI.jellyfin({ path: `/Users/${uid}/Items?IncludeItemTypes=Series&Recursive=true&SortBy=DateCreated,SortName&SortOrder=Descending&Fields=${fields}` }).catch(() => ({ Items: [] })),
+    ]);
+    setContinueWatching(cw.Items || []);
+    setLibMovies(mv.Items || []);
+    setLibShows(tv.Items || []);
+  }, [cfg?.jellyfinUserId]);
+
+  const refreshDiscover = useCallback(async () => {
+    const [tr, mv, tv] = await Promise.all([
+      window.kunaAPI.seerr({ path: '/api/v1/discover/trending?page=1' }).catch(() => ({ results: [] })),
+      window.kunaAPI.seerr({ path: '/api/v1/discover/movies?page=1' }).catch(() => ({ results: [] })),
+      window.kunaAPI.seerr({ path: '/api/v1/discover/tv?page=1' }).catch(() => ({ results: [] })),
+    ]);
+    setTrending(tr.results || []);
+    setPopMovies(mv.results || []);
+    setPopTV(tv.results || []);
+
+    // Profiles
+    for (const [svc, setter] of [['radarr', setMovieProfiles], ['sonarr', setTvProfiles]]) {
+      window.kunaAPI.seerr({ path: `/api/v1/service/${svc}` })
+        .then((servers) => {
+          const def = servers.find((s) => s.isDefault) || servers[0];
+          if (!def) return;
+          return window.kunaAPI.seerr({ path: `/api/v1/service/${svc}/${def.id}` });
+        })
+        .then((det) => { if (det?.profiles) setter(det.profiles); })
+        .catch(() => {});
+    }
+  }, []);
+
+  const refreshDownloads = useCallback(async () => {
+    try {
+      const [reqs, torrents] = await Promise.all([
+        window.kunaAPI.seerr({ path: '/api/v1/request?take=30&skip=0&filter=all' }).catch(() => ({ results: [] })),
+        window.kunaAPI.qbitTorrents().catch(() => []),
+      ]);
+      const seen = new Set();
+      const items = [];
+      for (const r of reqs.results || []) {
+        const dls = [...(r.media?.downloadStatus || []), ...(r.media?.downloadStatus4k || [])];
+        for (const d of dls) {
+          const key = `${d.externalId || 0}-${d.title || ''}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const qMatch = torrents.find((t) => (t.name || '').toLowerCase() === (d.title || '').toLowerCase());
+          const size = qMatch?.size || d.size || 0;
+          const progress = qMatch?.progress ?? (size > 0 ? Math.max(0, (size - (d.sizeLeft ?? size)) / size) : 0);
+          items.push({
+            id: key,
+            title: d.title || 'Downloading…',
+            progress,
+            size,
+            downloaded: size * progress,
+            speed: qMatch?.dlspeed || null,
+            eta: qMatch?.eta || null,
+            timeLeft: d.timeLeft,
+            seeders: qMatch?.num_seeds ?? null,
+          });
+        }
+      }
+      setActiveDownloads(items);
+    } catch (_) {}
+  }, []);
+
+  useEffect(() => {
+    if (!signedIn || !cfg) return;
+    refreshDiscover();
+    refreshLibrary(cfg.jellyfinUserId);
+    refreshDownloads();
+  }, [signedIn, cfg?.jellyfinUserId, refreshDiscover, refreshLibrary, refreshDownloads]);
+
+  // Live download polling (every 4s while active, 20s idle)
+  useEffect(() => {
+    if (!signedIn) return;
+    const ms = activeDownloads.length > 0 ? 4000 : 20000;
+    const t = setInterval(refreshDownloads, ms);
+    return () => clearInterval(t);
+  }, [signedIn, activeDownloads.length, refreshDownloads]);
+
+  // Search debounce
+  useEffect(() => {
+    if (!signedIn || !searchQuery.trim()) {
+      setSearchResults([]);
+      return;
+    }
+    const t = setTimeout(() => {
+      window.kunaAPI.seerr({ path: `/api/v1/search?query=${encodeURIComponent(searchQuery.trim())}&page=1` })
+        .then((d) => setSearchResults(d.results || []))
+        .catch(() => {});
+    }, 280);
+    return () => clearTimeout(t);
+  }, [searchQuery, signedIn]);
+
+  async function handleSignIn(e) {
+    e.preventDefault();
+    setLoginBusy(true);
+    setLoginErr('');
+    try {
+      const next = await window.kunaAPI.auth.signIn(loginForm);
+      setCfg(next);
+      setSignedIn(true);
+      setLoginForm((prev) => ({ ...prev, password: '' }));
+    } catch (err) {
+      setLoginErr(err.message || 'Sign-in failed');
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function handleSignOut() {
+    await window.kunaAPI.auth.signOut();
+    setSignedIn(false);
+  }
+
+  async function openSeries(series) {
+    setSelectedSeries(series);
+    setSeriesEpisodes([]);
+    try {
+      const res = await window.kunaAPI.jellyfin({
+        path: `/Shows/${series.Id}/Episodes?UserId=${cfg.jellyfinUserId}&Fields=Overview,MediaSources,UserData`,
+      });
+      setSeriesEpisodes(res.Items || []);
+    } catch (_) {}
+  }
+
+  function jellyfinPoster(id, width = 400) {
+    if (!cfg?.activeJellyfinURL) return '';
+    return `${cfg.activeJellyfinURL}/Items/${id}/Images/Primary?maxWidth=${width}&quality=90`;
+  }
+
+  function jellyfinBackdrop(id, width = 800) {
+    if (!cfg?.activeJellyfinURL) return '';
+    return `${cfg.activeJellyfinURL}/Items/${id}/Images/Backdrop?maxWidth=${width}&quality=85`;
+  }
+
+  function findJellyfinMatch(seerrItem) {
+    const tmdb = String(seerrItem.id);
+    const isTV = seerrItem.mediaType === 'tv' || (!seerrItem.title && !!seerrItem.name);
+    const pool = isTV ? libShows : libMovies;
+    return pool.find((i) => i.ProviderIds?.Tmdb === tmdb || i.ProviderIds?.tmdb === tmdb);
+  }
+
+  const displayedLibrary = libFilter === 'movies' ? libMovies : libFilter === 'tv' ? libShows : [...libMovies, ...libShows];
+
+  return (
+    <div className="app-shell">
+      {/* Custom Windows Titlebar */}
+      <div className="titlebar">
+        <div className="titlebar-brand">
+          <Film size={17} color="#60a5fa" />
+          <span>Kuna Seerr</span>
+          {cfg && (
+            <span className={`route-pill ${cfg.activeRoute === 'remote' ? 'remote' : ''}`}>
+              {cfg.activeRoute === 'remote' ? <Globe size={11} /> : <Wifi size={11} />}
+              {cfg.activeRoute === 'remote' ? 'Remote (Funnel)' : 'Home LAN'}
+            </span>
+          )}
+        </div>
+        <div className="win-controls">
+          <button className="win-btn" onClick={() => window.kunaAPI.win.minimize()}><Minus size={14} /></button>
+          <button className="win-btn" onClick={() => window.kunaAPI.win.maximize()}><Square size={12} /></button>
+          <button className="win-btn close" onClick={() => window.kunaAPI.win.close()}><X size={15} /></button>
+        </div>
+      </div>
+
+      {!signedIn ? (
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+          <form className="glass-card" onSubmit={handleSignIn} style={{ width: '100%', maxWidth: 440, padding: 28, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Film size={26} color="#60a5fa" />
+              <div>
+                <div style={{ fontSize: 20, fontWeight: 800 }}>Sign in to Kuna Seerr</div>
+                <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>Connects Seerr + Jellyfin Library with LAN ↔ Funnel auto-switch</div>
+              </div>
+            </div>
+
+            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>SEERR LAN URL</label>
+            <input className="input" value={loginForm.localSeerrURL} onChange={(e) => setLoginForm({ ...loginForm, localSeerrURL: e.target.value })} />
+
+            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>JELLYFIN LAN URL</label>
+            <input className="input" value={loginForm.localJellyfinURL} onChange={(e) => setLoginForm({ ...loginForm, localJellyfinURL: e.target.value })} />
+
+            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>USERNAME</label>
+            <input className="input" value={loginForm.username} onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })} />
+
+            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>PASSWORD</label>
+            <input className="input" type="password" value={loginForm.password} onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })} autoFocus />
+
+            {loginErr && <div style={{ color: '#f87171', fontSize: 13 }}>{loginErr}</div>}
+
+            <button className="btn-primary" type="submit" disabled={loginBusy || !loginForm.password} style={{ marginTop: 6 }}>
+              {loginBusy ? 'Signing in…' : 'Sign In'}
+            </button>
+          </form>
+        </div>
+      ) : (
+        <div className="workspace">
+          {/* Sidebar */}
+          <aside className="sidebar">
+            <button className={`nav-item ${tab === 'discover' ? 'active' : ''}`} onClick={() => setTab('discover')}>
+              <Film size={18} /> Discover
+            </button>
+            <button className={`nav-item ${tab === 'library' ? 'active' : ''}`} onClick={() => { setTab('library'); refreshLibrary(); }}>
+              <PlaySquare size={18} /> Library
+            </button>
+            <button className={`nav-item ${tab === 'search' ? 'active' : ''}`} onClick={() => setTab('search')}>
+              <Search size={18} /> Search
+            </button>
+            <button className={`nav-item ${tab === 'downloads' ? 'active' : ''}`} onClick={() => { setTab('downloads'); refreshDownloads(); }}>
+              <ArrowDownCircle size={18} /> Downloads
+              {activeDownloads.length > 0 && <span className="nav-badge">{activeDownloads.length}</span>}
+            </button>
+
+            <div style={{ flex: 1 }} />
+
+            <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
+              <Settings size={18} /> Settings
+            </button>
+          </aside>
+
+          {/* Main Content */}
+          <main className="content">
+            {tab === 'discover' && (
+              <>
+                {activeDownloads.length > 0 && (
+                  <div className="glass-card" onClick={() => setTab('downloads')} style={{ padding: 16, marginBottom: 24, cursor: 'pointer', borderColor: 'rgba(59,130,246,0.38)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14 }}>
+                        <span className="live-dot" /> Downloading: {activeDownloads[0].title}
+                      </div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: '#60a5fa' }}>
+                        {(activeDownloads[0].progress * 100).toFixed(1)}%
+                        {formatSpeed(activeDownloads[0].speed) ? ` · ${formatSpeed(activeDownloads[0].speed)}` : ''}
+                        {formatETA(activeDownloads[0].eta) ? ` · ${formatETA(activeDownloads[0].eta)}` : ''}
+                      </div>
+                    </div>
+                    <div className="progress-track">
+                      <div className="progress-fill" style={{ width: `${Math.round(activeDownloads[0].progress * 100)}%` }} />
+                    </div>
+                  </div>
+                )}
+
+                <PosterShelf title="Trending Now" items={trending} onSelect={setSelectedSeerrItem} />
+                <PosterShelf title="Popular Movies" items={popMovies} onSelect={setSelectedSeerrItem} />
+                <PosterShelf title="Popular TV Shows" items={popTV} onSelect={setSelectedSeerrItem} />
+              </>
+            )}
+
+            {tab === 'library' && (
+              <>
+                {continueWatching.length > 0 && (
+                  <div style={{ marginBottom: 28 }}>
+                    <div className="section-header">
+                      <div className="section-title">Continue Watching</div>
+                    </div>
+                    <div className="poster-row">
+                      {continueWatching.map((item) => {
+                        const pct = item.UserData?.PlayedPercentage || 0;
+                        return (
+                          <div key={item.Id} className="cw-card" onClick={() => setPlayingItem(item)}>
+                            <div className="cw-thumb">
+                              <img src={jellyfinBackdrop(item.SeriesId || item.Id)} alt={item.Name} onError={(e) => { e.currentTarget.src = jellyfinPoster(item.Id); }} />
+                              <div style={{ position: 'absolute', bottom: 8, left: 10, right: 10 }}>
+                                <div className="progress-track">
+                                  <div className="progress-fill" style={{ width: `${Math.min(100, Math.round(pct))}%` }} />
+                                </div>
+                              </div>
+                            </div>
+                            <div className="poster-title">{item.SeriesName || item.Name}</div>
+                            <div className="poster-sub">{item.SeriesName ? item.Name : `${Math.round(pct)}% watched`}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="section-header">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div className="section-title">Your Library</div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      {[['all', 'All'], ['movies', 'Movies'], ['tv', 'TV Shows']].map(([id, label]) => (
+                        <button key={id} className={libFilter === id ? 'btn-primary' : 'btn-secondary'} style={{ padding: '5px 12px', fontSize: 12 }} onClick={() => setLibFilter(id)}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    className="btn-secondary"
+                    onClick={async () => {
+                      await window.kunaAPI.jellyfin({ method: 'POST', path: '/Library/Refresh' }).catch(() => {});
+                      setTimeout(() => refreshLibrary(), 1500);
+                    }}
+                  >
+                    <RefreshCw size={14} /> Scan NAS
+                  </button>
+                </div>
+
+                <div className="poster-grid">
+                  {displayedLibrary.map((item) => {
+                    const video = item.MediaSources?.[0]?.MediaStreams?.find((s) => s.Type === 'Video');
+                    const is4K = (video?.Width || 0) >= 3800;
+                    const isHDR = (video?.VideoRange || '').toLowerCase().includes('hdr');
+                    return (
+                      <div key={item.Id} className="poster-card" onClick={() => item.Type === 'Series' ? openSeries(item) : setPlayingItem(item)}>
+                        <div className="poster-frame">
+                          <img src={jellyfinPoster(item.Id)} alt={item.Name} />
+                          <div className="poster-badges">
+                            {is4K && <span className="badge blue">4K</span>}
+                            {isHDR && <span className="badge gold">HDR</span>}
+                          </div>
+                        </div>
+                        <div className="poster-title">{item.Name}</div>
+                        <div className="poster-sub">{item.ProductionYear || (item.Type === 'Series' ? 'TV Series' : '')}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {tab === 'search' && (
+              <>
+                <div style={{ marginBottom: 22 }}>
+                  <input
+                    className="input"
+                    placeholder="Search movies & TV shows to request…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    autoFocus
+                    style={{ fontSize: 16, padding: '14px 18px' }}
+                  />
+                </div>
+                <div className="poster-grid">
+                  {searchResults.map((item) => (
+                    <div key={`${item.mediaType}-${item.id}`} className="poster-card" onClick={() => setSelectedSeerrItem(item)}>
+                      <div className="poster-frame">
+                        {item.posterPath && <img src={`https://image.tmdb.org/t/p/w342${item.posterPath}`} alt={item.title || item.name} />}
+                        <div className="poster-badges">
+                          {item.mediaInfo?.status === 5 && <span className="badge green">Available</span>}
+                        </div>
+                      </div>
+                      <div className="poster-title">{item.title || item.name}</div>
+                      <div className="poster-sub">{(item.releaseDate || item.firstAirDate || '').slice(0, 4)}</div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {tab === 'downloads' && (
+              <>
+                <div className="section-header">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div className="section-title">Active Queue</div>
+                    <span className="route-pill"><span className="live-dot" /> Live</span>
+                  </div>
+                </div>
+
+                {activeDownloads.length === 0 ? (
+                  <div className="glass-card" style={{ padding: 24, display: 'flex', alignItems: 'center', gap: 14 }}>
+                    <CheckCircle2 size={28} color="#4ade80" />
+                    <div>
+                      <div style={{ fontWeight: 700 }}>All caught up</div>
+                      <div style={{ fontSize: 13, color: 'var(--muted)' }}>Requested movies & TV shows appear here live with speed, percentage, and ETA.</div>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {activeDownloads.map((dl) => (
+                      <div key={dl.id} className="glass-card" style={{ padding: 18 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
+                          <div style={{ fontWeight: 700 }}>{dl.title}</div>
+                          <div style={{ fontWeight: 700, color: '#60a5fa' }}>{(dl.progress * 100).toFixed(1)}%</div>
+                        </div>
+                        <div className="progress-track" style={{ marginBottom: 10 }}>
+                          <div className="progress-fill" style={{ width: `${Math.round(dl.progress * 100)}%` }} />
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--muted)' }}>
+                          <span>{formatBytes(dl.downloaded)} / {formatBytes(dl.size)}{dl.seeders != null ? ` · ${dl.seeders} seeds` : ''}</span>
+                          <span>
+                            {formatSpeed(dl.speed) ? `${formatSpeed(dl.speed)} · ` : ''}
+                            {formatETA(dl.eta) || dl.timeLeft || 'Downloading…'}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {tab === 'settings' && cfg && (
+              <div style={{ maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 18 }}>
+                <div className="section-title">Settings</div>
+                <div className="glass-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ fontWeight: 700 }}>Away-From-Home Auto-Switch</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                    Active route: <strong style={{ color: 'white' }}>{cfg.activeRoute === 'remote' ? 'Remote (Tailscale Funnel)' : 'Home LAN'}</strong>
+                  </div>
+                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>LAN SEERR URL</label>
+                  <input className="input" value={cfg.localSeerrURL} onChange={(e) => setCfg({ ...cfg, localSeerrURL: e.target.value })} />
+                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>REMOTE FUNNEL SEERR URL</label>
+                  <input className="input" value={cfg.remoteSeerrURL} onChange={(e) => setCfg({ ...cfg, remoteSeerrURL: e.target.value })} />
+                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>LAN JELLYFIN URL</label>
+                  <input className="input" value={cfg.localJellyfinURL} onChange={(e) => setCfg({ ...cfg, localJellyfinURL: e.target.value })} />
+                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>REMOTE FUNNEL JELLYFIN URL</label>
+                  <input className="input" value={cfg.remoteJellyfinURL} onChange={(e) => setCfg({ ...cfg, remoteJellyfinURL: e.target.value })} />
+                  <button
+                    className="btn-primary"
+                    onClick={async () => {
+                      const updated = await window.kunaAPI.state.update({
+                        localSeerrURL: cfg.localSeerrURL,
+                        remoteSeerrURL: cfg.remoteSeerrURL,
+                        localJellyfinURL: cfg.localJellyfinURL,
+                        remoteJellyfinURL: cfg.remoteJellyfinURL,
+                      });
+                      setCfg(updated);
+                    }}
+                  >
+                    Save & Re-check Route
+                  </button>
+                </div>
+
+                <div className="glass-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontWeight: 700 }}>qBittorrent Live Telemetry (Optional)</span>
+                    <input type="checkbox" checked={!!cfg.qbitEnabled} onChange={(e) => setCfg({ ...cfg, qbitEnabled: e.target.checked })} />
+                  </div>
+                  {cfg.qbitEnabled && (
+                    <>
+                      <input className="input" placeholder="http://192.168.0.64:8080" value={cfg.qbitURL} onChange={(e) => setCfg({ ...cfg, qbitURL: e.target.value })} />
+                      <input className="input" placeholder="Username" value={cfg.qbitUsername} onChange={(e) => setCfg({ ...cfg, qbitUsername: e.target.value })} />
+                      <input className="input" type="password" placeholder="Password" value={cfg.qbitPassword} onChange={(e) => setCfg({ ...cfg, qbitPassword: e.target.value })} />
+                      <button
+                        className="btn-secondary"
+                        onClick={async () => {
+                          const updated = await window.kunaAPI.state.update({
+                            qbitEnabled: cfg.qbitEnabled,
+                            qbitURL: cfg.qbitURL,
+                            qbitUsername: cfg.qbitUsername,
+                            qbitPassword: cfg.qbitPassword,
+                          });
+                          setCfg(updated);
+                        }}
+                      >
+                        Save qBittorrent Settings
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                <button className="btn-secondary" style={{ color: '#f87171', borderColor: 'rgba(248,113,113,0.35)' }} onClick={handleSignOut}>
+                  <LogOut size={15} /> Sign Out
+                </button>
+              </div>
+            )}
+          </main>
+        </div>
+      )}
+
+      {/* Seerr Request / Detail Modal */}
+      {selectedSeerrItem && (
+        <RequestModal
+          item={selectedSeerrItem}
+          jellyfinMatch={findJellyfinMatch(selectedSeerrItem)}
+          profiles={(selectedSeerrItem.mediaType === 'tv' || (!selectedSeerrItem.title && !!selectedSeerrItem.name)) ? tvProfiles : movieProfiles}
+          onPlay={(jfItem) => { setSelectedSeerrItem(null); setPlayingItem(jfItem); }}
+          onRequested={() => setTimeout(refreshDownloads, 1500)}
+          onClose={() => setSelectedSeerrItem(null)}
+        />
+      )}
+
+      {/* TV Series Episodes Modal */}
+      {selectedSeries && (
+        <div className="modal-backdrop" onClick={() => setSelectedSeries(null)}>
+          <div className="modal-panel" style={{ padding: 24 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 20, fontWeight: 800 }}>
+                <Tv size={20} color="#60a5fa" /> {selectedSeries.Name}
+              </div>
+              <button className="btn-secondary" onClick={() => setSelectedSeries(null)}><X size={16} /></button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {seriesEpisodes.map((ep) => (
+                <button
+                  key={ep.Id}
+                  className="btn-secondary"
+                  style={{ justifyContent: 'space-between', padding: '12px 16px' }}
+                  onClick={() => { setSelectedSeries(null); setPlayingItem(ep); }}
+                >
+                  <span>S{String(ep.ParentIndexNumber || 0).padStart(2, '0')}E{String(ep.IndexNumber || 0).padStart(2, '0')} · {ep.Name}</span>
+                  <Play size={14} />
+                </button>
+              ))}
+              {seriesEpisodes.length === 0 && <div style={{ color: 'var(--muted)' }}>Loading episodes…</div>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen Video Player */}
+      {playingItem && (
+        <VideoPlayerModal
+          item={playingItem}
+          onClose={() => {
+            setPlayingItem(null);
+            refreshLibrary();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function PosterShelf({ title, items, onSelect }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <div>
+      <div className="section-header">
+        <div className="section-title">{title}</div>
+      </div>
+      <div className="poster-row">
+        {items.map((item) => (
+          <div key={`${item.mediaType || 'm'}-${item.id}`} className="poster-card" onClick={() => onSelect(item)}>
+            <div className="poster-frame">
+              {item.posterPath && <img src={`https://image.tmdb.org/t/p/w342${item.posterPath}`} alt={item.title || item.name} />}
+              <div className="poster-badges">
+                {item.mediaInfo?.status === 5 && <span className="badge green">Available</span>}
+              </div>
+            </div>
+            <div className="poster-title">{item.title || item.name}</div>
+            <div className="poster-sub">{(item.releaseDate || item.firstAirDate || '').slice(0, 4)}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

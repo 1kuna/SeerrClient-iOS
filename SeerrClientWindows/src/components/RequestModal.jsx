@@ -1,0 +1,195 @@
+// src/components/RequestModal.jsx
+// Liquid Glass Movie/TV detail + Request modal matching the iOS 3-preset picker
+// (4K Compact 2-20GB, 1080p HD, 4K Full) + TV full-season selector + Watch Now.
+
+import React, { useEffect, useState } from 'react';
+import { X, Play, Download, Tv, Film, Sparkles, CheckCircle2, Loader2 } from 'lucide-react';
+
+const PRESETS = [
+  { id: '4k_compact', title: '4K Compact', badge: '4K · 2–20GB', sub: '2–20 GB · HDR Preferred · Auto 1080p Fallback' },
+  { id: '1080p', title: '1080p HD', badge: '1080p', sub: '2–6 GB · Fast download · 1080p' },
+  { id: '4k_full', title: '4K Full', badge: '4K MAX', sub: 'Unrestricted Ultra-HD · Large files' },
+];
+
+export default function RequestModal({ item, jellyfinMatch, profiles, onPlay, onRequested, onClose }) {
+  const isTV = item.mediaType === 'tv' || (!item.title && !!item.name);
+  const [preset, setPreset] = useState('4k_compact');
+  const [details, setDetails] = useState(null);
+  const [allSeasons, setAllSeasons] = useState(true);
+  const [selectedSeasons, setSelectedSeasons] = useState([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    window.kunaAPI.seerr({ path: `/api/v1/${isTV ? 'tv' : 'movie'}/${item.id}` })
+      .then((d) => {
+        setDetails(d);
+        if (isTV && d.seasons) {
+          const nums = d.seasons.map((s) => s.seasonNumber).filter((n) => n > 0);
+          setSelectedSeasons(nums);
+        }
+      })
+      .catch(() => {});
+  }, [item.id, isTV]);
+
+  function resolveProfileId() {
+    if (!profiles?.length) return undefined;
+    const find = (fn) => profiles.find((p) => fn((p.name || '').toLowerCase()))?.id;
+    if (preset === '4k_compact') return find((n) => n.includes('4k compact') || n.includes('compact'));
+    if (preset === '1080p') return find((n) => n === 'hd-1080p') ?? find((n) => n.includes('1080'));
+    if (preset === '4k_full') return find((n) => n === 'ultra-hd') ?? find((n) => n.includes('ultra'));
+    return undefined;
+  }
+
+  async function handleRequest() {
+    setSubmitting(true);
+    setError('');
+    try {
+      const body = {
+        mediaType: isTV ? 'tv' : 'movie',
+        mediaId: item.id,
+        is4k: false,
+      };
+      const pid = resolveProfileId();
+      if (pid != null) body.profileId = pid;
+      if (isTV) {
+        body.seasons = allSeasons ? 'all' : selectedSeasons;
+        if (details?.externalIds?.tvdbId) body.tvdbId = details.externalIds.tvdbId;
+      }
+      await window.kunaAPI.seerr({ method: 'POST', path: '/api/v1/request', body });
+      setSuccess(true);
+      onRequested?.();
+    } catch (err) {
+      setError(err.message || 'Request failed');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const backdrop = item.backdropPath ? `https://image.tmdb.org/t/p/w1280${item.backdropPath}` : null;
+  const poster = item.posterPath ? `https://image.tmdb.org/t/p/w342${item.posterPath}` : null;
+  const title = item.title || item.name || 'Untitled';
+  const year = (item.releaseDate || item.firstAirDate || '').slice(0, 4);
+  const seasonList = (details?.seasons || []).filter((s) => s.seasonNumber > 0);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+        <div style={{ position: 'relative', height: 220, background: '#111827', overflow: 'hidden' }}>
+          {backdrop && (
+            <img src={backdrop} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.55 }} />
+          )}
+          <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to top, rgba(15,21,35,1), transparent)' }} />
+          <button
+            className="btn-secondary"
+            style={{ position: 'absolute', top: 14, right: 14, padding: 8, borderRadius: '50%' }}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+          <div style={{ position: 'absolute', bottom: 16, left: 24, right: 24, display: 'flex', gap: 18, alignItems: 'flex-end' }}>
+            {poster && (
+              <img src={poster} alt={title} style={{ width: 96, height: 144, borderRadius: 12, objectFit: 'cover', border: '1px solid rgba(255,255,255,0.2)', boxShadow: '0 10px 28px rgba(0,0,0,0.5)' }} />
+            )}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 24, fontWeight: 800, lineHeight: 1.15 }}>{title}</div>
+              <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 6 }}>
+                {year}{year ? ' · ' : ''}{isTV ? 'TV Show' : 'Movie'}
+                {item.voteAverage ? ` · ★ ${item.voteAverage.toFixed(1)}` : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 18 }}>
+          {item.overview && (
+            <p style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--muted)' }}>{item.overview}</p>
+          )}
+
+          {jellyfinMatch && jellyfinMatch.Type !== 'Series' && (
+            <button className="btn-primary" style={{ background: 'linear-gradient(135deg, #16a34a, #22c55e)', borderColor: 'rgba(74,222,128,0.5)' }} onClick={() => onPlay(jellyfinMatch)}>
+              <Play size={16} fill="white" /> {jellyfinMatch.UserData?.PlaybackPositionTicks > 150000000 ? 'Resume in Player' : 'Watch Now'}
+            </button>
+          )}
+
+          {!success ? (
+            <div className="glass-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ fontWeight: 700, fontSize: 15 }}>Resolution & Quality</span>
+                <span className="badge blue">{PRESETS.find((p) => p.id === preset)?.badge}</span>
+              </div>
+
+              <div className="preset-grid">
+                {PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    className={`preset-card ${preset === p.id ? 'selected' : ''}`}
+                    onClick={() => setPreset(p.id)}
+                  >
+                    {p.id === '4k_compact' ? <Tv size={18} /> : p.id === '1080p' ? <Sparkles size={18} /> : <Film size={18} />}
+                    <span style={{ fontWeight: 700, fontSize: 13 }}>{p.title}</span>
+                    <span style={{ fontSize: 11, opacity: 0.78 }}>{p.badge}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                {PRESETS.find((p) => p.id === preset)?.sub}
+              </div>
+
+              {isTV && seasonList.length > 0 && (
+                <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className={allSeasons ? 'btn-primary' : 'btn-secondary'} style={{ flex: 1, padding: '7px 12px' }} onClick={() => setAllSeasons(true)}>
+                      All Seasons ({seasonList.length})
+                    </button>
+                    <button className={!allSeasons ? 'btn-primary' : 'btn-secondary'} style={{ flex: 1, padding: '7px 12px' }} onClick={() => setAllSeasons(false)}>
+                      Pick Seasons
+                    </button>
+                  </div>
+                  {!allSeasons && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {seasonList.map((s) => {
+                        const active = selectedSeasons.includes(s.seasonNumber);
+                        return (
+                          <button
+                            key={s.seasonNumber}
+                            className={active ? 'btn-primary' : 'btn-secondary'}
+                            style={{ padding: '5px 12px', fontSize: 12 }}
+                            onClick={() =>
+                              setSelectedSeasons((prev) =>
+                                active ? prev.filter((n) => n !== s.seasonNumber) : [...prev, s.seasonNumber].sort((a, b) => a - b)
+                              )
+                            }
+                          >
+                            Season {s.seasonNumber}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {error && <div style={{ color: '#f87171', fontSize: 13 }}>{error}</div>}
+
+              <button className="btn-primary" disabled={submitting || (isTV && !allSeasons && selectedSeasons.length === 0)} onClick={handleRequest}>
+                {submitting ? <Loader2 size={16} /> : <Download size={16} />}
+                {submitting ? 'Submitting…' : `Request · ${PRESETS.find((p) => p.id === preset)?.title}`}
+              </button>
+            </div>
+          ) : (
+            <div className="glass-card" style={{ padding: 18, display: 'flex', alignItems: 'center', gap: 12, borderColor: 'rgba(74,222,128,0.4)' }}>
+              <CheckCircle2 size={24} color="#4ade80" />
+              <div>
+                <div style={{ fontWeight: 700 }}>Requested!</div>
+                <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>Downloading on your NAS — live progress is now tracking in Downloads.</div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

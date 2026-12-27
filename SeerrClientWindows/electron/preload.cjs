@@ -1,0 +1,25 @@
+// electron/preload.cjs
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('kunaAPI', {
+  win: {
+    minimize: () => ipcRenderer.invoke('win:minimize'),
+    maximize: () => ipcRenderer.invoke('win:maximize'),
+    close: () => ipcRenderer.invoke('win:close'),
+    isMaximized: () => ipcRenderer.invoke('win:isMaximized'),
+  },
+  state: {
+    get: () => ipcRenderer.invoke('state:get'),
+    update: (patch) => ipcRenderer.invoke('state:update', patch),
+    resolveRoute: () => ipcRenderer.invoke('route:resolve'),
+  },
+  auth: {
+    signIn: (creds) => ipcRenderer.invoke('auth:signIn', creds),
+    signOut: () => ipcRenderer.invoke('auth:signOut'),
+  },
+  seerr: (opts) => ipcRenderer.invoke('seerr:request', opts),
+  jellyfin: (opts) => ipcRenderer.invoke('jellyfin:request', opts),
+  resolvePlayback: (opts) => ipcRenderer.invoke('jellyfin:resolvePlayback', opts),
+  qbitTorrents: () => ipcRenderer.invoke('qbit:torrents'),
+  openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+});

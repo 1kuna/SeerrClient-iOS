@@ -1,0 +1,55 @@
+{
+  "name": "kuna-seerr-windows",
+  "productName": "Kuna Seerr",
+  "version": "1.1.0",
+  "description": "Native Windows desktop client for Seerr & Jellyfin with live downloads, 4K HDR streaming, and cross-device watch sync.",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "electron .",
+    "dist:win": "vite build && electron-builder --win --x64"
+  },
+  "dependencies": {
+    "hls.js": "^1.5.18",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8",
+    "vite": "^6.1.0"
+  },
+  "build": {
+    "appId": "com.kuna.SeerrClient.desktop",
+    "productName": "Kuna Seerr",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": ["x64"]
+        },
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

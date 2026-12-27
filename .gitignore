@@ -51,3 +51,7 @@ Icon
 # Secrets
 *.env
 Secrets.swift
+
+SeerrClientWindows/node_modules/
+SeerrClientWindows/dist/
+SeerrClientWindows/release/
