@@ -132,21 +132,29 @@ public final class TVSeerrService {
 
     @ObservationIgnored
     private let session: URLSession
+    @ObservationIgnored
+    private var sessionCookieHeader: String? {
+        didSet { UserDefaults.standard.set(sessionCookieHeader, forKey: Keys.sessionCookie) }
+    }
 
     private enum Keys {
         static let serverURL = "SeerrClientTV.seerr.serverURL"
         static let username = "SeerrClientTV.seerr.username"
+        static let sessionCookie = "SeerrClientTV.seerr.sessionCookie"
     }
 
     public init() {
         let config = URLSessionConfiguration.default
-        config.httpCookieAcceptPolicy = .always
-        config.httpShouldSetCookies = true
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
         self.session = URLSession(configuration: config)
 
         let d = UserDefaults.standard
         self.serverURL = d.string(forKey: Keys.serverURL) ?? "http://192.168.0.64:5055"
         self.username = d.string(forKey: Keys.username)
+        self.sessionCookieHeader = d.string(forKey: Keys.sessionCookie)
+        self.isConnected = !(self.sessionCookieHeader ?? "").isEmpty
     }
 
     public var baseURL: String {
@@ -156,10 +164,20 @@ public final class TVSeerrService {
         return s
     }
 
+    private func authorizedRequest(url: URL, method: String = "GET", timeout: TimeInterval = 10) -> URLRequest {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = timeout
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let cookie = sessionCookieHeader, !cookie.isEmpty {
+            req.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
+        return req
+    }
+
     public func checkExistingSession() async {
         guard !baseURL.isEmpty, let url = URL(string: "\(baseURL)/api/v1/auth/me") else { return }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 8
+        let req = authorizedRequest(url: url, timeout: 8)
         do {
             let (_, resp) = try await session.data(for: req)
             if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
@@ -168,7 +186,8 @@ public final class TVSeerrService {
                 await refreshAll()
             } else {
                 isConnected = false
-                lastError = "Sign in to Seerr in Settings to load Discover."
+                sessionCookieHeader = nil
+                lastError = "Sign in to Seerr to load Discover."
             }
         } catch {
             lastError = "Couldn't reach Seerr (\(baseURL)): \(error.localizedDescription)"
@@ -180,8 +199,7 @@ public final class TVSeerrService {
         guard let url = URL(string: "\(baseURL)/api/v1/auth/jellyfin") else {
             throw URLError(.badURL)
         }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
+        var req = authorizedRequest(url: url, method: "POST", timeout: 15)
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["username": username, "password": password])
 
@@ -189,13 +207,22 @@ public final class TVSeerrService {
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.userAuthenticationRequired)
         }
+        if let headerFields = http.allHeaderFields as? [String: String] {
+            let cookies = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: url)
+            if !cookies.isEmpty {
+                let cookiePairs = cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                self.sessionCookieHeader = cookiePairs
+            }
+        }
         self.username = username
         self.isConnected = true
+        self.lastError = nil
         await refreshAll()
     }
 
     public func signOut() {
         isConnected = false
+        sessionCookieHeader = nil
         trending = []
         popularMovies = []
         popularTV = []
@@ -265,8 +292,7 @@ public final class TVSeerrService {
             body["profileId"] = profileId
         }
 
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
+        var req = authorizedRequest(url: url, method: "POST", timeout: 15)
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
@@ -285,13 +311,13 @@ public final class TVSeerrService {
 
     private func fetchPaged(_ path: String) async -> [TVMediaItem] {
         guard let url = URL(string: "\(baseURL)\(path)") else { return [] }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 10
+        let req = authorizedRequest(url: url, timeout: 10)
         do {
             let (data, resp) = try await session.data(for: req)
             if let http = resp as? HTTPURLResponse, http.statusCode == 401 || http.statusCode == 403 {
                 isConnected = false
-                lastError = "Seerr session expired — sign in again in Settings."
+                sessionCookieHeader = nil
+                lastError = "Seerr session expired — tap Sign In to Seerr."
                 return []
             }
             return (try? JSONDecoder().decode(TVPagedResponse.self, from: data).results) ?? []
@@ -304,7 +330,7 @@ public final class TVSeerrService {
     private func fetchActiveDownloads() async -> [TVDownloadItem] {
         guard let url = URL(string: "\(baseURL)/api/v1/request?take=30&skip=0&filter=all") else { return [] }
         do {
-            let (data, _) = try await session.data(from: url)
+            let (data, _) = try await session.data(for: authorizedRequest(url: url, timeout: 10))
             let reqs = (try? JSONDecoder().decode(TVRequestsResponse.self, from: data).results) ?? []
             var seen = Set<String>()
             var result: [TVDownloadItem] = []
@@ -323,12 +349,12 @@ public final class TVSeerrService {
     private func fetchProfiles(service: String) async -> [TVQualityProfile] {
         guard let listURL = URL(string: "\(baseURL)/api/v1/service/\(service)") else { return [] }
         do {
-            let (listData, _) = try await session.data(from: listURL)
+            let (listData, _) = try await session.data(for: authorizedRequest(url: listURL, timeout: 10))
             let servers = (try? JSONDecoder().decode([TVServiceServer].self, from: listData)) ?? []
             guard let def = servers.first(where: { $0.isDefault == true }) ?? servers.first,
                   let sid = def.id,
                   let detURL = URL(string: "\(baseURL)/api/v1/service/\(service)/\(sid)") else { return [] }
-            let (detData, _) = try await session.data(from: detURL)
+            let (detData, _) = try await session.data(for: authorizedRequest(url: detURL, timeout: 10))
             return (try? JSONDecoder().decode(TVServiceDetail.self, from: detData).profiles) ?? []
         } catch {
             return []

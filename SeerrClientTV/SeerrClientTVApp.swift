@@ -129,6 +129,7 @@ struct TVRootView: View {
 private struct TVSignInView: View {
     @Environment(TVSeerrService.self) private var seerr
     @Environment(JellyfinService.self) private var jellyfin
+    @Environment(\.dismiss) private var dismiss
 
     @State private var seerrURL = "http://192.168.0.64:5055"
     @State private var jellyfinURL = "http://192.168.0.64:8096"
@@ -191,6 +192,7 @@ private struct TVSignInView: View {
             try await seerr.signInWithJellyfin(seerrURL: seerrURL, username: username, password: password)
             try await jellyfin.signIn(url: jellyfinURL, username: username, password: password)
             password = ""
+            dismiss()
         } catch {
             errorMessage = "Sign-in failed: \(error.localizedDescription)"
         }
