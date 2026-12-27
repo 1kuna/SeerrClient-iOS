@@ -1,8 +1,9 @@
 // SeerrClientTVApp.swift
 // SeerrClientTV
 //
-// Native Apple TV (tvOS) companion app with SharePlay (GroupActivities) TV
-// continuation + Jellyfin Library browsing and native 4K HLS playback.
+// Full Apple TV (tvOS) Seerr + Jellyfin Library + Native Player app:
+// Discover, Library, Search, Downloads, and Settings — plus silent FaceTime
+// SharePlay support whenever you're watching and on a FaceTime call.
 
 import AVFoundation
 import AVKit
@@ -11,6 +12,7 @@ import SwiftUI
 
 @main
 struct SeerrClientTVApp: App {
+    @State private var seerr = TVSeerrService.shared
     @State private var jellyfin = JellyfinService.shared
     @State private var routeManager = NetworkRouteManager.shared
     @State private var sharePlay = SharePlayManager.shared
@@ -18,6 +20,7 @@ struct SeerrClientTVApp: App {
     var body: some Scene {
         WindowGroup {
             TVRootView()
+                .environment(seerr)
                 .environment(jellyfin)
                 .environment(routeManager)
                 .environment(sharePlay)
@@ -25,6 +28,7 @@ struct SeerrClientTVApp: App {
                     sharePlay.startListening()
                     Task {
                         _ = await routeManager.resolveBestRoute()
+                        await seerr.checkExistingSession()
                         if jellyfin.isConnected {
                             await jellyfin.refreshLibrary()
                         }
@@ -37,23 +41,21 @@ struct SeerrClientTVApp: App {
 // MARK: - TVRootView
 
 struct TVRootView: View {
+    @Environment(TVSeerrService.self) private var seerr
     @Environment(JellyfinService.self) private var jellyfin
     @Environment(NetworkRouteManager.self) private var routeManager
     @Environment(SharePlayManager.self) private var sharePlay
 
     @State private var playingItem: JellyfinItem?
-    @State private var selectedSeries: JellyfinItem?
-    @State private var urlInput = "http://192.168.0.64:8096"
-    @State private var usernameInput = "kuna"
-    @State private var passwordInput = ""
-    @State private var loginError: String?
+    @State private var selectedSeerrItem: TVMediaItem?
+    @State private var selectedLibraryItem: JellyfinItem?
 
     var body: some View {
-        NavigationStack {
-            if jellyfin.isConnected {
-                tvLibraryView
+        Group {
+            if seerr.isConnected || jellyfin.isConnected {
+                mainTabs
             } else {
-                tvConnectView
+                TVSignInView()
             }
         }
         .fullScreenCover(item: $playingItem) { item in
@@ -82,53 +84,161 @@ struct TVRootView: View {
                 isGuestPlayback: isGuest
             )
         }
-        .sheet(item: $selectedSeries) { series in
-            TVEpisodesSheet(series: series, jellyfin: jellyfin) { ep in
-                selectedSeries = nil
-                playingItem = ep
+        .sheet(item: $selectedSeerrItem) { item in
+            TVSeerrDetailSheet(item: item) { playable in
+                selectedSeerrItem = nil
+                playingItem = playable
+            }
+        }
+        .sheet(item: $selectedLibraryItem) { item in
+            TVLibraryDetailSheet(item: item) { playable in
+                selectedLibraryItem = nil
+                playingItem = playable
             }
         }
     }
 
-    // MARK: - TV Library
+    // MARK: - Main Apple TV Tabs
 
-    private var tvLibraryView: some View {
+    private var mainTabs: some View {
+        TabView {
+            TVDiscoverTab(onSelect: { selectedSeerrItem = $0 })
+                .tabItem { Label("Discover", systemImage: "film.stack") }
+
+            TVLibraryTab(
+                onPlay: { playingItem = $0 },
+                onSelect: { selectedLibraryItem = $0 }
+            )
+            .tabItem { Label("Library", systemImage: "play.rectangle.on.rectangle.fill") }
+
+            TVSearchTab(onSelect: { selectedSeerrItem = $0 })
+                .tabItem { Label("Search", systemImage: "magnifyingglass") }
+
+            TVDownloadsTab()
+                .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
+
+            TVSettingsTab()
+                .tabItem { Label("Settings", systemImage: "gearshape") }
+        }
+    }
+}
+
+// MARK: - Sign-In View (Connects Both Seerr + Jellyfin in 1 Tap!)
+
+private struct TVSignInView: View {
+    @Environment(TVSeerrService.self) private var seerr
+    @Environment(JellyfinService.self) private var jellyfin
+
+    @State private var seerrURL = "http://192.168.0.64:5055"
+    @State private var jellyfinURL = "http://192.168.0.64:8096"
+    @State private var username = "kuna"
+    @State private var password = ""
+    @State private var isConnecting = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(spacing: 28) {
+            Image(systemName: "film.stack.fill")
+                .font(.system(size: 68))
+                .foregroundStyle(.blue)
+
+            Text("Kuna Seerr")
+                .font(.largeTitle.bold())
+
+            Text("Sign in once to browse & request movies and TV shows from Seerr and stream directly from your Jellyfin library.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 740)
+
+            VStack(spacing: 16) {
+                TextField("Seerr URL", text: $seerrURL)
+                TextField("Jellyfin URL", text: $jellyfinURL)
+                TextField("Username", text: $username)
+                SecureField("Password", text: $password)
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .foregroundStyle(.red)
+                        .font(.callout)
+                }
+
+                Button {
+                    Task { await signIn() }
+                } label: {
+                    if isConnecting {
+                        ProgressView()
+                    } else {
+                        Text("Sign In")
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isConnecting || username.isEmpty || password.isEmpty)
+            }
+            .frame(maxWidth: 540)
+        }
+        .padding(60)
+    }
+
+    private func signIn() async {
+        isConnecting = true
+        errorMessage = nil
+        defer { isConnecting = false }
+
+        do {
+            try await seerr.signInWithJellyfin(seerrURL: seerrURL, username: username, password: password)
+            try await jellyfin.signIn(url: jellyfinURL, username: username, password: password)
+            password = ""
+        } catch {
+            errorMessage = "Sign-in failed: \(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - Discover Tab
+
+private struct TVDiscoverTab: View {
+    @Environment(TVSeerrService.self) private var seerr
+    let onSelect: (TVMediaItem) -> Void
+
+    var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 44) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("SeerrClient TV")
-                            .font(.largeTitle.bold())
-                        Text("Ready for FaceTime SharePlay · \(routeManager.activeRoute.rawValue)")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                if !seerr.trending.isEmpty {
+                    TVSeerrShelf(title: "Trending Now", items: seerr.trending, onSelect: onSelect)
+                }
+                if !seerr.popularMovies.isEmpty {
+                    TVSeerrShelf(title: "Popular Movies", items: seerr.popularMovies, onSelect: onSelect)
+                }
+                if !seerr.popularTV.isEmpty {
+                    TVSeerrShelf(title: "Popular TV Shows", items: seerr.popularTV, onSelect: onSelect)
+                }
+                if seerr.trending.isEmpty && seerr.popularMovies.isEmpty {
+                    VStack(spacing: 16) {
+                        ProgressView()
+                        Text("Loading Discover…").foregroundStyle(.secondary)
                     }
-                    Spacer()
-                    Button {
-                        Task { await jellyfin.refreshLibrary() }
-                    } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
-                    }
-                }
-
-                if !jellyfin.continueWatching.isEmpty {
-                    tvRow(title: "Continue Watching", items: jellyfin.continueWatching)
-                }
-
-                if !jellyfin.movies.isEmpty {
-                    tvRow(title: "Movies", items: jellyfin.movies)
-                }
-
-                if !jellyfin.tvShows.isEmpty {
-                    tvRow(title: "TV Shows", items: jellyfin.tvShows)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 120)
                 }
             }
             .padding(60)
         }
+        .task {
+            if seerr.trending.isEmpty {
+                await seerr.refreshAll()
+            }
+        }
     }
+}
 
-    @ViewBuilder
-    private func tvRow(title: String, items: [JellyfinItem]) -> some View {
+private struct TVSeerrShelf: View {
+    let title: String
+    let items: [TVMediaItem]
+    let onSelect: (TVMediaItem) -> Void
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(title)
                 .font(.title2.bold())
@@ -138,13 +248,98 @@ struct TVRootView: View {
                     ForEach(items) { item in
                         VStack(alignment: .leading, spacing: 12) {
                             Button {
-                                if item.isSeries {
-                                    selectedSeries = item
+                                onSelect(item)
+                            } label: {
+                                AsyncImage(url: item.posterURL) { phase in
+                                    switch phase {
+                                    case .success(let image):
+                                        image.resizable().aspectRatio(2/3, contentMode: .fill)
+                                    default:
+                                        Rectangle()
+                                            .fill(.gray.opacity(0.25))
+                                            .overlay {
+                                                Image(systemName: item.isTV ? "tv" : "film")
+                                                    .font(.largeTitle)
+                                            }
+                                    }
+                                }
+                                .frame(width: 240, height: 360)
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            }
+                            .buttonStyle(.card)
+
+                            Text(item.displayTitle)
+                                .font(.headline)
+                                .lineLimit(1)
+                                .frame(width: 240, alignment: .leading)
+                        }
+                    }
+                }
+                .padding(.vertical, 12)
+            }
+        }
+    }
+}
+
+// MARK: - Library Tab
+
+private struct TVLibraryTab: View {
+    @Environment(JellyfinService.self) private var jellyfin
+    let onPlay: (JellyfinItem) -> Void
+    let onSelect: (JellyfinItem) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 44) {
+                if !jellyfin.continueWatching.isEmpty {
+                    libraryShelf(title: "Continue Watching", items: jellyfin.continueWatching, quickPlay: true)
+                }
+                if !jellyfin.movies.isEmpty {
+                    libraryShelf(title: "Movies", items: jellyfin.movies, quickPlay: false)
+                }
+                if !jellyfin.tvShows.isEmpty {
+                    libraryShelf(title: "TV Shows", items: jellyfin.tvShows, quickPlay: false)
+                }
+                if jellyfin.movies.isEmpty && jellyfin.tvShows.isEmpty {
+                    VStack(spacing: 18) {
+                        Image(systemName: "film.stack")
+                            .font(.system(size: 56))
+                            .foregroundStyle(.secondary)
+                        Text("Your Library is Empty")
+                            .font(.title3.bold())
+                        Button("Refresh Library") {
+                            Task { await jellyfin.refreshLibrary() }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 120)
+                }
+            }
+            .padding(60)
+        }
+        .task {
+            await jellyfin.refreshLibrary()
+        }
+    }
+
+    @ViewBuilder
+    private func libraryShelf(title: String, items: [JellyfinItem], quickPlay: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text(title)
+                .font(.title2.bold())
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 36) {
+                    ForEach(items) { item in
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button {
+                                if quickPlay && !item.isSeries {
+                                    onPlay(item)
                                 } else {
-                                    playingItem = item
+                                    onSelect(item)
                                 }
                             } label: {
-                                AsyncImage(url: jellyfin.primaryImageURL(for: item.id, maxWidth: 480)) { phase in
+                                AsyncImage(url: jellyfin.primaryImageURL(for: item.seriesId ?? item.id, maxWidth: 480)) { phase in
                                     switch phase {
                                     case .success(let image):
                                         image.resizable().aspectRatio(2/3, contentMode: .fill)
@@ -159,28 +354,20 @@ struct TVRootView: View {
                                 }
                                 .frame(width: 240, height: 360)
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .overlay(alignment: .bottom) {
+                                    if item.hasResumePosition {
+                                        ProgressView(value: item.resumeProgress)
+                                            .tint(.blue)
+                                            .padding(12)
+                                    }
+                                }
                             }
                             .buttonStyle(.card)
 
-                            Text(item.name)
+                            Text(item.seriesName ?? item.name)
                                 .font(.headline)
                                 .lineLimit(1)
                                 .frame(width: 240, alignment: .leading)
-
-                            if !item.isSeries {
-                                Button {
-                                    Task {
-                                        await sharePlay.startWatchTogether(
-                                            item: item,
-                                            jellyfin: jellyfin,
-                                            routeManager: routeManager
-                                        )
-                                    }
-                                } label: {
-                                    Label("SharePlay", systemImage: "shareplay")
-                                        .font(.caption)
-                                }
-                            }
                         }
                     }
                 }
@@ -188,78 +375,380 @@ struct TVRootView: View {
             }
         }
     }
+}
 
-    // MARK: - TV Sign-In (Optional — SharePlay Guests Don't Need To Sign In!)
+// MARK: - Search Tab
 
-    private var tvConnectView: some View {
-        VStack(spacing: 28) {
-            Image(systemName: "shareplay")
-                .font(.system(size: 72))
-                .foregroundStyle(.blue)
+private struct TVSearchTab: View {
+    @Environment(TVSeerrService.self) private var seerr
+    @State private var query = ""
+    let onSelect: (TVMediaItem) -> Void
 
-            Text("SeerrClient TV")
-                .font(.largeTitle.bold())
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if seerr.searchResults.isEmpty {
+                    Text(query.isEmpty ? "Search movies & TV shows to request" : "No results found")
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 100)
+                } else {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 36), count: 5), spacing: 44) {
+                        ForEach(seerr.searchResults) { item in
+                            VStack(alignment: .leading, spacing: 10) {
+                                Button {
+                                    onSelect(item)
+                                } label: {
+                                    AsyncImage(url: item.posterURL) { phase in
+                                        switch phase {
+                                        case .success(let image):
+                                            image.resizable().aspectRatio(2/3, contentMode: .fill)
+                                        default:
+                                            Rectangle().fill(.gray.opacity(0.25))
+                                        }
+                                    }
+                                    .frame(width: 220, height: 330)
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                }
+                                .buttonStyle(.card)
 
-            Text("Ready to receive FaceTime SharePlay immediately—no sign-in needed for guests. Or connect your Jellyfin library below to browse movies & shows directly on Apple TV.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 760)
-
-            VStack(spacing: 16) {
-                TextField("Jellyfin URL", text: $urlInput)
-                TextField("Username", text: $usernameInput)
-                SecureField("Password", text: $passwordInput)
-
-                if let loginError {
-                    Text(loginError)
-                        .foregroundStyle(.red)
-                }
-
-                Button("Connect Jellyfin Library") {
-                    Task {
-                        loginError = nil
-                        do {
-                            try await jellyfin.signIn(url: urlInput, username: usernameInput, password: passwordInput)
-                            passwordInput = ""
-                        } catch {
-                            loginError = error.localizedDescription
+                                Text(item.displayTitle)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                    .frame(width: 220, alignment: .leading)
+                            }
                         }
                     }
+                    .padding(60)
                 }
-                .buttonStyle(.borderedProminent)
             }
-            .frame(maxWidth: 520)
+            .searchable(text: $query, prompt: "Movies, TV shows…")
+            .onChange(of: query) { _, newValue in
+                Task { await seerr.search(query: newValue) }
+            }
         }
-        .padding(60)
     }
 }
 
-// MARK: - TVEpisodesSheet
+// MARK: - Downloads Tab
 
-private struct TVEpisodesSheet: View {
-    let series: JellyfinItem
-    let jellyfin: JellyfinService
+private struct TVDownloadsTab: View {
+    @Environment(TVSeerrService.self) private var seerr
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                HStack {
+                    Text("Active Downloads")
+                        .font(.title2.bold())
+                    Spacer()
+                    Button("Refresh") {
+                        Task { await seerr.refreshDownloadsOnly() }
+                    }
+                }
+
+                if seerr.activeDownloads.isEmpty {
+                    Text("All caught up — no active downloads on your NAS.")
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 60)
+                } else {
+                    ForEach(seerr.activeDownloads) { dl in
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Text(dl.title ?? "Downloading…")
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(dl.percentageText)
+                                    .font(.headline.monospacedDigit())
+                                    .foregroundStyle(.blue)
+                            }
+                            ProgressView(value: dl.progress)
+                                .tint(.blue)
+                        }
+                        .padding(24)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                    }
+                }
+            }
+            .padding(60)
+        }
+        .task {
+            while !Task.isCancelled {
+                await seerr.refreshDownloadsOnly()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+}
+
+// MARK: - Settings Tab
+
+private struct TVSettingsTab: View {
+    @Environment(TVSeerrService.self) private var seerr
+    @Environment(JellyfinService.self) private var jellyfin
+    @Environment(NetworkRouteManager.self) private var routeManager
+
+    var body: some View {
+        List {
+            Section("Connection") {
+                HStack {
+                    Text("Active Route")
+                    Spacer()
+                    Text(routeManager.activeRoute.rawValue).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("Seerr")
+                    Spacer()
+                    Text(seerr.baseURL).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("Jellyfin")
+                    Spacer()
+                    Text(jellyfin.normalizedBaseURL).foregroundStyle(.secondary)
+                }
+            }
+
+            Section("Actions") {
+                Button("Refresh Library & Discover") {
+                    Task {
+                        await seerr.refreshAll()
+                        await jellyfin.refreshLibrary()
+                    }
+                }
+                Button("Sign Out", role: .destructive) {
+                    seerr.signOut()
+                    jellyfin.signOut()
+                }
+            }
+        }
+        .padding(40)
+    }
+}
+
+// MARK: - Seerr Detail & Request Sheet
+
+private struct TVSeerrDetailSheet: View {
+    @Environment(TVSeerrService.self) private var seerr
+    @Environment(JellyfinService.self) private var jellyfin
+    @Environment(NetworkRouteManager.self) private var routeManager
+    @Environment(SharePlayManager.self) private var sharePlay
+    @Environment(\.dismiss) private var dismiss
+
+    let item: TVMediaItem
+    let onPlay: (JellyfinItem) -> Void
+
+    @State private var selectedProfileId: Int?
+    @State private var isSubmitting = false
+    @State private var statusMessage: String?
+
+    private var profiles: [TVQualityProfile] {
+        item.isTV ? seerr.tvProfiles : seerr.movieProfiles
+    }
+
+    private var jellyfinMatch: JellyfinItem? {
+        if item.isTV {
+            return jellyfin.tvShows.first { $0.tmdbId == item.id }
+        }
+        return jellyfin.movies.first { $0.tmdbId == item.id }
+    }
+
+    var body: some View {
+        ScrollView {
+            HStack(alignment: .top, spacing: 48) {
+                AsyncImage(url: item.posterURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().aspectRatio(2/3, contentMode: .fill)
+                    default:
+                        Rectangle().fill(.gray.opacity(0.25))
+                    }
+                }
+                .frame(width: 340, height: 510)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 24) {
+                    Text(item.displayTitle)
+                        .font(.largeTitle.bold())
+
+                    if let year = item.year {
+                        Text("\(year) · \(item.isTV ? "TV Show" : "Movie")")
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if let overview = item.overview, !overview.isEmpty {
+                        Text(overview)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if let match = jellyfinMatch, !match.isSeries {
+                        HStack(spacing: 20) {
+                            Button {
+                                onPlay(match)
+                            } label: {
+                                Label(match.hasResumePosition ? "Resume" : "Play Now", systemImage: "play.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button {
+                                Task {
+                                    await sharePlay.startWatchTogether(item: match, jellyfin: jellyfin, routeManager: routeManager)
+                                }
+                            } label: {
+                                Label("SharePlay", systemImage: "shareplay")
+                            }
+                        }
+                    } else {
+                        if !profiles.isEmpty {
+                            Picker("Quality Profile", selection: $selectedProfileId) {
+                                Text("Default (4K Compact)").tag(Optional<Int>.none)
+                                ForEach(profiles) { p in
+                                    Text(p.name).tag(Optional(p.id))
+                                }
+                            }
+                        }
+
+                        Button {
+                            Task { await submitRequest() }
+                        } label: {
+                            if isSubmitting {
+                                ProgressView()
+                            } else {
+                                Label(item.isTV ? "Request All Seasons" : "Request Movie", systemImage: "arrow.down.circle.fill")
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(isSubmitting)
+                    }
+
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(.callout)
+                            .foregroundStyle(.green)
+                    }
+                }
+            }
+            .padding(60)
+        }
+        .onAppear {
+            if selectedProfileId == nil {
+                selectedProfileId = profiles.first(where: { $0.name.lowercased().contains("4k compact") })?.id
+            }
+        }
+    }
+
+    private func submitRequest() async {
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            try await seerr.requestMedia(item, profileId: selectedProfileId)
+            statusMessage = "Requested! Downloading on your NAS."
+        } catch {
+            statusMessage = "Request failed: \(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - Library Detail Sheet (Movies & TV Episodes + Optional SharePlay)
+
+private struct TVLibraryDetailSheet: View {
+    @Environment(JellyfinService.self) private var jellyfin
+    @Environment(NetworkRouteManager.self) private var routeManager
+    @Environment(SharePlayManager.self) private var sharePlay
+
+    let item: JellyfinItem
     let onPlay: (JellyfinItem) -> Void
     @State private var episodes: [JellyfinItem] = []
 
     var body: some View {
-        List(episodes) { ep in
-            Button {
-                onPlay(ep)
-            } label: {
-                HStack {
-                    Text("\(ep.episodeCode ?? "") · \(ep.name)")
-                    Spacer()
-                    if let dur = ep.durationText {
-                        Text(dur).foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 32) {
+                HStack(alignment: .top, spacing: 48) {
+                    AsyncImage(url: jellyfin.primaryImageURL(for: item.id, maxWidth: 600)) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().aspectRatio(2/3, contentMode: .fill)
+                        default:
+                            Rectangle().fill(.gray.opacity(0.25))
+                        }
+                    }
+                    .frame(width: 300, height: 450)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 20) {
+                        Text(item.name)
+                            .font(.largeTitle.bold())
+
+                        HStack(spacing: 14) {
+                            if let yr = item.productionYear { Text(String(yr)) }
+                            if let dur = item.durationText { Text("· \(dur)") }
+                            if let res = item.resolutionBadge { Text("· \(res)") }
+                            if item.isHDR { Text("· HDR") }
+                        }
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+
+                        if let overview = item.overview {
+                            Text(overview)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        if !item.isSeries {
+                            HStack(spacing: 20) {
+                                Button {
+                                    onPlay(item)
+                                } label: {
+                                    Label(item.hasResumePosition ? "Resume" : "Play", systemImage: "play.fill")
+                                }
+                                .buttonStyle(.borderedProminent)
+
+                                Button {
+                                    Task {
+                                        await sharePlay.startWatchTogether(item: item, jellyfin: jellyfin, routeManager: routeManager)
+                                    }
+                                } label: {
+                                    Label("SharePlay", systemImage: "shareplay")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if item.isSeries && !episodes.isEmpty {
+                    Text("Episodes")
+                        .font(.title2.bold())
+                    ForEach(episodes) { ep in
+                        HStack(spacing: 20) {
+                            Button {
+                                onPlay(ep)
+                            } label: {
+                                HStack {
+                                    Text("\(ep.episodeCode ?? "") · \(ep.name)")
+                                    Spacer()
+                                    if let dur = ep.durationText {
+                                        Text(dur).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+
+                            Button {
+                                Task {
+                                    await sharePlay.startWatchTogether(item: ep, jellyfin: jellyfin, routeManager: routeManager)
+                                }
+                            } label: {
+                                Image(systemName: "shareplay")
+                            }
+                        }
                     }
                 }
             }
+            .padding(60)
         }
-        .navigationTitle(series.name)
         .task {
-            episodes = (try? await jellyfin.fetchEpisodes(seriesId: series.id)) ?? []
+            guard item.isSeries else { return }
+            episodes = (try? await jellyfin.fetchEpisodes(seriesId: item.id)) ?? []
         }
     }
 }
