@@ -37,7 +37,8 @@ public actor SeerrAPIClient {
     // MARK: - Properties
 
     /// Normalised base URL for the active server (no trailing slash).
-    private let baseURL: String
+    /// Mutable so `NetworkRouteManager` can seamlessly hot-swap between LAN and Tailscale Funnel.
+    private var baseURL: String
 
     /// The server configuration this client was created for.
     private let serverConfig: ServerConfiguration
@@ -337,6 +338,19 @@ public actor SeerrAPIClient {
         trustManager.allowAllForCurrentChallenge = true
     }
 
+    /// Hot-swaps the active base URL (e.g. LAN <-> Tailscale Funnel) while preserving session cookies.
+    public func updateBaseURL(_ newBaseURL: String) {
+        var cleaned = newBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleaned.hasSuffix("/") { cleaned.removeLast() }
+        guard !cleaned.isEmpty, cleaned != baseURL else { return }
+        baseURL = cleaned
+        AppLogger.info("SeerrAPIClient: switched active baseURL to \(cleaned)")
+    }
+
+    public func currentBaseURL() -> String {
+        baseURL
+    }
+
     // MARK: - Private: Request Building
 
     private func buildRequest<Body: DataConvertible>(
@@ -376,8 +390,9 @@ public actor SeerrAPIClient {
             AppLogger.debug("Attached \(storedCookies.count) cookie(s)")
         }
 
-        // Inject API key if available.
-        if let apiKey = KeychainManager.shared.readAPIKey(for: baseURL) {
+        // Inject API key if available (check active URL first, then configured server URL).
+        if let apiKey = KeychainManager.shared.readAPIKey(for: baseURL)
+            ?? KeychainManager.shared.readAPIKey(for: serverConfig.baseURL) {
             request.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
         }
 

@@ -20,6 +20,7 @@ struct SeerrClientApp: App {
     @State private var requestPreferences: RequestPreferencesStore
     @State private var jellyfinService: JellyfinService
     @State private var qbitService: QBittorrentService
+    @State private var routeManager: NetworkRouteManager
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -39,6 +40,7 @@ struct SeerrClientApp: App {
         _requestPreferences = State(initialValue: RequestPreferencesStore.shared)
         _jellyfinService = State(initialValue: JellyfinService.shared)
         _qbitService = State(initialValue: QBittorrentService.shared)
+        _routeManager = State(initialValue: NetworkRouteManager.shared)
 
         if !uiTestConfiguration.isEnabled {
             NotificationManager.shared.configure()
@@ -57,12 +59,15 @@ struct SeerrClientApp: App {
                 .environment(requestPreferences)
                 .environment(jellyfinService)
                 .environment(qbitService)
+                .environment(routeManager)
                 .onAppear {
                     downloadMonitor.attach(appState: appState)
+                    routeManager.attach(appState: appState, jellyfin: jellyfinService)
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
                     case .active:
+                        routeManager.scheduleResolve()
                         downloadMonitor.startPollingIfNeeded()
                         Task { await downloadMonitor.refreshNow() }
                     case .background:

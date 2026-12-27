@@ -157,3 +157,63 @@ struct LiveDownloadTelemetrySection: View {
         }
     }
 }
+
+// MARK: - RemoteAccessPreferencesSection
+
+struct RemoteAccessPreferencesSection: View {
+    @Bindable var routeManager: NetworkRouteManager
+
+    var body: some View {
+        Section {
+            HStack {
+                Label("Active Route", systemImage: routeManager.activeRoute.systemImage)
+                Spacer()
+                Text(routeManager.activeRoute.rawValue)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(routeManager.activeRoute == .lan ? .green : .blue)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .liquidGlassPill(
+                        tint: (routeManager.activeRoute == .lan ? Color.green : Color.blue).opacity(0.22),
+                        interactive: false
+                    )
+            }
+
+            Toggle(isOn: $routeManager.autoSwitchEnabled) {
+                Label("Auto-Switch LAN ↔ Funnel", systemImage: "arrow.triangle.2.circlepath")
+            }
+
+            if routeManager.autoSwitchEnabled {
+                TextField("LAN Seerr URL", text: $routeManager.localSeerrURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+
+                TextField("Remote Funnel Seerr URL", text: $routeManager.remoteSeerrURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+
+                TextField("LAN Jellyfin URL", text: $routeManager.localJellyfinURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+
+                TextField("Remote Funnel Jellyfin URL", text: $routeManager.remoteJellyfinURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+
+                Button {
+                    Task { _ = await routeManager.resolveBestRoute() }
+                } label: {
+                    Label("Re-check Connection Now", systemImage: "antenna.radiowaves.left.and.right")
+                }
+            }
+        } header: {
+            Text("Away-From-Home Access")
+        } footer: {
+            Text("Uses fast Home LAN Wi-Fi when at home and automatically switches to Tailscale Funnel HTTPS when away—no VPN toggle needed.")
+        }
+    }
+}

@@ -14,6 +14,7 @@ struct ProfileView: View {
     @Environment(AppState.self) private var appState
     @Environment(RequestPreferencesStore.self) private var requestPreferences
     @Environment(QBittorrentService.self) private var qbitService
+    @Environment(NetworkRouteManager.self) private var routeManager
 
     // MARK: - State
 
@@ -103,6 +104,8 @@ struct ProfileView: View {
             RequestSummarySection(requestCounts: viewModel.requestCounts, isAdmin: viewModel.isAdmin)
 
             RequestQualityPreferencesSection(preferences: requestPreferences)
+
+            RemoteAccessPreferencesSection(routeManager: routeManager)
 
             LiveDownloadTelemetrySection(qbit: qbitService)
 

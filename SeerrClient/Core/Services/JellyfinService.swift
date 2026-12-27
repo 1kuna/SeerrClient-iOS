@@ -22,6 +22,9 @@ public final class JellyfinService {
         didSet { UserDefaults.standard.set(serverURL, forKey: Keys.serverURL) }
     }
 
+    /// Runtime override injected by `NetworkRouteManager` (LAN <-> Tailscale Funnel).
+    public var activeBaseURLOverride: String?
+
     public private(set) var username: String? {
         didSet { UserDefaults.standard.set(username, forKey: Keys.username) }
     }
@@ -49,7 +52,8 @@ public final class JellyfinService {
     }
 
     public var normalizedBaseURL: String {
-        var trimmed = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = (activeBaseURLOverride?.isEmpty == false) ? activeBaseURLOverride! : serverURL
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while trimmed.hasSuffix("/") { trimmed.removeLast() }
         if !trimmed.isEmpty && !trimmed.contains("://") {
             trimmed = "http://\(trimmed)"
