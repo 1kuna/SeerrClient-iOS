@@ -64,12 +64,7 @@ struct ContentView: View {
                 }
             }
         )) { request in
-            let playSessionId = UUID().uuidString
-            let streamURL = sharePlayManager.streamURL(
-                for: request.activity,
-                jellyfin: jellyfinService,
-                playSessionId: playSessionId
-            )
+            let isGuest = !jellyfinService.isConnected
             let item = JellyfinItem(
                 id: request.activity.itemId,
                 name: request.activity.title,
@@ -80,8 +75,10 @@ struct ContentView: View {
                 item: item,
                 jellyfin: jellyfinService,
                 groupSession: request.session,
-                overrideStreamURL: streamURL,
-                isGuestPlayback: !jellyfinService.isConnected
+                overrideBaseURL: isGuest ? request.activity.remoteJellyfinURL : nil,
+                overrideToken: isGuest ? request.activity.streamToken : nil,
+                overrideUserId: isGuest ? request.activity.userId : nil,
+                isGuestPlayback: isGuest
             )
         }
         .task {

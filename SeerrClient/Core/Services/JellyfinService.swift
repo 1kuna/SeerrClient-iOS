@@ -271,16 +271,129 @@ public final class JellyfinService {
         return URL(string: "\(normalizedBaseURL)/Items/\(itemId)/Images/Backdrop?maxWidth=\(maxWidth)&quality=85")
     }
 
-    /// Builds a native iOS AVPlayer-compatible HLS master playlist URL.
-    /// Jellyfin automatically remuxes HEVC/H.264 MKVs with near-zero CPU and falls back
-    /// to hardware QuickSync transcoding only when audio/video requires conversion.
+    /// Calls Jellyfin's official `POST /Items/{id}/PlaybackInfo` endpoint with an iOS/tvOS
+    /// `DeviceProfile` to obtain an authenticated, AVPlayer-ready HLS `TranscodingUrl`
+    /// (with automatic HEVC/H.264 remux, HDR PQ preservation, and QuickSync transcoding).
+    public func resolvePlayback(
+        itemId: String,
+        mediaSourceId: String,
+        overrideBaseURL: String? = nil,
+        overrideToken: String? = nil,
+        overrideUserId: String? = nil
+    ) async throws -> (url: URL, playSessionId: String, authHeader: String) {
+        let base = overrideBaseURL.map { NetworkRouteManager.normalize($0) } ?? normalizedBaseURL
+        let token = overrideToken ?? accessToken ?? ""
+        let uid = overrideUserId ?? userId ?? ""
+        guard !base.isEmpty, !token.isEmpty else {
+            throw JellyfinError.invalidURL
+        }
+
+        let auth = authorizationHeader(token: token)
+        guard let infoURL = URL(string: "\(base)/Items/\(itemId)/PlaybackInfo") else {
+            throw JellyfinError.invalidURL
+        }
+
+        var body: [String: Any] = [
+            "MaxStreamingBitrate": 40_000_000,
+            "AutoOpenLiveStream": true,
+            "MediaSourceId": mediaSourceId,
+            "DeviceProfile": [
+                "MaxStreamingBitrate": 40_000_000,
+                "DirectPlayProfiles": [
+                    [
+                        "Container": "mp4,m4v,mov",
+                        "Type": "Video",
+                        "VideoCodec": "hevc,h264",
+                        "AudioCodec": "aac,ac3,eac3"
+                    ]
+                ],
+                "TranscodingProfiles": [
+                    [
+                        "Container": "mp4",
+                        "Type": "Video",
+                        "AudioCodec": "aac,ac3,eac3",
+                        "VideoCodec": "hevc,h264",
+                        "Context": "Streaming",
+                        "Protocol": "hls",
+                        "MaxAudioChannels": "6",
+                        "MinSegments": 2,
+                        "BreakOnNonKeyFrames": true
+                    ]
+                ]
+            ]
+        ]
+        if !uid.isEmpty {
+            body["UserId"] = uid
+        }
+
+        var req = URLRequest(url: infoURL)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(auth, forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 15
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw JellyfinError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw JellyfinError.httpStatus(http.statusCode)
+        }
+
+        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let playSessionId = (json["PlaySessionId"] as? String) ?? UUID().uuidString
+        let sources = (json["MediaSources"] as? [[String: Any]]) ?? []
+        let source = sources.first(where: { ($0["Id"] as? String) == mediaSourceId }) ?? sources.first
+
+        if let transcodingPath = source?["TranscodingUrl"] as? String, !transcodingPath.isEmpty {
+            let full = transcodingPath.hasPrefix("http") ? transcodingPath : "\(base)\(transcodingPath)"
+            if let url = URL(string: full) {
+                return (url, playSessionId, auth)
+            }
+        }
+
+        if let supportsDirect = source?["SupportsDirectPlay"] as? Bool, supportsDirect,
+           let directURL = URL(string: "\(base)/Videos/\(itemId)/stream?Static=true&MediaSourceId=\(mediaSourceId)&ApiKey=\(token)") {
+            return (directURL, playSessionId, auth)
+        }
+
+        // Fallback HLS URL using capital `ApiKey`
+        guard let fallback = hlsStreamURL(
+            itemId: itemId,
+            mediaSourceId: mediaSourceId,
+            baseURL: base,
+            token: token,
+            playSessionId: playSessionId
+        ) else {
+            throw JellyfinError.invalidURL
+        }
+        return (fallback, playSessionId, auth)
+    }
+
     public func hlsStreamURL(for item: JellyfinItem, playSessionId: String = UUID().uuidString) -> URL? {
         guard !normalizedBaseURL.isEmpty, let token = accessToken else { return nil }
-        var components = URLComponents(string: "\(normalizedBaseURL)/Videos/\(item.id)/master.m3u8")
+        return hlsStreamURL(
+            itemId: item.id,
+            mediaSourceId: item.primaryMediaSourceId,
+            baseURL: normalizedBaseURL,
+            token: token,
+            playSessionId: playSessionId
+        )
+    }
+
+    private func hlsStreamURL(
+        itemId: String,
+        mediaSourceId: String,
+        baseURL: String,
+        token: String,
+        playSessionId: String
+    ) -> URL? {
+        var components = URLComponents(string: "\(baseURL)/videos/\(itemId)/master.m3u8")
         components?.queryItems = [
-            URLQueryItem(name: "MediaSourceId", value: item.primaryMediaSourceId),
+            URLQueryItem(name: "MediaSourceId", value: mediaSourceId),
             URLQueryItem(name: "DeviceId", value: deviceId),
-            URLQueryItem(name: "api_key", value: token),
+            URLQueryItem(name: "ApiKey", value: token),
             URLQueryItem(name: "PlaySessionId", value: playSessionId),
             URLQueryItem(name: "VideoCodec", value: "hevc,h264"),
             URLQueryItem(name: "AudioCodec", value: "aac,ac3,eac3"),

@@ -65,12 +65,7 @@ struct TVRootView: View {
                 if newValue == nil { sharePlay.leaveActiveSession() }
             }
         )) { request in
-            let playSessionId = UUID().uuidString
-            let streamURL = sharePlay.streamURL(
-                for: request.activity,
-                jellyfin: jellyfin,
-                playSessionId: playSessionId
-            )
+            let isGuest = !jellyfin.isConnected
             let item = JellyfinItem(
                 id: request.activity.itemId,
                 name: request.activity.title,
@@ -81,8 +76,10 @@ struct TVRootView: View {
                 item: item,
                 jellyfin: jellyfin,
                 groupSession: request.session,
-                overrideStreamURL: streamURL,
-                isGuestPlayback: !jellyfin.isConnected
+                overrideBaseURL: isGuest ? request.activity.remoteJellyfinURL : nil,
+                overrideToken: isGuest ? request.activity.streamToken : nil,
+                overrideUserId: isGuest ? request.activity.userId : nil,
+                isGuestPlayback: isGuest
             )
         }
         .sheet(item: $selectedSeries) { series in

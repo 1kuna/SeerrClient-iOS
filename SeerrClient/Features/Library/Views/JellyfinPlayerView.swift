@@ -1,8 +1,9 @@
 // JellyfinPlayerView.swift
 // SeerrClient
 //
-// Full-screen native AVPlayerViewController streaming Jellyfin HLS with
-// Picture-in-Picture, AirPlay, subtitles/audio tracks, and resume position sync.
+// Full-screen native AVPlayerViewController streaming Jellyfin HLS (via
+// PlaybackInfo) with Picture-in-Picture, AirPlay, SharePlay AVPlaybackCoordinator,
+// subtitles/audio tracks, and resume position sync.
 
 import AVFoundation
 import AVKit
@@ -15,7 +16,9 @@ struct JellyfinPlayerSheet: View {
     let item: JellyfinItem
     let jellyfin: JellyfinService
     var groupSession: GroupSession<WatchTogetherActivity>? = nil
-    var overrideStreamURL: URL? = nil
+    var overrideBaseURL: String? = nil
+    var overrideToken: String? = nil
+    var overrideUserId: String? = nil
     var isGuestPlayback: Bool = false
     @Environment(\.dismiss) private var dismiss
 
@@ -53,15 +56,15 @@ struct JellyfinPlayerSheet: View {
                     .foregroundStyle(.white)
             }
         }
-        .onAppear {
-            startPlayback()
+        .task {
+            await startPlayback()
         }
         .onDisappear {
             stopPlayback()
         }
     }
 
-    private func startPlayback() {
+    private func startPlayback() async {
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
@@ -69,54 +72,68 @@ struct JellyfinPlayerSheet: View {
             AppLogger.warning("JellyfinPlayerSheet: AVAudioSession error — \(error)")
         }
 
-        guard let streamURL = overrideStreamURL ?? jellyfin.hlsStreamURL(for: item, playSessionId: playSessionId) else {
-            errorMessage = "Could not build stream URL. Check your Jellyfin connection in Library."
-            return
-        }
+        do {
+            let resolved = try await jellyfin.resolvePlayback(
+                itemId: item.id,
+                mediaSourceId: item.primaryMediaSourceId,
+                overrideBaseURL: overrideBaseURL,
+                overrideToken: overrideToken,
+                overrideUserId: overrideUserId
+            )
+            self.playSessionId = resolved.playSessionId
 
-        let playerItem = AVPlayerItem(url: streamURL)
-        let avPlayer = AVPlayer(playerItem: playerItem)
-        avPlayer.allowsExternalPlayback = true
+            let asset = AVURLAsset(
+                url: resolved.url,
+                options: [
+                    "AVURLAssetHTTPHeaderFieldsKey": [
+                        "Authorization": resolved.authHeader
+                    ]
+                ]
+            )
+            let playerItem = AVPlayerItem(asset: asset)
+            let avPlayer = AVPlayer(playerItem: playerItem)
+            avPlayer.allowsExternalPlayback = true
 
-        if let groupSession {
-            avPlayer.playbackCoordinator.coordinateWithSession(groupSession)
-        } else if item.hasResumePosition {
-            let target = CMTime(seconds: item.resumeSeconds, preferredTimescale: 600)
-            avPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-        }
+            if let groupSession {
+                avPlayer.playbackCoordinator.coordinateWithSession(groupSession)
+            } else if item.hasResumePosition {
+                let target = CMTime(seconds: item.resumeSeconds, preferredTimescale: 600)
+                await avPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
 
-        self.player = avPlayer
-        avPlayer.play()
+            self.player = avPlayer
+            avPlayer.play()
 
-        guard !isGuestPlayback, jellyfin.isConnected else { return }
+            guard !isGuestPlayback, jellyfin.isConnected else { return }
 
-        guard !isGuestPlayback, jellyfin.isConnected else { return }
-        let sessionId = playSessionId
-        let itemId = item.id
-        let sourceId = item.primaryMediaSourceId
+            let sessionId = resolved.playSessionId
+            let itemId = item.id
+            let sourceId = item.primaryMediaSourceId
 
-        Task {
             await jellyfin.reportPlaybackStart(
                 itemId: itemId,
                 mediaSourceId: sourceId,
                 playSessionId: sessionId
             )
-        }
 
-        progressTask = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                guard let currentPlayer = self.player else { break }
-                let seconds = currentPlayer.currentTime().seconds
-                guard seconds.isFinite, seconds > 0 else { continue }
-                await jellyfin.reportPlaybackProgress(
-                    itemId: itemId,
-                    mediaSourceId: sourceId,
-                    playSessionId: sessionId,
-                    positionSeconds: seconds,
-                    isPaused: currentPlayer.timeControlStatus != .playing
-                )
+            progressTask = Task { @MainActor in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(10))
+                    guard let currentPlayer = self.player else { break }
+                    let seconds = currentPlayer.currentTime().seconds
+                    guard seconds.isFinite, seconds > 0 else { continue }
+                    await jellyfin.reportPlaybackProgress(
+                        itemId: itemId,
+                        mediaSourceId: sourceId,
+                        playSessionId: sessionId,
+                        positionSeconds: seconds,
+                        isPaused: currentPlayer.timeControlStatus != .playing
+                    )
+                }
             }
+        } catch {
+            errorMessage = error.localizedDescription
+            AppLogger.warning("JellyfinPlayerSheet: resolvePlayback failed — \(error)")
         }
     }
 

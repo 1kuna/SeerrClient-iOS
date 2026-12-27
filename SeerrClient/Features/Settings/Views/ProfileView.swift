@@ -106,7 +106,7 @@ struct ProfileView: View {
 
             RequestQualityPreferencesSection(preferences: requestPreferences)
 
-            RemoteAccessPreferencesSection(routeManager: routeManager, sharePlayManager: sharePlayManager)
+            RemoteAccessPreferencesSection(routeManager: routeManager)
 
             LiveDownloadTelemetrySection(qbit: qbitService)
 

@@ -162,7 +162,6 @@ struct LiveDownloadTelemetrySection: View {
 
 struct RemoteAccessPreferencesSection: View {
     @Bindable var routeManager: NetworkRouteManager
-    @Bindable var sharePlayManager: SharePlayManager
 
     var body: some View {
         Section {
@@ -211,14 +210,10 @@ struct RemoteAccessPreferencesSection: View {
                     Label("Re-check Connection Now", systemImage: "antenna.radiowaves.left.and.right")
                 }
             }
-
-            SecureField("SharePlay Guest Token (Read-Only)", text: $sharePlayManager.guestStreamToken)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
         } header: {
-            Text("Away-From-Home & SharePlay")
+            Text("Away-From-Home Access")
         } footer: {
-            Text("Uses fast Home LAN Wi-Fi when at home and automatically switches to Tailscale Funnel HTTPS when away. SharePlay lets FaceTime guests with the app stream remotely via Funnel.")
+            Text("Uses fast Home LAN Wi-Fi when at home and automatically switches to Tailscale Funnel HTTPS when away—no VPN toggle needed.")
         }
     }
 }
