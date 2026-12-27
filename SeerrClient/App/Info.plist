@@ -108,9 +108,10 @@
     <key>UIRequiresFullScreen</key>
     <false/>
 
-    <!-- Background App Refresh for download & availability notifications -->
+    <!-- Background App Refresh & Picture-in-Picture audio playback -->
     <key>UIBackgroundModes</key>
     <array>
+        <string>audio</string>
         <string>fetch</string>
     </array>
 

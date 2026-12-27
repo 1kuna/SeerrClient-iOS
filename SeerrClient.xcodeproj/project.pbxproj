@@ -40,6 +40,7 @@
 		5836E1B8DF927AD0FF62F670 /* DiscoverSliderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF2F9EE06CCC51F03BC5B4F6 /* DiscoverSliderView.swift */; };
 		5959E5206D53D3F00FDD0479 /* DownloadModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D971516AA26BE4B9BDB0636F /* DownloadModels.swift */; };
 		5975F1292098B706A0F912CC /* RequestListViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E94315F99401F4011D8525FB /* RequestListViewModelTests.swift */; };
+		5A239FC7485D1E6856CDA523 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3A39CAB390F901F405228BCE /* Assets.xcassets */; };
 		5B542C3F047A5AF18CCCDC1D /* ServerInfoSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B636B641B400144C5B4A9D6E /* ServerInfoSection.swift */; };
 		603E724DBE734E63A8450DD1 /* SearchViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B73FDBE818C29FCA8DBA88E3 /* SearchViewModel.swift */; };
 		604998903B3DE062D0A80B4A /* RequestListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC32AD4CD10A6DEE1EBCC86 /* RequestListView.swift */; };
@@ -147,6 +148,7 @@
 		2EBB05AAEDED3FBD74CE5011 /* EpisodeCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeCardView.swift; sourceTree = "<group>"; };
 		31A65F11D0875344C5E92CB0 /* SeerrModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeerrModelsTests.swift; sourceTree = "<group>"; };
 		35F23B78D85AD082DF788C99 /* SeerrAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeerrAPIClient.swift; sourceTree = "<group>"; };
+		3A39CAB390F901F405228BCE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		3B3A05AC42C846EBB0E4613C /* DownloadModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadModelsTests.swift; sourceTree = "<group>"; };
 		3D7F92D29CFEC78FE88BA946 /* MockRequestListFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockRequestListFetcher.swift; sourceTree = "<group>"; };
 		3DA21C4FF404997FFF405DA9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -245,6 +247,7 @@
 		02A72C410179741F0E632654 /* SeerrClientTV */ = {
 			isa = PBXGroup;
 			children = (
+				3A39CAB390F901F405228BCE /* Assets.xcassets */,
 				EB0E6F485AAEB52BF0A63690 /* SeerrClientTVApp.swift */,
 			);
 			path = SeerrClientTV;
@@ -778,6 +781,7 @@
 			buildConfigurationList = 87F8421704FC6CD8F0EC9505 /* Build configuration list for PBXNativeTarget "SeerrClientTV" */;
 			buildPhases = (
 				39093AFC8C43AAF09B13DF3C /* Sources */,
+				BDED4D63BB6DFB2FD8BE3860 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -829,6 +833,14 @@
 			files = (
 				7FB94BD3AC29CC5BFC7B12F6 /* Assets.xcassets in Resources */,
 				73A00903F8C5DEC97082EBBA /* LaunchScreen.storyboard in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BDED4D63BB6DFB2FD8BE3860 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5A239FC7485D1E6856CDA523 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -977,7 +989,8 @@
 				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
 				CODE_SIGN_ENTITLEMENTS = SeerrClient/App/SeerrClient.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "SeerrClient TV";
+				INFOPLIST_KEY_CFBundleDisplayName = "Kuna Seerr";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1096,7 +1109,8 @@
 				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
 				CODE_SIGN_ENTITLEMENTS = SeerrClient/App/SeerrClient.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "SeerrClient TV";
+				INFOPLIST_KEY_CFBundleDisplayName = "Kuna Seerr";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
