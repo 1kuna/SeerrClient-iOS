@@ -91,8 +91,10 @@ struct JellyfinPlayerSheet: View {
                 ]
             )
             let playerItem = AVPlayerItem(asset: asset)
+            playerItem.preferredForwardBufferDuration = 5.0
             let avPlayer = AVPlayer(playerItem: playerItem)
             avPlayer.allowsExternalPlayback = true
+            avPlayer.automaticallyWaitsToMinimizeStalling = false
 
             if let groupSession {
                 avPlayer.playbackCoordinator.coordinateWithSession(groupSession)

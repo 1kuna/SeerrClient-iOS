@@ -293,18 +293,21 @@ public final class JellyfinService {
             throw JellyfinError.invalidURL
         }
 
+        let isRemote = base.contains(".ts.net")
+        let maxBitrate = isRemote ? 35_000_000 : 120_000_000
+
         var body: [String: Any] = [
-            "MaxStreamingBitrate": 40_000_000,
+            "MaxStreamingBitrate": maxBitrate,
             "AutoOpenLiveStream": true,
             "MediaSourceId": mediaSourceId,
             "DeviceProfile": [
-                "MaxStreamingBitrate": 40_000_000,
+                "MaxStreamingBitrate": maxBitrate,
                 "DirectPlayProfiles": [
                     [
                         "Container": "mp4,m4v,mov",
                         "Type": "Video",
-                        "VideoCodec": "hevc,h264",
-                        "AudioCodec": "aac,ac3,eac3"
+                        "VideoCodec": "hevc,h264,av1",
+                        "AudioCodec": "aac,ac3,eac3,alac,flac"
                     ]
                 ],
                 "TranscodingProfiles": [
@@ -315,9 +318,35 @@ public final class JellyfinService {
                         "VideoCodec": "hevc,h264",
                         "Context": "Streaming",
                         "Protocol": "hls",
-                        "MaxAudioChannels": "6",
-                        "MinSegments": 2,
-                        "BreakOnNonKeyFrames": true
+                        "MaxAudioChannels": "8",
+                        "MinSegments": 1,
+                        "BreakOnNonKeyFrames": true,
+                        "CopyTimestamps": true
+                    ]
+                ],
+                "CodecProfiles": [
+                    [
+                        "Type": "Video",
+                        "Codec": "hevc",
+                        "Conditions": [
+                            ["Condition": "EqualsAny", "Property": "VideoProfile", "Value": "main|main 10", "IsRequired": false],
+                            ["Condition": "LessThanEqual", "Property": "VideoLevel", "Value": "153", "IsRequired": false],
+                            ["Condition": "EqualsAny", "Property": "VideoRangeType", "Value": "SDR|HDR10|HDR10Plus|HLG|DOVI|DOVIWithHDR10|DOVIWithSDR", "IsRequired": false]
+                        ]
+                    ],
+                    [
+                        "Type": "Video",
+                        "Codec": "h264",
+                        "Conditions": [
+                            ["Condition": "LessThanEqual", "Property": "VideoLevel", "Value": "52", "IsRequired": false]
+                        ]
+                    ],
+                    [
+                        "Type": "VideoAudio",
+                        "Codec": "aac,ac3,eac3",
+                        "Conditions": [
+                            ["Condition": "LessThanEqual", "Property": "AudioChannels", "Value": "8", "IsRequired": false]
+                        ]
                     ]
                 ]
             ]
