@@ -18,6 +18,8 @@ struct SeerrClientApp: App {
     @State private var appState: AppState
     @State private var downloadMonitor: DownloadMonitor
     @State private var requestPreferences: RequestPreferencesStore
+    @State private var jellyfinService: JellyfinService
+    @State private var qbitService: QBittorrentService
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -28,10 +30,15 @@ struct SeerrClientApp: App {
 
         if uiTestConfiguration.isEnabled {
             UITestAppBootstrapper.configureIfNeeded(appState: state, serverStore: store)
+        } else if let defaultServer = store.defaultServer {
+            // Auto-open directly into the default/last-used server on launch.
+            state.selectServer(defaultServer)
         }
         _appState = State(initialValue: state)
         _downloadMonitor = State(initialValue: DownloadMonitor())
         _requestPreferences = State(initialValue: RequestPreferencesStore.shared)
+        _jellyfinService = State(initialValue: JellyfinService.shared)
+        _qbitService = State(initialValue: QBittorrentService.shared)
 
         if !uiTestConfiguration.isEnabled {
             NotificationManager.shared.configure()
@@ -48,6 +55,8 @@ struct SeerrClientApp: App {
                 .environment(serverStore)
                 .environment(downloadMonitor)
                 .environment(requestPreferences)
+                .environment(jellyfinService)
+                .environment(qbitService)
                 .onAppear {
                     downloadMonitor.attach(appState: appState)
                 }

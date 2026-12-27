@@ -19,6 +19,12 @@ public struct ActiveDownloadEntry: Identifiable, Hashable, Sendable {
     public let posterPath: String?
     public let is4K: Bool
     public let item: DownloadingItem
+    public let liveProgress: Double?
+    public let downloadSpeedBytesPerSec: Double?
+    public let accurateETASeconds: Double?
+    public let seeders: Int?
+    public let leechers: Int?
+    public let isStalled: Bool
 
     public init(
         id: String,
@@ -28,7 +34,13 @@ public struct ActiveDownloadEntry: Identifiable, Hashable, Sendable {
         title: String,
         posterPath: String?,
         is4K: Bool,
-        item: DownloadingItem
+        item: DownloadingItem,
+        liveProgress: Double? = nil,
+        downloadSpeedBytesPerSec: Double? = nil,
+        accurateETASeconds: Double? = nil,
+        seeders: Int? = nil,
+        leechers: Int? = nil,
+        isStalled: Bool = false
     ) {
         self.id = id
         self.requestID = requestID
@@ -38,6 +50,57 @@ public struct ActiveDownloadEntry: Identifiable, Hashable, Sendable {
         self.posterPath = posterPath
         self.is4K = is4K
         self.item = item
+        self.liveProgress = liveProgress
+        self.downloadSpeedBytesPerSec = downloadSpeedBytesPerSec
+        self.accurateETASeconds = accurateETASeconds
+        self.seeders = seeders
+        self.leechers = leechers
+        self.isStalled = isStalled
+    }
+
+    public var effectiveProgress: Double {
+        liveProgress ?? item.progress
+    }
+
+    public var exactPercentageText: String {
+        let pct = effectiveProgress * 100.0
+        if pct >= 100 { return "100%" }
+        if pct <= 0 { return "0%" }
+        return String(format: "%.1f%%", pct)
+    }
+
+    public var formattedSpeed: String? {
+        guard let speed = downloadSpeedBytesPerSec, speed > 1024 else { return nil }
+        let mb = speed / 1_048_576.0
+        if mb >= 1.0 {
+            return String(format: "%.1f MB/s", mb)
+        }
+        return String(format: "%.0f KB/s", speed / 1024.0)
+    }
+
+    public var formattedAccurateETA: String? {
+        if isStalled {
+            if let seeders, seeders == 0 {
+                return "Stalled · 0 seeds"
+            }
+            return "Stalled"
+        }
+        if let seconds = accurateETASeconds, seconds.isFinite, seconds > 0, seconds < 8_640_000 {
+            return Self.formatDuration(seconds)
+        }
+        return item.formattedTimeLeft
+    }
+
+    public static func formatDuration(_ seconds: Double) -> String {
+        let total = Int(seconds.rounded())
+        if total < 60 { return "\(max(total, 1))s left" }
+        let hours = total / 3600
+        let mins = (total % 3600) / 60
+        let secs = total % 60
+        if hours > 0 {
+            return mins > 0 ? "\(hours)h \(mins)m left" : "\(hours)h left"
+        }
+        return secs > 0 && mins < 10 ? "\(mins)m \(secs)s left" : "\(mins)m left"
     }
 }
 
@@ -101,6 +164,8 @@ public final class DownloadMonitor {
     private let trackedStatusesKey = "SeerrClient.trackedRequestStatuses"
     @ObservationIgnored
     private let notifiedDownloadStartsKey = "SeerrClient.notifiedDownloadStarts"
+    @ObservationIgnored
+    private var byteSamples: [String: (downloaded: Double, date: Date, smoothedSpeed: Double)] = [:]
 
     public init() {}
 
@@ -119,7 +184,7 @@ public final class DownloadMonitor {
                 if self.appState?.showMainInterface == true {
                     await self.refreshNow()
                 }
-                let intervalSeconds: UInt64 = self.activeDownloads.isEmpty ? 30 : 8
+                let intervalSeconds: UInt64 = self.activeDownloads.isEmpty ? 20 : 3
                 try? await Task.sleep(for: .seconds(intervalSeconds))
             }
         }
@@ -128,6 +193,21 @@ public final class DownloadMonitor {
     public func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+    }
+
+    /// Triggers rapid stepped polls right after a user submits a request so
+    /// download progress appears live as soon as Radarr/Sonarr grabs a release.
+    public func burstPollAfterRequest() {
+        Task { @MainActor [weak self] in
+            for delay in [1.5, 3.0, 4.0, 5.0, 6.0] {
+                guard let self else { break }
+                try? await Task.sleep(for: .seconds(delay))
+                await self.refreshNow()
+                if !self.activeDownloads.isEmpty {
+                    break
+                }
+            }
+        }
     }
 
     public func reset() {
@@ -166,12 +246,20 @@ public final class DownloadMonitor {
                 return hasDownloads || status == 2 || status == 3 || status == 4 || status == 5
             }
 
-            await resolveMetadata(for: interesting, detailRepo: detailRepo)
+            // Fetch live qBittorrent telemetry in parallel if configured
+            async let qbitTask = QBittorrentService.shared.fetchTorrents()
 
-            // Build live download entries & queued items
+            await resolveMetadata(for: interesting, detailRepo: detailRepo)
+            let qbitTorrents = await qbitTask
+            let now = Date()
+
+            // Build live download entries & queued items (deduplicated by externalId/title/episode)
             var newActive: [ActiveDownloadEntry] = []
+            var seenDownloadKeys = Set<String>()
+            var matchedTorrentHashes = Set<String>()
             var newQueued: [MediaRequest] = []
             var newCompleted: [RecentCompletedEntry] = []
+            var seenCompletedTmdbKeys = Set<String>()
 
             for req in requests {
                 let mediaType = req.inferredMediaType ?? .movie
@@ -184,45 +272,110 @@ public final class DownloadMonitor {
                 let fourKDownloads = req.media?.downloadStatus4k ?? []
 
                 for dl in stdDownloads {
+                    let dedupeKey = "\(mediaType.rawValue)-\(tmdbID ?? req.id)-\(dl.externalId ?? -1)-\(dl.title ?? "")-\(dl.episode?.shortCode ?? "")"
+                    guard seenDownloadKeys.insert(dedupeKey).inserted else { continue }
+                    let entryId = "dl-\(dedupeKey)"
+                    let telemetry = computeTelemetry(entryId: entryId, item: dl, title: title, torrents: qbitTorrents, now: now)
+                    if let h = telemetry.matchedHash { matchedTorrentHashes.insert(h) }
                     newActive.append(ActiveDownloadEntry(
-                        id: "req-\(req.id)-std-\(dl.id)",
+                        id: entryId,
                         requestID: req.id,
                         tmdbID: tmdbID,
                         mediaType: mediaType,
                         title: title,
                         posterPath: posterPath,
                         is4K: req.is4k == true,
-                        item: dl
+                        item: dl,
+                        liveProgress: telemetry.progress,
+                        downloadSpeedBytesPerSec: telemetry.speed,
+                        accurateETASeconds: telemetry.eta,
+                        seeders: telemetry.seeders,
+                        leechers: telemetry.leechers,
+                        isStalled: telemetry.stalled
                     ))
                 }
                 for dl in fourKDownloads {
+                    let dedupeKey = "\(mediaType.rawValue)-\(tmdbID ?? req.id)-\(dl.externalId ?? -1)-\(dl.title ?? "")-\(dl.episode?.shortCode ?? "")"
+                    guard seenDownloadKeys.insert(dedupeKey).inserted else { continue }
+                    let entryId = "dl-\(dedupeKey)"
+                    let telemetry = computeTelemetry(entryId: entryId, item: dl, title: title, torrents: qbitTorrents, now: now)
+                    if let h = telemetry.matchedHash { matchedTorrentHashes.insert(h) }
                     newActive.append(ActiveDownloadEntry(
-                        id: "req-\(req.id)-4k-\(dl.id)",
+                        id: entryId,
                         requestID: req.id,
                         tmdbID: tmdbID,
                         mediaType: mediaType,
                         title: title,
                         posterPath: posterPath,
                         is4K: true,
-                        item: dl
+                        item: dl,
+                        liveProgress: telemetry.progress,
+                        downloadSpeedBytesPerSec: telemetry.speed,
+                        accurateETASeconds: telemetry.eta,
+                        seeders: telemetry.seeders,
+                        leechers: telemetry.leechers,
+                        isStalled: telemetry.stalled
                     ))
                 }
 
                 let mediaStatus = req.media?.status ?? 1
                 if stdDownloads.isEmpty && fourKDownloads.isEmpty && req.status == 2 && (mediaStatus == 2 || mediaStatus == 3) {
-                    newQueued.append(req)
+                    // Promote immediately from qBittorrent before Seerr's 60s Download Sync catches up!
+                    if let liveTorrent = matchActiveQbitTorrent(forTitle: title, torrents: qbitTorrents, excluding: matchedTorrentHashes) {
+                        if let h = liveTorrent.hash { matchedTorrentHashes.insert(h) }
+                        let size = liveTorrent.size ?? 0
+                        let prog = liveTorrent.progress ?? 0
+                        let syntheticItem = DownloadingItem(
+                            mediaType: mediaType.rawValue,
+                            size: size > 0 ? size : nil,
+                            sizeLeft: size > 0 ? max(size * (1.0 - prog), 0) : nil,
+                            status: liveTorrent.isStalled ? "warning" : "downloading",
+                            timeLeft: nil,
+                            title: liveTorrent.name ?? title,
+                            estimatedCompletionTime: nil,
+                            externalId: nil,
+                            episode: nil
+                        )
+                        let eta: Double? = {
+                            if let qEta = liveTorrent.eta, qEta > 0, qEta < 8_640_000 { return Double(qEta) }
+                            if let sp = liveTorrent.dlspeed, sp > 1024, size > 0 { return max(size * (1.0 - prog), 0) / sp }
+                            return nil
+                        }()
+                        let is4kTorrent = (liveTorrent.name ?? "").lowercased().contains("2160") || (liveTorrent.name ?? "").lowercased().contains("4k") || req.is4k == true
+                        newActive.append(ActiveDownloadEntry(
+                            id: "qbit-\(liveTorrent.hash ?? String(req.id))",
+                            requestID: req.id,
+                            tmdbID: tmdbID,
+                            mediaType: mediaType,
+                            title: title,
+                            posterPath: posterPath,
+                            is4K: is4kTorrent,
+                            item: syntheticItem,
+                            liveProgress: prog,
+                            downloadSpeedBytesPerSec: liveTorrent.dlspeed,
+                            accurateETASeconds: eta,
+                            seeders: liveTorrent.numSeeds,
+                            leechers: liveTorrent.numLeechs,
+                            isStalled: liveTorrent.isStalled
+                        ))
+                    } else {
+                        newQueued.append(req)
+                    }
                 }
 
                 if mediaStatus == 5 || mediaStatus == 4 {
-                    newCompleted.append(RecentCompletedEntry(
-                        id: req.id,
-                        tmdbID: tmdbID,
-                        mediaType: mediaType,
-                        title: title,
-                        posterPath: posterPath,
-                        is4K: req.is4k == true,
-                        updatedAt: req.updatedAt ?? req.createdAt
-                    ))
+                    let completedKey = "\(mediaType.rawValue)-\(tmdbID ?? req.id)"
+                    if seenCompletedTmdbKeys.insert(completedKey).inserted {
+                        newCompleted.append(RecentCompletedEntry(
+                            id: req.id,
+                            tmdbID: tmdbID,
+                            mediaType: mediaType,
+                            title: title,
+                            posterPath: posterPath,
+                            is4K: req.is4k == true,
+                            updatedAt: req.updatedAt ?? req.createdAt
+                        ))
+                    }
                 }
             }
 
@@ -359,5 +512,134 @@ public final class DownloadMonitor {
 
         UserDefaults.standard.set(previous, forKey: trackedStatusesKey)
         UserDefaults.standard.set(Array(notifiedStarts), forKey: notifiedDownloadStartsKey)
+    }
+
+    // MARK: - Live Telemetry & Rolling ETA
+
+    private struct TelemetryResult {
+        var progress: Double?
+        var speed: Double?
+        var eta: Double?
+        var seeders: Int?
+        var leechers: Int?
+        var stalled: Bool
+        var matchedHash: String? = nil
+    }
+
+    private func computeTelemetry(
+        entryId: String,
+        item: DownloadingItem,
+        title: String,
+        torrents: [QBittorrentTorrent],
+        now: Date
+    ) -> TelemetryResult {
+        // 1. Try direct qBittorrent match first (exact 0.1% progress, real speed, real ETA, seeds)
+        if let matched = matchTorrent(item: item, title: title, torrents: torrents) {
+            let speed = matched.dlspeed
+            let eta: Double? = {
+                if let qEta = matched.eta, qEta > 0, qEta < 8_640_000 {
+                    return Double(qEta)
+                }
+                if let speed, speed > 1024, let size = matched.size, let prog = matched.progress {
+                    let left = max(size * (1.0 - prog), 0)
+                    return left / speed
+                }
+                return nil
+            }()
+            return TelemetryResult(
+                progress: matched.progress,
+                speed: speed,
+                eta: eta,
+                seeders: matched.numSeeds,
+                leechers: matched.numLeechs,
+                stalled: matched.isStalled,
+                matchedHash: matched.hash
+            )
+        }
+
+        // 2. Fallback: EWMA rolling byte-rate ETA from observed Seerr/Radarr sizeLeft deltas
+        guard let totalSize = item.size, totalSize > 0 else {
+            return TelemetryResult(progress: nil, speed: nil, eta: nil, seeders: nil, leechers: nil, stalled: false)
+        }
+        let sizeLeft = max(item.sizeLeft ?? totalSize, 0)
+        let downloaded = max(totalSize - sizeLeft, 0)
+
+        var smoothedSpeed: Double = 0
+        if let prev = byteSamples[entryId] {
+            let dt = now.timeIntervalSince(prev.date)
+            if dt >= 2.0 {
+                let deltaBytes = max(downloaded - prev.downloaded, 0)
+                let instantSpeed = deltaBytes / dt
+                smoothedSpeed = prev.smoothedSpeed > 0
+                    ? (0.35 * instantSpeed + 0.65 * prev.smoothedSpeed)
+                    : instantSpeed
+                byteSamples[entryId] = (downloaded, now, smoothedSpeed)
+            } else {
+                smoothedSpeed = prev.smoothedSpeed
+            }
+        } else {
+            byteSamples[entryId] = (downloaded, now, 0)
+        }
+
+        let estimatedETA: Double? = smoothedSpeed > 1024 ? (sizeLeft / smoothedSpeed) : nil
+        return TelemetryResult(
+            progress: nil,
+            speed: smoothedSpeed > 1024 ? smoothedSpeed : nil,
+            eta: estimatedETA,
+            seeders: nil,
+            leechers: nil,
+            stalled: false
+        )
+    }
+
+    private func matchTorrent(
+        item: DownloadingItem,
+        title: String,
+        torrents: [QBittorrentTorrent]
+    ) -> QBittorrentTorrent? {
+        guard !torrents.isEmpty else { return nil }
+        let releaseNorm = normalizeTitle(item.title ?? "")
+        let mediaNorm = normalizeTitle(title)
+        let targetSize = item.size ?? 0
+
+        if !releaseNorm.isEmpty,
+           let exact = torrents.first(where: { normalizeTitle($0.name ?? "") == releaseNorm }) {
+            return exact
+        }
+        if targetSize > 0,
+           let bySize = torrents.first(where: {
+               guard let s = $0.size, s > 0 else { return false }
+               return abs(s - targetSize) / targetSize < 0.02
+           }) {
+            return bySize
+        }
+        if !mediaNorm.isEmpty {
+            return torrents.first(where: { normalizeTitle($0.name ?? "").contains(mediaNorm) })
+        }
+        return nil
+    }
+
+    private func matchActiveQbitTorrent(
+        forTitle title: String,
+        torrents: [QBittorrentTorrent],
+        excluding: Set<String>
+    ) -> QBittorrentTorrent? {
+        let normTitle = normalizeTitle(title)
+        guard !normTitle.isEmpty else { return nil }
+        return torrents.first { t in
+            if let h = t.hash, excluding.contains(h) { return false }
+            let prog = t.progress ?? 0
+            let state = (t.state ?? "").lowercased()
+            let isUploadingOnly = state.hasSuffix("up") || state == "uploading"
+            guard prog < 0.999 && !isUploadingOnly else { return false }
+            return normalizeTitle(t.name ?? "").contains(normTitle)
+        }
+    }
+
+    private func normalizeTitle(_ raw: String) -> String {
+        raw.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 }

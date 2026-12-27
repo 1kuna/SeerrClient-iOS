@@ -133,7 +133,8 @@ struct TvShowDetailView: View {
             }
             return nil
         }()
-        let liveItems = downloadMonitor.activeDownloads(for: tvShow.id ?? tvId, mediaType: .tv).map(\.item)
+        let liveEntries = downloadMonitor.activeDownloads(for: tvShow.id ?? tvId, mediaType: .tv)
+        let liveItems = liveEntries.map(\.item)
         let activeRequestId = tvShow.mediaInfo?.requests?.first { $0.status == 1 || $0.status == 2 }?.id
 
         ScrollView {
@@ -146,6 +147,7 @@ struct TvShowDetailView: View {
                         endYear: endYear,
                         runtime: runtime,
                         liveItems: liveItems,
+                        liveEntries: liveEntries,
                         activeRequestId: activeRequestId
                     )
                 } else {
@@ -175,7 +177,8 @@ struct TvShowDetailView: View {
                             set: { vm.showRequestSheet = $0 }
                         ),
                         activeRequestId: activeRequestId,
-                        liveDownloads: liveItems
+                        liveDownloads: liveItems,
+                        liveEntries: liveEntries
                     )
                 }
 
@@ -227,6 +230,7 @@ struct TvShowDetailView: View {
         endYear: String?,
         runtime: String?,
         liveItems: [DownloadingItem],
+        liveEntries: [ActiveDownloadEntry],
         activeRequestId: Int?
     ) -> some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -281,7 +285,8 @@ struct TvShowDetailView: View {
                             set: { vm.showRequestSheet = $0 }
                         ),
                         activeRequestId: activeRequestId,
-                        liveDownloads: liveItems
+                        liveDownloads: liveItems,
+                        liveEntries: liveEntries
                     )
                     .frame(width: 220)
                 }

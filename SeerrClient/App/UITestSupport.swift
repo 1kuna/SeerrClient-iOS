@@ -10,6 +10,7 @@ import Foundation
 
 enum AppTab: Hashable {
     case discover
+    case library
     case search
     case downloads
     case requests

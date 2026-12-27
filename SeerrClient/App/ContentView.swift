@@ -16,6 +16,8 @@ struct ContentView: View {
     @Environment(AppState.self) private var appState
     @Environment(ServerStore.self) private var serverStore
     @Environment(DownloadMonitor.self) private var downloadMonitor
+    @Environment(JellyfinService.self) private var jellyfinService
+    @Environment(QBittorrentService.self) private var qbitService
 
     // MARK: - Launch Phase & Preserved Navigation State
 
@@ -65,8 +67,16 @@ struct ContentView: View {
         }
         .onChange(of: appState.showMainInterface) { _, isAuthenticated in
             if isAuthenticated {
+                let seerrURL = appState.activeServer?.baseURL
+                jellyfinService.prefillServerURLIfNeeded(fromSeerrBaseURL: seerrURL)
+                qbitService.prefillIfNeeded(fromSeerrBaseURL: seerrURL)
                 downloadMonitor.attach(appState: appState)
-                Task { await downloadMonitor.refreshNow() }
+                Task {
+                    await downloadMonitor.refreshNow()
+                    if jellyfinService.isConnected {
+                        await jellyfinService.refreshLibrary()
+                    }
+                }
             } else {
                 downloadMonitor.reset()
             }
@@ -129,6 +139,12 @@ struct ContentView: View {
             }
             .tabItem { Label("Discover", systemImage: "film.stack") }
             .tag(AppTab.discover)
+
+            NavigationStack {
+                LibraryView()
+            }
+            .tabItem { Label("Library", systemImage: "play.rectangle.on.rectangle.fill") }
+            .tag(AppTab.library)
 
             NavigationStack {
                 SearchView()
@@ -220,4 +236,6 @@ struct ContentView: View {
         .environment(store)
         .environment(DownloadMonitor())
         .environment(RequestPreferencesStore.shared)
+        .environment(JellyfinService.shared)
+        .environment(QBittorrentService.shared)
 }

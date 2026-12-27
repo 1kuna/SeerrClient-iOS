@@ -15,6 +15,7 @@ struct MovieDetailView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(DownloadMonitor.self) private var downloadMonitor
+    @Environment(JellyfinService.self) private var jellyfin
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let movieId: Int
@@ -23,6 +24,7 @@ struct MovieDetailView: View {
     // MARK: - State
 
     @State private var viewModel: MovieDetailViewModel?
+    @State private var playingJellyfinItem: JellyfinItem?
 
     // MARK: - Body
 
@@ -120,14 +122,15 @@ struct MovieDetailView: View {
 
     @ViewBuilder
     private func loadedContent(_ movie: MovieDetails, vm: MovieDetailViewModel) -> some View {
-        let liveItems = downloadMonitor.activeDownloads(for: movie.id ?? movieId, mediaType: .movie).map(\.item)
+        let liveEntries = downloadMonitor.activeDownloads(for: movie.id ?? movieId, mediaType: .movie)
+        let liveItems = liveEntries.map(\.item)
         let activeRequestId = movie.mediaInfo?.requests?.first { $0.status == 1 || $0.status == 2 }?.id
 
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if horizontalSizeClass == .regular {
                     // iPhone Duo unfolded (7.6" inner display) 2-column Cinema Layout
-                    duoCinemaHeader(movie: movie, vm: vm, liveItems: liveItems, activeRequestId: activeRequestId)
+                    duoCinemaHeader(movie: movie, vm: vm, liveItems: liveItems, liveEntries: liveEntries, activeRequestId: activeRequestId)
                 } else {
                     // Compact 5.4" outer display layout
                     MediaDetailHeroView(
@@ -155,8 +158,25 @@ struct MovieDetailView: View {
                             set: { vm.showRequestSheet = $0 }
                         ),
                         activeRequestId: activeRequestId,
-                        liveDownloads: liveItems
+                        liveDownloads: liveItems,
+                        liveEntries: liveEntries
                     )
+
+                    if let playable = jellyfin.findItem(tmdbId: movie.id ?? movieId, mediaType: .movie) {
+                        Button {
+                            playingJellyfinItem = playable
+                        } label: {
+                            Label(
+                                playable.hasResumePosition ? "Resume in Player" : "Watch Now",
+                                systemImage: "play.fill"
+                            )
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                        }
+                        .liquidGlassProminentButton(tint: .green)
+                        .padding(.horizontal)
+                    }
                 }
 
                 // Cast
@@ -214,6 +234,9 @@ struct MovieDetailView: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .fullScreenCover(item: $playingJellyfinItem) { item in
+            JellyfinPlayerSheet(item: item, jellyfin: jellyfin)
+        }
     }
 
     // MARK: - iPhone Duo Unfolded Cinema Header
@@ -223,6 +246,7 @@ struct MovieDetailView: View {
         movie: MovieDetails,
         vm: MovieDetailViewModel,
         liveItems: [DownloadingItem],
+        liveEntries: [ActiveDownloadEntry],
         activeRequestId: Int?
     ) -> some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -276,7 +300,8 @@ struct MovieDetailView: View {
                             set: { vm.showRequestSheet = $0 }
                         ),
                         activeRequestId: activeRequestId,
-                        liveDownloads: liveItems
+                        liveDownloads: liveItems,
+                        liveEntries: liveEntries
                     )
                     .frame(width: 220)
                 }

@@ -124,6 +124,9 @@ struct CreateRequestView: View {
         .onAppear {
             if mediaType == .tv && !requestableSeasonNumbers.isEmpty && hasAnyRequestedOrAvailableSeasons {
                 allSeasons = false
+                if selectedSeasonNumbers.isEmpty {
+                    selectedSeasonNumbers = Set(requestableSeasonNumbers)
+                }
             }
         }
         .onDisappear {
@@ -136,17 +139,22 @@ struct CreateRequestView: View {
     @ViewBuilder
     private var resolutionPickerCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 8) {
                 Label("Resolution & Quality", systemImage: "4k.tv.fill")
                     .font(.headline)
                     .symbolRenderingMode(.hierarchical)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .layoutPriority(1)
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 if let activeName = resolvedProfileName {
                     Text(activeName)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.blue)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .liquidGlassPill(tint: .blue.opacity(0.25), interactive: false)
@@ -167,15 +175,18 @@ struct CreateRequestView: View {
                             VStack(spacing: 5) {
                                 Image(systemName: preset.systemImage)
                                     .font(.title3)
+                                    .frame(height: 26)
                                 Text(preset.shortTitle)
                                     .font(.caption.weight(.bold))
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
                                 Text(preset.badgeText)
                                     .font(.caption2)
                                     .foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
                             }
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .padding(.vertical, 12)
                             .padding(.horizontal, 6)
                             .foregroundStyle(isSelected ? .white : .primary)
@@ -188,11 +199,13 @@ struct CreateRequestView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             Text(selectedPreset.subtitle)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             if !qualityProfiles.isEmpty {
                 DisclosureGroup("All Server Profiles & Options", isExpanded: $showAdvancedProfiles) {
@@ -243,9 +256,23 @@ struct CreateRequestView: View {
     @ViewBuilder
     private var tvSeasonCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Seasons", systemImage: "rectangle.stack.fill")
-                .font(.headline)
-                .symbolRenderingMode(.hierarchical)
+            HStack {
+                Label("Seasons", systemImage: "rectangle.stack.fill")
+                    .font(.headline)
+                    .symbolRenderingMode(.hierarchical)
+                Spacer()
+                if !requestableSeasonNumbers.isEmpty {
+                    let countText = allSeasons && !hasAnyRequestedOrAvailableSeasons
+                        ? "All \(requestableSeasonNumbers.count)"
+                        : "\(selectedSeasonNumbers.count) of \(requestableSeasonNumbers.count)"
+                    Text(countText)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .liquidGlassPill(tint: .blue.opacity(0.25), interactive: false)
+                }
+            }
 
             if requestableSeasonNumbers.isEmpty && hasAnyRequestedOrAvailableSeasons {
                 Text("All seasons have already been requested or are available.")
@@ -253,11 +280,37 @@ struct CreateRequestView: View {
                     .foregroundStyle(.secondary)
             } else {
                 if !hasAnyRequestedOrAvailableSeasons {
-                    Toggle("All Seasons", isOn: $allSeasons)
-                        .font(.subheadline.weight(.medium))
+                    Picker("Season Scope", selection: $allSeasons) {
+                        Text("All Seasons (\(requestableSeasonNumbers.count))").tag(true)
+                        Text("Pick Seasons").tag(false)
+                    }
+                    .pickerStyle(.segmented)
                 }
 
                 if hasAnyRequestedOrAvailableSeasons || !allSeasons {
+                    HStack(spacing: 8) {
+                        Button {
+                            selectedSeasonNumbers = Set(requestableSeasonNumbers)
+                        } label: {
+                            Label("Select All Missing (\(requestableSeasonNumbers.count))", systemImage: "checkmark.circle.fill")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .liquidGlassSecondaryButton()
+                        .controlSize(.small)
+                        .disabled(selectedSeasonNumbers.count == requestableSeasonNumbers.count)
+
+                        if !selectedSeasonNumbers.isEmpty {
+                            Button {
+                                selectedSeasonNumbers.removeAll()
+                            } label: {
+                                Text("Clear")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .liquidGlassSecondaryButton()
+                            .controlSize(.small)
+                        }
+                    }
+
                     seasonListView
                 }
             }
@@ -505,6 +558,8 @@ struct CreateRequestView: View {
             do {
                 _ = try await repository.createRequest(body: requestBody)
                 guard !Task.isCancelled else { return }
+                Task { await downloadMonitor.refreshNow() }
+                downloadMonitor.burstPollAfterRequest()
                 AppLogger.info("CreateRequestView: request created for mediaID \(mediaId) type \(mediaType.rawValue) profile=\(String(describing: selectedProfileId))")
 
                 // Gently prompt for notifications if enabled and not yet asked

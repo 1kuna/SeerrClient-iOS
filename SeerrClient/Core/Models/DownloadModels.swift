@@ -190,7 +190,7 @@ public enum QualityResolutionPreset: String, CaseIterable, Codable, Sendable, Id
 
     public var subtitle: String {
         switch self {
-        case .fourKCompact: return "5–15 GB · WEB-DL · No Remux/Atmos/DV"
+        case .fourKCompact: return "2–20 GB · HDR Preferred · Auto 1080p Fallback"
         case .hd1080p: return "2–6 GB · Fast download · 1080p"
         case .fourKFull: return "Unrestricted Ultra-HD · Large files"
         case .serverDefault: return "Use Seerr's configured default profile"
@@ -199,7 +199,7 @@ public enum QualityResolutionPreset: String, CaseIterable, Codable, Sendable, Id
 
     public var badgeText: String {
         switch self {
-        case .fourKCompact: return "4K · 5–15GB"
+        case .fourKCompact: return "4K · 2–20GB"
         case .hd1080p: return "1080p"
         case .fourKFull: return "4K MAX"
         case .serverDefault: return "AUTO"

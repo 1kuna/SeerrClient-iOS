@@ -1,0 +1,398 @@
+// JellyfinService.swift
+// SeerrClient
+//
+// Observable Jellyfin client that powers the in-app Library tab, Continue Watching,
+// native HLS video playback (with automatic HEVC/H.264 remux + QuickSync transcode),
+// and playback position sync.
+
+import Foundation
+import Observation
+
+// MARK: - JellyfinService
+
+@Observable
+@MainActor
+public final class JellyfinService {
+
+    public static let shared = JellyfinService()
+
+    // MARK: - Persisted Config
+
+    public var serverURL: String {
+        didSet { UserDefaults.standard.set(serverURL, forKey: Keys.serverURL) }
+    }
+
+    public private(set) var username: String? {
+        didSet { UserDefaults.standard.set(username, forKey: Keys.username) }
+    }
+
+    public private(set) var userId: String? {
+        didSet { UserDefaults.standard.set(userId, forKey: Keys.userId) }
+    }
+
+    public private(set) var accessToken: String? {
+        didSet { UserDefaults.standard.set(accessToken, forKey: Keys.accessToken) }
+    }
+
+    // MARK: - Live Library State
+
+    public private(set) var continueWatching: [JellyfinItem] = []
+    public private(set) var movies: [JellyfinItem] = []
+    public private(set) var tvShows: [JellyfinItem] = []
+    public private(set) var isLoading: Bool = false
+    public private(set) var isAuthenticating: Bool = false
+    public private(set) var lastError: String?
+    public private(set) var lastSyncedAt: Date?
+
+    public var isConnected: Bool {
+        !normalizedBaseURL.isEmpty && !(userId ?? "").isEmpty && !(accessToken ?? "").isEmpty
+    }
+
+    public var normalizedBaseURL: String {
+        var trimmed = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix("/") { trimmed.removeLast() }
+        if !trimmed.isEmpty && !trimmed.contains("://") {
+            trimmed = "http://\(trimmed)"
+        }
+        return trimmed
+    }
+
+    // MARK: - Private
+
+    @ObservationIgnored
+    private let session: URLSession
+    @ObservationIgnored
+    private let deviceId: String
+
+    private enum Keys {
+        static let serverURL = "SeerrClient.jellyfin.serverURL"
+        static let username = "SeerrClient.jellyfin.username"
+        static let userId = "SeerrClient.jellyfin.userId"
+        static let accessToken = "SeerrClient.jellyfin.accessToken"
+        static let deviceId = "SeerrClient.jellyfin.deviceId"
+    }
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+        let defaults = UserDefaults.standard
+        self.serverURL = defaults.string(forKey: Keys.serverURL) ?? ""
+        self.username = defaults.string(forKey: Keys.username)
+        self.userId = defaults.string(forKey: Keys.userId)
+        self.accessToken = defaults.string(forKey: Keys.accessToken)
+        if let savedDevice = defaults.string(forKey: Keys.deviceId), !savedDevice.isEmpty {
+            self.deviceId = savedDevice
+        } else {
+            let newId = UUID().uuidString
+            defaults.set(newId, forKey: Keys.deviceId)
+            self.deviceId = newId
+        }
+    }
+
+    // MARK: - Default URL Derivation
+
+    /// Derives `http://<host>:8096` from a Seerr server URL when no custom Jellyfin URL is configured.
+    public static func suggestedJellyfinURL(fromSeerrBaseURL seerrURL: String?) -> String {
+        guard let seerrURL,
+              var components = URLComponents(string: seerrURL),
+              components.host != nil else {
+            return ""
+        }
+        components.port = 8096
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        return components.string ?? ""
+    }
+
+    public func prefillServerURLIfNeeded(fromSeerrBaseURL seerrURL: String?) {
+        guard serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let suggested = Self.suggestedJellyfinURL(fromSeerrBaseURL: seerrURL)
+        if !suggested.isEmpty {
+            serverURL = suggested
+        }
+    }
+
+    // MARK: - Authentication
+
+    public func signIn(url: String, username: String, password: String) async throws {
+        isAuthenticating = true
+        lastError = nil
+        defer { isAuthenticating = false }
+
+        serverURL = url
+        guard let endpoint = URL(string: "\(normalizedBaseURL)/Users/AuthenticateByName") else {
+            throw JellyfinError.invalidURL
+        }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(authorizationHeader(token: nil), forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+
+        let body: [String: String] = ["Username": username, "Pw": password]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw JellyfinError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw JellyfinError.httpStatus(http.statusCode)
+        }
+
+        let auth = try JSONDecoder().decode(JellyfinAuthResponse.self, from: data)
+        self.userId = auth.user.id
+        self.username = auth.user.name ?? username
+        self.accessToken = auth.accessToken
+
+        await refreshLibrary()
+    }
+
+    public func signOut() {
+        userId = nil
+        accessToken = nil
+        continueWatching = []
+        movies = []
+        tvShows = []
+        lastSyncedAt = nil
+        lastError = nil
+    }
+
+    // MARK: - Library Queries
+
+    public func refreshLibrary() async {
+        guard isConnected, let uid = userId else { return }
+        isLoading = true
+        defer { isLoading = false }
+
+        do {
+            async let resumeTask = fetchItems(
+                path: "/Users/\(uid)/Items/Resume",
+                query: [
+                    URLQueryItem(name: "Limit", value: "12"),
+                    URLQueryItem(name: "Recursive", value: "true"),
+                    URLQueryItem(name: "MediaTypes", value: "Video"),
+                    URLQueryItem(name: "Fields", value: "Overview,MediaSources,ProviderIds,UserData")
+                ]
+            )
+            async let moviesTask = fetchItems(
+                path: "/Users/\(uid)/Items",
+                query: [
+                    URLQueryItem(name: "IncludeItemTypes", value: "Movie"),
+                    URLQueryItem(name: "Recursive", value: "true"),
+                    URLQueryItem(name: "SortBy", value: "DateCreated,SortName"),
+                    URLQueryItem(name: "SortOrder", value: "Descending"),
+                    URLQueryItem(name: "Fields", value: "Overview,MediaSources,ProviderIds,UserData")
+                ]
+            )
+            async let showsTask = fetchItems(
+                path: "/Users/\(uid)/Items",
+                query: [
+                    URLQueryItem(name: "IncludeItemTypes", value: "Series"),
+                    URLQueryItem(name: "Recursive", value: "true"),
+                    URLQueryItem(name: "SortBy", value: "DateCreated,SortName"),
+                    URLQueryItem(name: "SortOrder", value: "Descending"),
+                    URLQueryItem(name: "Fields", value: "Overview,ProviderIds,UserData")
+                ]
+            )
+
+            let (resumeItems, movieItems, showItems) = try await (resumeTask, moviesTask, showsTask)
+            continueWatching = resumeItems
+            movies = movieItems
+            tvShows = showItems
+            lastSyncedAt = Date()
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+            AppLogger.warning("JellyfinService: refreshLibrary failed — \(error)")
+        }
+    }
+
+    public func fetchSeasons(seriesId: String) async throws -> [JellyfinItem] {
+        guard let uid = userId else { return [] }
+        return try await fetchItems(
+            path: "/Shows/\(seriesId)/Seasons",
+            query: [
+                URLQueryItem(name: "UserId", value: uid),
+                URLQueryItem(name: "Fields", value: "UserData")
+            ]
+        )
+    }
+
+    public func fetchEpisodes(seriesId: String, seasonId: String? = nil) async throws -> [JellyfinItem] {
+        guard let uid = userId else { return [] }
+        var query = [
+            URLQueryItem(name: "UserId", value: uid),
+            URLQueryItem(name: "Fields", value: "Overview,MediaSources,UserData")
+        ]
+        if let seasonId {
+            query.append(URLQueryItem(name: "SeasonId", value: seasonId))
+        }
+        return try await fetchItems(path: "/Shows/\(seriesId)/Episodes", query: query)
+    }
+
+    public func triggerLibraryScan() async {
+        guard isConnected,
+              let url = URL(string: "\(normalizedBaseURL)/Library/Refresh") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(authorizationHeader(token: accessToken), forHTTPHeaderField: "Authorization")
+        _ = try? await session.data(for: req)
+        try? await Task.sleep(for: .seconds(1.5))
+        await refreshLibrary()
+    }
+
+    /// Looks up a Jellyfin movie or series matching a TMDB ID so detail views can show "Watch Now".
+    public func findItem(tmdbId: Int, mediaType: MediaRequestMediaType) -> JellyfinItem? {
+        switch mediaType {
+        case .movie:
+            return movies.first { $0.tmdbId == tmdbId }
+        case .tv:
+            return tvShows.first { $0.tmdbId == tmdbId }
+        }
+    }
+
+    // MARK: - Image & Stream URL Builders
+
+    public func primaryImageURL(for itemId: String, maxWidth: Int = 400) -> URL? {
+        guard !normalizedBaseURL.isEmpty else { return nil }
+        return URL(string: "\(normalizedBaseURL)/Items/\(itemId)/Images/Primary?maxWidth=\(maxWidth)&quality=90")
+    }
+
+    public func backdropImageURL(for itemId: String, maxWidth: Int = 1200) -> URL? {
+        guard !normalizedBaseURL.isEmpty else { return nil }
+        return URL(string: "\(normalizedBaseURL)/Items/\(itemId)/Images/Backdrop?maxWidth=\(maxWidth)&quality=85")
+    }
+
+    /// Builds a native iOS AVPlayer-compatible HLS master playlist URL.
+    /// Jellyfin automatically remuxes HEVC/H.264 MKVs with near-zero CPU and falls back
+    /// to hardware QuickSync transcoding only when audio/video requires conversion.
+    public func hlsStreamURL(for item: JellyfinItem, playSessionId: String = UUID().uuidString) -> URL? {
+        guard !normalizedBaseURL.isEmpty, let token = accessToken else { return nil }
+        var components = URLComponents(string: "\(normalizedBaseURL)/Videos/\(item.id)/master.m3u8")
+        components?.queryItems = [
+            URLQueryItem(name: "MediaSourceId", value: item.primaryMediaSourceId),
+            URLQueryItem(name: "DeviceId", value: deviceId),
+            URLQueryItem(name: "api_key", value: token),
+            URLQueryItem(name: "PlaySessionId", value: playSessionId),
+            URLQueryItem(name: "VideoCodec", value: "hevc,h264"),
+            URLQueryItem(name: "AudioCodec", value: "aac,ac3,eac3"),
+            URLQueryItem(name: "MaxStreamingBitrate", value: "40000000"),
+            URLQueryItem(name: "SegmentContainer", value: "mp4"),
+            URLQueryItem(name: "MinSegments", value: "2"),
+            URLQueryItem(name: "BreakOnNonKeyFrames", value: "true"),
+            URLQueryItem(name: "TranscodingMaxAudioChannels", value: "6")
+        ]
+        return components?.url
+    }
+
+    // MARK: - Playback Progress Reporting
+
+    public func reportPlaybackStart(itemId: String, mediaSourceId: String, playSessionId: String) async {
+        await postPlaybackEvent(
+            path: "/Sessions/Playing",
+            body: [
+                "ItemId": itemId,
+                "MediaSourceId": mediaSourceId,
+                "PlaySessionId": playSessionId,
+                "CanSeek": true,
+                "PlayMethod": "Transcode"
+            ]
+        )
+    }
+
+    public func reportPlaybackProgress(
+        itemId: String,
+        mediaSourceId: String,
+        playSessionId: String,
+        positionSeconds: Double,
+        isPaused: Bool
+    ) async {
+        let ticks = Int64(max(positionSeconds, 0) * 10_000_000.0)
+        await postPlaybackEvent(
+            path: "/Sessions/Playing/Progress",
+            body: [
+                "ItemId": itemId,
+                "MediaSourceId": mediaSourceId,
+                "PlaySessionId": playSessionId,
+                "PositionTicks": ticks,
+                "IsPaused": isPaused
+            ]
+        )
+    }
+
+    public func reportPlaybackStopped(
+        itemId: String,
+        mediaSourceId: String,
+        playSessionId: String,
+        positionSeconds: Double
+    ) async {
+        let ticks = Int64(max(positionSeconds, 0) * 10_000_000.0)
+        await postPlaybackEvent(
+            path: "/Sessions/Playing/Stopped",
+            body: [
+                "ItemId": itemId,
+                "MediaSourceId": mediaSourceId,
+                "PlaySessionId": playSessionId,
+                "PositionTicks": ticks
+            ]
+        )
+    }
+
+    // MARK: - Private Networking
+
+    private func fetchItems(path: String, query: [URLQueryItem]) async throws -> [JellyfinItem] {
+        guard var components = URLComponents(string: "\(normalizedBaseURL)\(path)") else {
+            throw JellyfinError.invalidURL
+        }
+        components.queryItems = query
+        guard let url = components.url else { throw JellyfinError.invalidURL }
+
+        var req = URLRequest(url: url)
+        req.setValue(authorizationHeader(token: accessToken), forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 15
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw JellyfinError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else { throw JellyfinError.httpStatus(http.statusCode) }
+
+        return try JSONDecoder().decode(JellyfinItemsResponse.self, from: data).items
+    }
+
+    private func postPlaybackEvent(path: String, body: [String: Any]) async {
+        guard isConnected,
+              let url = URL(string: "\(normalizedBaseURL)\(path)") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(authorizationHeader(token: accessToken), forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        _ = try? await session.data(for: req)
+    }
+
+    private func authorizationHeader(token: String?) -> String {
+        var header = "MediaBrowser Client=\"SeerrClient\", Device=\"iPhone\", DeviceId=\"\(deviceId)\", Version=\"1.1.0\""
+        if let token, !token.isEmpty {
+            header += ", Token=\"\(token)\""
+        }
+        return header
+    }
+}
+
+// MARK: - JellyfinError
+
+public enum JellyfinError: LocalizedError {
+    case invalidURL
+    case invalidResponse
+    case httpStatus(Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "Invalid Jellyfin server URL."
+        case .invalidResponse: return "Unexpected response from Jellyfin."
+        case .httpStatus(401): return "Invalid Jellyfin username or password."
+        case .httpStatus(let code): return "Jellyfin returned HTTP \(code)."
+        }
+    }
+}

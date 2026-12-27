@@ -19,9 +19,9 @@ public final class NotificationManager: NSObject {
 
     public static let shared = NotificationManager()
 
-    public static let backgroundRefreshTaskID = "com.kuna.SeerrClient.refresh"
-    public static let availableCategoryID = "SEERR_MEDIA_AVAILABLE"
-    public static let openInfuseActionID = "SEERR_OPEN_INFUSE"
+    public nonisolated static let backgroundRefreshTaskID = "com.kuna.SeerrClient.refresh"
+    public nonisolated static let availableCategoryID = "SEERR_MEDIA_AVAILABLE"
+    public nonisolated static let openInfuseActionID = "SEERR_OPEN_INFUSE"
 
     public private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
     public var lastNotificationError: String?
