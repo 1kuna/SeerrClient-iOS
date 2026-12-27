@@ -583,22 +583,12 @@ private struct TVSeerrDetailSheet: View {
                     }
 
                     if let match = jellyfinMatch, !match.isSeries {
-                        HStack(spacing: 20) {
-                            Button {
-                                onPlay(match)
-                            } label: {
-                                Label(match.hasResumePosition ? "Resume" : "Play Now", systemImage: "play.fill")
-                            }
-                            .buttonStyle(.borderedProminent)
-
-                            Button {
-                                Task {
-                                    await sharePlay.startWatchTogether(item: match, jellyfin: jellyfin, routeManager: routeManager)
-                                }
-                            } label: {
-                                Label("SharePlay", systemImage: "shareplay")
-                            }
+                        Button {
+                            onPlay(match)
+                        } label: {
+                            Label(match.hasResumePosition ? "Resume" : "Play Now", systemImage: "play.fill")
                         }
+                        .buttonStyle(.borderedProminent)
                     } else {
                         if !profiles.isEmpty {
                             Picker("Quality Profile", selection: $selectedProfileId) {
@@ -696,22 +686,12 @@ private struct TVLibraryDetailSheet: View {
                         }
 
                         if !item.isSeries {
-                            HStack(spacing: 20) {
-                                Button {
-                                    onPlay(item)
-                                } label: {
-                                    Label(item.hasResumePosition ? "Resume" : "Play", systemImage: "play.fill")
-                                }
-                                .buttonStyle(.borderedProminent)
-
-                                Button {
-                                    Task {
-                                        await sharePlay.startWatchTogether(item: item, jellyfin: jellyfin, routeManager: routeManager)
-                                    }
-                                } label: {
-                                    Label("SharePlay", systemImage: "shareplay")
-                                }
+                            Button {
+                                onPlay(item)
+                            } label: {
+                                Label(item.hasResumePosition ? "Resume" : "Play", systemImage: "play.fill")
                             }
+                            .buttonStyle(.borderedProminent)
                         }
                     }
                 }
@@ -720,25 +700,15 @@ private struct TVLibraryDetailSheet: View {
                     Text("Episodes")
                         .font(.title2.bold())
                     ForEach(episodes) { ep in
-                        HStack(spacing: 20) {
-                            Button {
-                                onPlay(ep)
-                            } label: {
-                                HStack {
-                                    Text("\(ep.episodeCode ?? "") · \(ep.name)")
-                                    Spacer()
-                                    if let dur = ep.durationText {
-                                        Text(dur).foregroundStyle(.secondary)
-                                    }
+                        Button {
+                            onPlay(ep)
+                        } label: {
+                            HStack {
+                                Text("\(ep.episodeCode ?? "") · \(ep.name)")
+                                Spacer()
+                                if let dur = ep.durationText {
+                                    Text(dur).foregroundStyle(.secondary)
                                 }
-                            }
-
-                            Button {
-                                Task {
-                                    await sharePlay.startWatchTogether(item: ep, jellyfin: jellyfin, routeManager: routeManager)
-                                }
-                            } label: {
-                                Image(systemName: "shareplay")
                             }
                         }
                     }
