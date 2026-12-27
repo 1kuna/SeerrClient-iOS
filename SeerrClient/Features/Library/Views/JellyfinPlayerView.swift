@@ -91,20 +91,26 @@ struct JellyfinPlayerSheet: View {
                 ]
             )
             let playerItem = AVPlayerItem(asset: asset)
-            playerItem.preferredForwardBufferDuration = 5.0
             let avPlayer = AVPlayer(playerItem: playerItem)
             avPlayer.allowsExternalPlayback = true
-            avPlayer.automaticallyWaitsToMinimizeStalling = false
+            avPlayer.automaticallyWaitsToMinimizeStalling = true
 
             if let groupSession {
                 avPlayer.playbackCoordinator.coordinateWithSession(groupSession)
+                self.player = avPlayer
+                avPlayer.play()
             } else if item.hasResumePosition {
                 let target = CMTime(seconds: item.resumeSeconds, preferredTimescale: 600)
-                await avPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+                self.player = avPlayer
+                avPlayer.seek(to: target, toleranceBefore: .positiveInfinity, toleranceAfter: .positiveInfinity) { _ in
+                    Task { @MainActor in
+                        avPlayer.play()
+                    }
+                }
+            } else {
+                self.player = avPlayer
+                avPlayer.play()
             }
-
-            self.player = avPlayer
-            avPlayer.play()
 
             guard !isGuestPlayback, jellyfin.isConnected else { return }
 
