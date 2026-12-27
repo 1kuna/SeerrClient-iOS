@@ -6,6 +6,7 @@
 
 import AVFoundation
 import AVKit
+import GroupActivities
 import SwiftUI
 
 // MARK: - JellyfinPlayerSheet
@@ -13,6 +14,9 @@ import SwiftUI
 struct JellyfinPlayerSheet: View {
     let item: JellyfinItem
     let jellyfin: JellyfinService
+    var groupSession: GroupSession<WatchTogetherActivity>? = nil
+    var overrideStreamURL: URL? = nil
+    var isGuestPlayback: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     @State private var player: AVPlayer?
@@ -65,7 +69,7 @@ struct JellyfinPlayerSheet: View {
             AppLogger.warning("JellyfinPlayerSheet: AVAudioSession error — \(error)")
         }
 
-        guard let streamURL = jellyfin.hlsStreamURL(for: item, playSessionId: playSessionId) else {
+        guard let streamURL = overrideStreamURL ?? jellyfin.hlsStreamURL(for: item, playSessionId: playSessionId) else {
             errorMessage = "Could not build stream URL. Check your Jellyfin connection in Library."
             return
         }
@@ -74,7 +78,9 @@ struct JellyfinPlayerSheet: View {
         let avPlayer = AVPlayer(playerItem: playerItem)
         avPlayer.allowsExternalPlayback = true
 
-        if item.hasResumePosition {
+        if let groupSession {
+            avPlayer.playbackCoordinator.coordinateWithSession(groupSession)
+        } else if item.hasResumePosition {
             let target = CMTime(seconds: item.resumeSeconds, preferredTimescale: 600)
             avPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         }
@@ -82,6 +88,9 @@ struct JellyfinPlayerSheet: View {
         self.player = avPlayer
         avPlayer.play()
 
+        guard !isGuestPlayback, jellyfin.isConnected else { return }
+
+        guard !isGuestPlayback, jellyfin.isConnected else { return }
         let sessionId = playSessionId
         let itemId = item.id
         let sourceId = item.primaryMediaSourceId
@@ -118,6 +127,7 @@ struct JellyfinPlayerSheet: View {
         player?.pause()
         player = nil
 
+        guard !isGuestPlayback, jellyfin.isConnected else { return }
         let sessionId = playSessionId
         let itemId = item.id
         let sourceId = item.primaryMediaSourceId
@@ -145,9 +155,11 @@ private struct NativeVideoPlayerController: UIViewControllerRepresentable {
         let controller = AVPlayerViewController()
         controller.player = player
         controller.allowsPictureInPicturePlayback = true
+#if !os(tvOS)
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         controller.entersFullScreenWhenPlaybackBegins = false
         controller.exitsFullScreenWhenPlaybackEnds = false
+#endif
         return controller
     }
 

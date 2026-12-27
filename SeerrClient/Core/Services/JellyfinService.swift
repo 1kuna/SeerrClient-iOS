@@ -247,6 +247,7 @@ public final class JellyfinService {
         await refreshLibrary()
     }
 
+#if !os(tvOS)
     /// Looks up a Jellyfin movie or series matching a TMDB ID so detail views can show "Watch Now".
     public func findItem(tmdbId: Int, mediaType: MediaRequestMediaType) -> JellyfinItem? {
         switch mediaType {
@@ -256,6 +257,7 @@ public final class JellyfinService {
             return tvShows.first { $0.tmdbId == tmdbId }
         }
     }
+#endif
 
     // MARK: - Image & Stream URL Builders
 

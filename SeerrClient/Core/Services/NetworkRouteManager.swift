@@ -67,8 +67,10 @@ public final class NetworkRouteManager {
     private var pathMonitor: NWPathMonitor?
     @ObservationIgnored
     private let monitorQueue = DispatchQueue(label: "com.kuna.SeerrClient.networkRouteMonitor")
+#if !os(tvOS)
     @ObservationIgnored
     private weak var appState: AppState?
+#endif
     @ObservationIgnored
     private weak var jellyfin: JellyfinService?
     @ObservationIgnored
@@ -99,6 +101,7 @@ public final class NetworkRouteManager {
 
     // MARK: - Lifecycle
 
+#if !os(tvOS)
     func attach(appState: AppState, jellyfin: JellyfinService) {
         self.appState = appState
         self.jellyfin = jellyfin
@@ -109,6 +112,13 @@ public final class NetworkRouteManager {
         startMonitoringIfNeeded()
         scheduleResolve()
     }
+#else
+    public func attach(jellyfin: JellyfinService) {
+        self.jellyfin = jellyfin
+        startMonitoringIfNeeded()
+        scheduleResolve()
+    }
+#endif
 
     public func startMonitoringIfNeeded() {
         guard pathMonitor == nil else { return }
@@ -167,9 +177,11 @@ public final class NetworkRouteManager {
         activeJellyfinURL = jellyfinURL
         lastCheckedAt = Date()
 
+#if !os(tvOS)
         if !seerrURL.isEmpty, let client = appState?.apiClient {
             await client.updateBaseURL(seerrURL)
         }
+#endif
         if !jellyfinURL.isEmpty {
             jellyfin?.activeBaseURLOverride = jellyfinURL
         }

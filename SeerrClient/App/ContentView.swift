@@ -18,6 +18,7 @@ struct ContentView: View {
     @Environment(DownloadMonitor.self) private var downloadMonitor
     @Environment(JellyfinService.self) private var jellyfinService
     @Environment(QBittorrentService.self) private var qbitService
+    @Environment(SharePlayManager.self) private var sharePlayManager
 
     // MARK: - Launch Phase & Preserved Navigation State
 
@@ -55,6 +56,34 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.45), value: isInLaunchPhase)
+        .fullScreenCover(item: Binding(
+            get: { sharePlayManager.activePlaybackRequest },
+            set: { newValue in
+                if newValue == nil {
+                    sharePlayManager.leaveActiveSession()
+                }
+            }
+        )) { request in
+            let playSessionId = UUID().uuidString
+            let streamURL = sharePlayManager.streamURL(
+                for: request.activity,
+                jellyfin: jellyfinService,
+                playSessionId: playSessionId
+            )
+            let item = JellyfinItem(
+                id: request.activity.itemId,
+                name: request.activity.title,
+                type: "Movie",
+                mediaSources: [JellyfinMediaSource(id: request.activity.mediaSourceId, container: nil, size: nil, bitrate: nil, mediaStreams: nil)]
+            )
+            JellyfinPlayerSheet(
+                item: item,
+                jellyfin: jellyfinService,
+                groupSession: request.session,
+                overrideStreamURL: streamURL,
+                isGuestPlayback: !jellyfinService.isConnected
+            )
+        }
         .task {
             guard isInLaunchPhase else { return }
             try? await Task.sleep(for: .seconds(2.5))
@@ -238,4 +267,6 @@ struct ContentView: View {
         .environment(RequestPreferencesStore.shared)
         .environment(JellyfinService.shared)
         .environment(QBittorrentService.shared)
+        .environment(NetworkRouteManager.shared)
+        .environment(SharePlayManager.shared)
 }

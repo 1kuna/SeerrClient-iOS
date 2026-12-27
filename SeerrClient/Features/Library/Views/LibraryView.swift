@@ -475,6 +475,8 @@ struct LibraryItemDetailSheet: View {
     let onPlay: (JellyfinItem) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(NetworkRouteManager.self) private var routeManager
+    @Environment(SharePlayManager.self) private var sharePlayManager
     @State private var episodes: [JellyfinItem] = []
     @State private var isLoadingEpisodes = false
 
@@ -538,18 +540,43 @@ struct LibraryItemDetailSheet: View {
                     }
 
                     if item.isMovie {
-                        Button {
-                            onPlay(item)
-                        } label: {
-                            Label(
-                                item.hasResumePosition ? "Resume Playback" : "Play Movie",
-                                systemImage: "play.fill"
-                            )
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
+                        VStack(spacing: 10) {
+                            Button {
+                                onPlay(item)
+                            } label: {
+                                Label(
+                                    item.hasResumePosition ? "Resume Playback" : "Play Movie",
+                                    systemImage: "play.fill"
+                                )
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                            }
+                            .liquidGlassProminentButton(tint: .blue)
+
+                            Button {
+                                Task {
+                                    await sharePlayManager.startWatchTogether(
+                                        item: item,
+                                        jellyfin: jellyfin,
+                                        routeManager: routeManager
+                                    )
+                                }
+                            } label: {
+                                Label("Watch Together (SharePlay)", systemImage: "shareplay")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                            }
+                            .liquidGlassSecondaryButton()
+
+                            if let spError = sharePlayManager.lastError {
+                                Text(spError)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                    .multilineTextAlignment(.center)
+                            }
                         }
-                        .liquidGlassProminentButton(tint: .blue)
                     } else if item.isSeries {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Episodes")
@@ -584,6 +611,22 @@ struct LibraryItemDetailSheet: View {
                                                 }
                                             }
                                             Spacer()
+                                            Button {
+                                                Task {
+                                                    await sharePlayManager.startWatchTogether(
+                                                        item: ep,
+                                                        jellyfin: jellyfin,
+                                                        routeManager: routeManager
+                                                    )
+                                                }
+                                            } label: {
+                                                Image(systemName: "shareplay")
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(.blue)
+                                                    .padding(6)
+                                            }
+                                            .buttonStyle(.plain)
+
                                             Image(systemName: "play.circle.fill")
                                                 .font(.title2)
                                                 .foregroundStyle(.blue)
