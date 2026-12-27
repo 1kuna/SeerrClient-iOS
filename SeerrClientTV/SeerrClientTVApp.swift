@@ -26,6 +26,7 @@ struct SeerrClientTVApp: App {
                 .environment(sharePlay)
                 .onAppear {
                     sharePlay.startListening()
+                    routeManager.attach(jellyfin: jellyfin)
                     Task {
                         _ = await routeManager.resolveBestRoute()
                         await seerr.checkExistingSession()
@@ -200,6 +201,7 @@ private struct TVSignInView: View {
 
 private struct TVDiscoverTab: View {
     @Environment(TVSeerrService.self) private var seerr
+    @State private var showSignIn = false
     let onSelect: (TVMediaItem) -> Void
 
     var body: some View {
@@ -215,15 +217,38 @@ private struct TVDiscoverTab: View {
                     TVSeerrShelf(title: "Popular TV Shows", items: seerr.popularTV, onSelect: onSelect)
                 }
                 if seerr.trending.isEmpty && seerr.popularMovies.isEmpty {
-                    VStack(spacing: 16) {
-                        ProgressView()
-                        Text("Loading Discover…").foregroundStyle(.secondary)
+                    VStack(spacing: 18) {
+                        if let err = seerr.lastError {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.largeTitle)
+                                .foregroundStyle(.orange)
+                            Text(err)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            HStack(spacing: 20) {
+                                if !seerr.isConnected {
+                                    Button("Sign In to Seerr") {
+                                        showSignIn = true
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                }
+                                Button("Retry") {
+                                    Task { await seerr.refreshAll() }
+                                }
+                            }
+                        } else {
+                            ProgressView()
+                            Text("Loading Discover…").foregroundStyle(.secondary)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 120)
                 }
             }
             .padding(60)
+        }
+        .sheet(isPresented: $showSignIn) {
+            TVSignInView()
         }
         .task {
             if seerr.trending.isEmpty {

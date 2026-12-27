@@ -158,14 +158,20 @@ public final class TVSeerrService {
 
     public func checkExistingSession() async {
         guard !baseURL.isEmpty, let url = URL(string: "\(baseURL)/api/v1/auth/me") else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 8
         do {
-            let (_, resp) = try await session.data(from: url)
+            let (_, resp) = try await session.data(for: req)
             if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
                 isConnected = true
+                lastError = nil
                 await refreshAll()
+            } else {
+                isConnected = false
+                lastError = "Sign in to Seerr in Settings to load Discover."
             }
         } catch {
-            // Not signed in yet
+            lastError = "Couldn't reach Seerr (\(baseURL)): \(error.localizedDescription)"
         }
     }
 
@@ -197,24 +203,42 @@ public final class TVSeerrService {
     }
 
     public func refreshAll() async {
-        guard isConnected else { return }
+        if !isConnected {
+            await checkExistingSession()
+            guard isConnected else { return }
+        }
         isLoading = true
+        lastError = nil
         defer { isLoading = false }
 
-        async let t = fetchPaged("/api/v1/discover/trending?page=1")
-        async let m = fetchPaged("/api/v1/discover/movies?page=1")
-        async let tv = fetchPaged("/api/v1/discover/tv?page=1")
-        async let dl = fetchActiveDownloads()
-        async let mp = fetchProfiles(service: "radarr")
-        async let tp = fetchProfiles(service: "sonarr")
+        // Load each Discover shelf independently so the UI populates in <300ms
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                let tr = await self.fetchPaged("/api/v1/discover/trending?page=1")
+                if !tr.isEmpty { self.trending = tr }
+            }
+            group.addTask { @MainActor in
+                let mv = await self.fetchPaged("/api/v1/discover/movies?page=1")
+                if !mv.isEmpty { self.popularMovies = mv }
+            }
+            group.addTask { @MainActor in
+                let shows = await self.fetchPaged("/api/v1/discover/tv?page=1")
+                if !shows.isEmpty { self.popularTV = shows }
+            }
+            group.addTask { @MainActor in
+                self.activeDownloads = await self.fetchActiveDownloads()
+            }
+            group.addTask { @MainActor in
+                self.movieProfiles = await self.fetchProfiles(service: "radarr")
+            }
+            group.addTask { @MainActor in
+                self.tvProfiles = await self.fetchProfiles(service: "sonarr")
+            }
+        }
 
-        let (tr, mv, shows, dls, mProfs, tProfs) = await (t, m, tv, dl, mp, tp)
-        trending = tr
-        popularMovies = mv
-        popularTV = shows
-        activeDownloads = dls
-        movieProfiles = mProfs
-        tvProfiles = tProfs
+        if trending.isEmpty && popularMovies.isEmpty && popularTV.isEmpty && lastError == nil {
+            lastError = "No Discover items returned from Seerr."
+        }
     }
 
     public func search(query: String) async {
@@ -261,10 +285,18 @@ public final class TVSeerrService {
 
     private func fetchPaged(_ path: String) async -> [TVMediaItem] {
         guard let url = URL(string: "\(baseURL)\(path)") else { return [] }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10
         do {
-            let (data, _) = try await session.data(from: url)
+            let (data, resp) = try await session.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 401 || http.statusCode == 403 {
+                isConnected = false
+                lastError = "Seerr session expired — sign in again in Settings."
+                return []
+            }
             return (try? JSONDecoder().decode(TVPagedResponse.self, from: data).results) ?? []
         } catch {
+            lastError = error.localizedDescription
             return []
         }
     }
