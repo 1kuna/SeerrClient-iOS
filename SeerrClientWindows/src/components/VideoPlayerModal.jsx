@@ -106,7 +106,7 @@ export default function VideoPlayerModal({ item, onClose }) {
 
         const onReadyToPlay = () => {
           setStatus('ready');
-          if (hasResume) {
+          if (!resolved.isHLS && hasResume) {
             try { video.currentTime = resumeSeconds; } catch (_) {}
           }
           video.play().catch(() => {});
@@ -114,19 +114,25 @@ export default function VideoPlayerModal({ item, onClose }) {
         };
 
         if (resolved.isHLS && Hls.isSupported()) {
+          const startPos = hasResume ? resumeSeconds : -1;
           const hls = new Hls({
             enableWorker: true,
-            startFragPrefetch: true,
+            autoStartLoad: false,
+            startFragPrefetch: false,
             maxBufferLength: 60,
             maxMaxBufferLength: 120,
             backBufferLength: 300,
             maxBufferHole: 0.5,
-            startPosition: hasResume ? resumeSeconds : -1,
+            startPosition: startPos,
           });
           hlsRef.current = hls;
           hls.loadSource(resolved.streamURL);
           hls.attachMedia(video);
-          hls.on(Hls.Events.MANIFEST_PARSED, onReadyToPlay);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            // Start loading directly at resumeSeconds so Jellyfin NEVER spawns a throwaway FFmpeg at 00:00:00!
+            hls.startLoad(startPos);
+            onReadyToPlay();
+          });
           let mediaRecoveries = 0;
           hls.on(Hls.Events.ERROR, (_, data) => {
             if (data.fatal) {
@@ -283,18 +289,33 @@ export default function VideoPlayerModal({ item, onClose }) {
     const video = videoRef.current;
     const liveSecs = video && Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : 0;
     const secs = liveSecs || lastTimeRef.current || 0;
-    const reqs = [
-      window.kunaAPI.jellyfin({
-        method: 'POST',
-        path: '/Sessions/Playing/Stopped',
-        body: {
-          ItemId: item.Id,
-          MediaSourceId: sess.mediaSourceId,
-          PlaySessionId: sess.playSessionId,
-          PositionTicks: Math.floor(secs * 10_000_000),
-        },
-      }).catch(() => {}),
-    ];
+    const reqs = preserveEncoding
+      ? [
+          // On Handoff, report paused progress instead of Stopped so Jellyfin keeps the hot HLS transcode alive for the new device!
+          window.kunaAPI.jellyfin({
+            method: 'POST',
+            path: '/Sessions/Playing/Progress',
+            body: {
+              ItemId: item.Id,
+              MediaSourceId: sess.mediaSourceId,
+              PlaySessionId: sess.playSessionId,
+              PositionTicks: Math.floor(secs * 10_000_000),
+              IsPaused: true,
+            },
+          }).catch(() => {}),
+        ]
+      : [
+          window.kunaAPI.jellyfin({
+            method: 'POST',
+            path: '/Sessions/Playing/Stopped',
+            body: {
+              ItemId: item.Id,
+              MediaSourceId: sess.mediaSourceId,
+              PlaySessionId: sess.playSessionId,
+              PositionTicks: Math.floor(secs * 10_000_000),
+            },
+          }).catch(() => {}),
+        ];
     if (!preserveEncoding) {
       reqs.push(window.kunaAPI.handoff.clear().catch(() => {}));
       if (sess.playSessionId && sess.deviceId) {

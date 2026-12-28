@@ -123,16 +123,6 @@ struct JellyfinPlayerSheet: View {
             }
             let playerItem = AVPlayerItem(asset: asset)
             playerItem.preferredForwardBufferDuration = 15
-            let avPlayer = AVPlayer(playerItem: playerItem)
-            avPlayer.allowsExternalPlayback = true
-            avPlayer.automaticallyWaitsToMinimizeStalling = true
-
-            PlayNowService.shared.logTelemetry(
-                jellyfin: jellyfin,
-                event: "play_start",
-                title: item.name,
-                positionSeconds: item.hasResumePosition ? item.resumeSeconds : 0
-            )
 
             let startSeconds: Double? = {
                 if let explicit = initialResumeSeconds, explicit > 1 { return explicit }
@@ -140,19 +130,31 @@ struct JellyfinPlayerSheet: View {
                 return nil
             }()
 
+            // Create AVPlayer empty and seek BEFORE attaching/playing so AVPlayer never fetches segment 0 (00:00:00) on resume/handoff!
+            let avPlayer = AVPlayer()
+            avPlayer.allowsExternalPlayback = true
+            avPlayer.automaticallyWaitsToMinimizeStalling = true
+
+            PlayNowService.shared.logTelemetry(
+                jellyfin: jellyfin,
+                event: "play_start",
+                title: item.name,
+                positionSeconds: startSeconds ?? 0
+            )
+
             if let groupSession {
+                avPlayer.replaceCurrentItem(with: playerItem)
                 avPlayer.playbackCoordinator.coordinateWithSession(groupSession)
                 self.player = avPlayer
                 avPlayer.play()
             } else if let startSeconds {
                 let target = CMTime(seconds: startSeconds, preferredTimescale: 600)
+                playerItem.seek(to: target, toleranceBefore: .positiveInfinity, toleranceAfter: .positiveInfinity, completionHandler: nil)
+                avPlayer.replaceCurrentItem(with: playerItem)
                 self.player = avPlayer
-                avPlayer.seek(to: target, toleranceBefore: .positiveInfinity, toleranceAfter: .positiveInfinity) { _ in
-                    Task { @MainActor in
-                        avPlayer.play()
-                    }
-                }
+                avPlayer.play()
             } else {
+                avPlayer.replaceCurrentItem(with: playerItem)
                 self.player = avPlayer
                 avPlayer.play()
             }
@@ -274,14 +276,23 @@ struct JellyfinPlayerSheet: View {
         Task {
             if !preserve {
                 await HandoffManager.shared.clear(jellyfin: jellyfin)
-            }
-            if seconds.isFinite, seconds > 0 {
-                await jellyfin.reportPlaybackStopped(
+                if seconds.isFinite, seconds > 0 {
+                    await jellyfin.reportPlaybackStopped(
+                        itemId: itemId,
+                        mediaSourceId: sourceId,
+                        playSessionId: sessionId,
+                        positionSeconds: seconds,
+                        preserveEncoding: false
+                    )
+                }
+            } else if seconds.isFinite, seconds > 0 {
+                // Keep Jellyfin's hot HLS segments alive when handing off to another device
+                await jellyfin.reportPlaybackProgress(
                     itemId: itemId,
                     mediaSourceId: sourceId,
                     playSessionId: sessionId,
                     positionSeconds: seconds,
-                    preserveEncoding: preserve
+                    isPaused: true
                 )
             }
             await jellyfin.refreshLibrary()
