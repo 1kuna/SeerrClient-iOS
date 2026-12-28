@@ -32,4 +32,6 @@ jobs:
             -scheme SeerrClient \
             -destination "platform=iOS Simulator,id=$DEST" \
             -only-testing:SeerrClientTests \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=YES
