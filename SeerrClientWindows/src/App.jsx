@@ -2,9 +2,9 @@
 // Kuna Seerr for Windows — Discover, Library, Search, Live Downloads, Settings
 // Full parity with iOS/iPadOS/tvOS + cross-device Jellyfin watch progress sync.
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
-  Film, PlaySquare, Search, ArrowDownCircle, Settings, Bookmark,
+  Film, PlaySquare, Search, ArrowDownCircle, Settings, Bookmark, AlertTriangle,
   Minus, Square, X, Wifi, Globe, Play, LogOut, Tv
 } from 'lucide-react';
 import VideoPlayerModal from './components/VideoPlayerModal.jsx';
@@ -61,6 +61,8 @@ export default function App() {
   const [activeDownloads, setActiveDownloads] = useState([]);
   const [queuedRequests, setQueuedRequests] = useState([]);
   const [watchlist, setWatchlist] = useState([]);
+  const [toast, setToast] = useState(null);
+  const notifiedStuckRef = useRef(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
 
@@ -209,23 +211,58 @@ export default function App() {
         queued.map(async (r) => {
           const kind = r.type === 'tv' ? 'tv' : 'movie';
           const tmdbId = r.media?.tmdbId;
+          const ageSec = r.createdAt ? (Date.now() - Date.parse(r.createdAt)) / 1000 : 0;
           try {
             const det = await window.kunaAPI.seerr({ path: `/api/v1/${kind}/${tmdbId}` });
+            let noDigitalRelease = false;
+            if (kind === 'movie') {
+              const now = Date.now();
+              const rels = det.releases?.results || [];
+              let hasDigital = false;
+              for (const c of rels) {
+                for (const rd of c.release_dates || []) {
+                  if ((rd.type === 4 || rd.type === 5) && rd.release_date && Date.parse(rd.release_date) <= now) {
+                    hasDigital = true;
+                    break;
+                  }
+                }
+                if (hasDigital) break;
+              }
+              const relAgeDays = det.releaseDate ? (now - Date.parse(det.releaseDate)) / 86400000 : -1;
+              noDigitalRelease = !hasDigital && relAgeDays < 90;
+            }
             return {
               id: r.id,
               tmdbId,
               mediaType: kind,
               title: det.title || det.name || `Request #${r.id}`,
               posterPath: det.posterPath,
-              status: det.status,
+              releaseDate: det.releaseDate || det.firstAirDate,
+              noDigitalRelease,
+              isStuck: ageSec >= 45,
               createdAt: r.createdAt,
             };
           } catch (_) {
-            return { id: r.id, tmdbId, mediaType: kind, title: `Request #${r.id}`, createdAt: r.createdAt };
+            return { id: r.id, tmdbId, mediaType: kind, title: `Request #${r.id}`, isStuck: ageSec >= 45, createdAt: r.createdAt };
           }
         })
       );
       setQueuedRequests(hydratedQueued);
+
+      for (const q of hydratedQueued) {
+        if (q.isStuck && !notifiedStuckRef.current.has(q.id)) {
+          notifiedStuckRef.current.add(q.id);
+          const reason = q.noDigitalRelease
+            ? `${q.title} is still in theaters (no digital release yet — theater recordings are blocked).`
+            : `No good 4K or 1080p copy found for ${q.title} yet.`;
+          setToast({ title: `Download didn't start: ${q.title}`, body: reason, request: q });
+          try {
+            if (typeof Notification !== 'undefined') {
+              new Notification(`Download didn't start: ${q.title}`, { body: reason });
+            }
+          } catch (_) {}
+        }
+      }
     } catch (_) {}
   }, []);
 
@@ -664,7 +701,17 @@ export default function App() {
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                           {queuedRequests.map((q) => (
-                            <div key={q.id} className="glass-card" style={{ padding: 14, display: 'flex', alignItems: 'center', gap: 14 }}>
+                            <div
+                              key={q.id}
+                              className="glass-card"
+                              style={{
+                                padding: 14,
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 14,
+                                ...(q.isStuck ? { borderColor: 'rgba(245,158,11,0.45)', background: 'rgba(245,158,11,0.07)' } : {}),
+                              }}
+                            >
                               {q.posterPath && (
                                 <img
                                   src={`https://image.tmdb.org/t/p/w154${q.posterPath}`}
@@ -673,21 +720,48 @@ export default function App() {
                                 />
                               )}
                               <div style={{ flex: 1, minWidth: 0 }}>
-                                <div style={{ fontWeight: 700, fontSize: 14 }}>{q.title}</div>
-                                <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 3 }}>
-                                  Searching indexers · Waiting for a clean release (CAM/TS blocked)
+                                <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  {q.isStuck && <AlertTriangle size={15} color="#fbbf24" />}
+                                  {q.title}
+                                </div>
+                                <div style={{ fontSize: 12.5, color: q.isStuck ? '#fde68a' : 'var(--muted)', marginTop: 3 }}>
+                                  {!q.isStuck
+                                    ? 'Searching indexers…'
+                                    : q.noDigitalRelease
+                                      ? 'Still in theaters — no digital release yet (theater recordings are blocked)'
+                                      : 'No good 4K or 1080p copy found yet'}
                                 </div>
                               </div>
-                              <button
-                                className="btn-secondary"
-                                style={{ padding: '6px 12px', fontSize: 12, color: '#f87171', borderColor: 'rgba(248,113,113,0.35)' }}
-                                onClick={async () => {
-                                  await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
-                                  refreshDownloads();
-                                }}
-                              >
-                                Cancel
-                              </button>
+                              <div style={{ display: 'flex', gap: 8 }}>
+                                {q.isStuck && q.tmdbId && (
+                                  <button
+                                    className="btn-secondary"
+                                    style={{ padding: '6px 12px', fontSize: 12, color: '#93c5fd', borderColor: 'rgba(96,165,250,0.4)' }}
+                                    onClick={async () => {
+                                      await window.kunaAPI.seerr({
+                                        method: 'POST',
+                                        path: '/api/v1/watchlist',
+                                        body: { tmdbId: q.tmdbId, mediaType: q.mediaType, title: q.title },
+                                      }).catch(() => {});
+                                      await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
+                                      refreshWatchlist();
+                                      refreshDownloads();
+                                    }}
+                                  >
+                                    <Bookmark size={13} /> Move to Watchlist
+                                  </button>
+                                )}
+                                <button
+                                  className="btn-secondary"
+                                  style={{ padding: '6px 12px', fontSize: 12, color: '#f87171', borderColor: 'rgba(248,113,113,0.35)' }}
+                                  onClick={async () => {
+                                    await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
+                                    refreshDownloads();
+                                  }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
                             </div>
                           ))}
                         </div>
@@ -805,6 +879,65 @@ export default function App() {
               ))}
               {seriesEpisodes.length === 0 && <div style={{ color: 'var(--muted)' }}>Loading episodes…</div>}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Stuck-Request Notification Toast */}
+      {toast && (
+        <div
+          className="glass-card"
+          style={{
+            position: 'fixed',
+            bottom: 22,
+            right: 22,
+            width: 390,
+            padding: 16,
+            zIndex: 80,
+            background: 'rgba(18, 24, 38, 0.94)',
+            borderColor: 'rgba(245, 158, 11, 0.5)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13.5, color: '#fde68a' }}>
+              <AlertTriangle size={16} color="#fbbf24" /> {toast.title}
+            </div>
+            <button className="win-btn" style={{ width: 24, height: 24 }} onClick={() => setToast(null)}>
+              <X size={14} />
+            </button>
+          </div>
+          <div style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.45 }}>{toast.body}</div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {toast.request?.tmdbId && (
+              <button
+                className="btn-primary"
+                style={{ flex: 1, padding: '7px 12px', fontSize: 12 }}
+                onClick={async () => {
+                  const q = toast.request;
+                  await window.kunaAPI.seerr({
+                    method: 'POST',
+                    path: '/api/v1/watchlist',
+                    body: { tmdbId: q.tmdbId, mediaType: q.mediaType, title: q.title },
+                  }).catch(() => {});
+                  await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
+                  setToast(null);
+                  refreshWatchlist();
+                  refreshDownloads();
+                }}
+              >
+                <Bookmark size={13} /> Move to Watchlist
+              </button>
+            )}
+            <button
+              className="btn-secondary"
+              style={{ padding: '7px 12px', fontSize: 12 }}
+              onClick={() => { setTab('downloads'); setToast(null); }}
+            >
+              View
+            </button>
           </div>
         </div>
       )}

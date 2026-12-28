@@ -3,7 +3,29 @@
 // (4K Compact 2-20GB, 1080p HD, 4K Full) + TV full-season selector + Watch Now.
 
 import React, { useEffect, useState } from 'react';
-import { X, Play, Download, Tv, Film, Sparkles, CheckCircle2, Loader2, Bookmark } from 'lucide-react';
+import { X, Play, Download, Tv, Film, Sparkles, CheckCircle2, Loader2, Bookmark, AlertTriangle } from 'lucide-react';
+
+function isTheaterOnlyMovie(det) {
+  if (!det || det.numberOfSeasons != null) return false;
+  const now = Date.now();
+  const rels = det.releases?.results || [];
+  let hasPastDigitalOrPhysical = false;
+  for (const country of rels) {
+    for (const rd of country.release_dates || []) {
+      if ((rd.type === 4 || rd.type === 5) && rd.release_date) {
+        if (Date.parse(rd.release_date) <= now) {
+          hasPastDigitalOrPhysical = true;
+          break;
+        }
+      }
+    }
+    if (hasPastDigitalOrPhysical) break;
+  }
+  if (hasPastDigitalOrPhysical) return false;
+  if (!det.releaseDate) return true;
+  const ageDays = (now - Date.parse(det.releaseDate)) / 86400000;
+  return ageDays < 90;
+}
 
 const PRESETS = [
   { id: '4k_compact', title: '4K Compact', badge: '4K · 2–20GB', sub: '2–20 GB · HDR Preferred · Auto 1080p Fallback' },
@@ -133,6 +155,25 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
               </button>
             )}
           </div>
+
+          {!isTV && isTheaterOnlyMovie(details) && (
+            <div
+              className="glass-card"
+              style={{
+                padding: '12px 14px',
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 10,
+                background: 'rgba(245, 158, 11, 0.12)',
+                borderColor: 'rgba(245, 158, 11, 0.42)',
+              }}
+            >
+              <AlertTriangle size={18} color="#fbbf24" style={{ flexShrink: 0, marginTop: 1 }} />
+              <div style={{ fontSize: 12.5, lineHeight: 1.45, color: '#fde68a' }}>
+                <strong>Not out digitally yet.</strong> Still in theaters only (low-quality theater recordings are blocked). Save it to your <strong>Watchlist</strong> for later, or request now if you want it to auto-download once a real digital release drops.
+              </div>
+            </div>
+          )}
 
           {!success ? (
             <div className="glass-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>

@@ -145,12 +145,26 @@ struct DownloadsView: View {
                                         .font(.subheadline.weight(.semibold))
                                         .lineLimit(2)
 
-                                    HStack(spacing: 6) {
-                                        ProgressView()
-                                            .scaleEffect(0.7)
-                                        Text("Searching indexers…")
+                                    let isStuck: Bool = {
+                                        guard let created = req.createdAt else { return false }
+                                        let fmt = ISO8601DateFormatter()
+                                        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                                        let date = fmt.date(from: created) ?? ISO8601DateFormatter().date(from: created)
+                                        guard let date else { return false }
+                                        return Date().timeIntervalSince(date) > 45
+                                    }()
+                                    if isStuck {
+                                        Label("No clean release found yet", systemImage: "exclamationmark.triangle.fill")
                                             .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(.orange)
+                                    } else {
+                                        HStack(spacing: 6) {
+                                            ProgressView()
+                                                .scaleEffect(0.7)
+                                            Text("Searching indexers…")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
                                     }
                                 }
                                 Spacer(minLength: 0)
