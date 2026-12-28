@@ -246,11 +246,13 @@ public final class DownloadMonitor {
                 return hasDownloads || status == 2 || status == 3 || status == 4 || status == 5
             }
 
-            // Fetch live qBittorrent telemetry in parallel if configured
+            // Fetch live qBittorrent + PlayNow sequential telemetry in parallel
             async let qbitTask = QBittorrentService.shared.fetchTorrents()
+            async let playNowTask: Void = PlayNowService.shared.refresh()
 
             await resolveMetadata(for: interesting, detailRepo: detailRepo)
             let qbitTorrents = await qbitTask
+            await playNowTask
             let now = Date()
 
             // Build live download entries & queued items (deduplicated by externalId/title/episode)

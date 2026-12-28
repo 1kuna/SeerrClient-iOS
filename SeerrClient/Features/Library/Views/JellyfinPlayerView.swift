@@ -19,6 +19,7 @@ struct JellyfinPlayerSheet: View {
     var overrideBaseURL: String? = nil
     var overrideToken: String? = nil
     var overrideUserId: String? = nil
+    var overrideDirectHLSURL: URL? = nil
     var isGuestPlayback: Bool = false
     @Environment(\.dismiss) private var dismiss
 
@@ -73,23 +74,41 @@ struct JellyfinPlayerSheet: View {
         }
 
         do {
-            let resolved = try await jellyfin.resolvePlayback(
-                itemId: item.id,
-                mediaSourceId: item.primaryMediaSourceId,
-                overrideBaseURL: overrideBaseURL,
-                overrideToken: overrideToken,
-                overrideUserId: overrideUserId
-            )
-            self.playSessionId = resolved.playSessionId
+            let streamURL: URL
+            let authHeader: String?
+            let resolvedSessionId: String
 
-            let asset = AVURLAsset(
-                url: resolved.url,
-                options: [
-                    "AVURLAssetHTTPHeaderFieldsKey": [
-                        "Authorization": resolved.authHeader
+            if let directHLS = overrideDirectHLSURL {
+                streamURL = directHLS
+                authHeader = nil
+                resolvedSessionId = UUID().uuidString
+            } else {
+                let resolved = try await jellyfin.resolvePlayback(
+                    itemId: item.id,
+                    mediaSourceId: item.primaryMediaSourceId,
+                    overrideBaseURL: overrideBaseURL,
+                    overrideToken: overrideToken,
+                    overrideUserId: overrideUserId
+                )
+                streamURL = resolved.url
+                authHeader = resolved.authHeader
+                resolvedSessionId = resolved.playSessionId
+            }
+            self.playSessionId = resolvedSessionId
+
+            let asset: AVURLAsset
+            if let authHeader {
+                asset = AVURLAsset(
+                    url: streamURL,
+                    options: [
+                        "AVURLAssetHTTPHeaderFieldsKey": [
+                            "Authorization": authHeader
+                        ]
                     ]
-                ]
-            )
+                )
+            } else {
+                asset = AVURLAsset(url: streamURL)
+            }
             let playerItem = AVPlayerItem(asset: asset)
             let avPlayer = AVPlayer(playerItem: playerItem)
             avPlayer.allowsExternalPlayback = true
@@ -99,7 +118,7 @@ struct JellyfinPlayerSheet: View {
                 avPlayer.playbackCoordinator.coordinateWithSession(groupSession)
                 self.player = avPlayer
                 avPlayer.play()
-            } else if item.hasResumePosition {
+            } else if overrideDirectHLSURL == nil && item.hasResumePosition {
                 let target = CMTime(seconds: item.resumeSeconds, preferredTimescale: 600)
                 self.player = avPlayer
                 avPlayer.seek(to: target, toleranceBefore: .positiveInfinity, toleranceAfter: .positiveInfinity) { _ in
@@ -112,9 +131,9 @@ struct JellyfinPlayerSheet: View {
                 avPlayer.play()
             }
 
-            guard !isGuestPlayback, jellyfin.isConnected else { return }
+            guard overrideDirectHLSURL == nil, !isGuestPlayback, jellyfin.isConnected else { return }
 
-            let sessionId = resolved.playSessionId
+            let sessionId = resolvedSessionId
             let itemId = item.id
             let sourceId = item.primaryMediaSourceId
 

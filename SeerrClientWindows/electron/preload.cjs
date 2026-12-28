@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('kunaAPI', {
   seerr: (opts) => ipcRenderer.invoke('seerr:request', opts),
   jellyfin: (opts) => ipcRenderer.invoke('jellyfin:request', opts),
   resolvePlayback: (opts) => ipcRenderer.invoke('jellyfin:resolvePlayback', opts),
+  playNowStatus: () => ipcRenderer.invoke('playnow:status'),
   qbitTorrents: () => ipcRenderer.invoke('qbit:torrents'),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
 });

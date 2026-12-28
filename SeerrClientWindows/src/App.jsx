@@ -5,7 +5,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   Film, PlaySquare, Search, ArrowDownCircle, Settings,
-  Minus, Square, X, Wifi, Globe, Play, RefreshCw, LogOut, CheckCircle2, Tv
+  Minus, Square, X, Wifi, Globe, Play, LogOut, CheckCircle2, Tv
 } from 'lucide-react';
 import VideoPlayerModal from './components/VideoPlayerModal.jsx';
 import RequestModal from './components/RequestModal.jsx';
@@ -125,10 +125,12 @@ export default function App() {
 
   const refreshDownloads = useCallback(async () => {
     try {
-      const [reqs, torrents] = await Promise.all([
+      const [reqs, torrents, pnRes] = await Promise.all([
         window.kunaAPI.seerr({ path: '/api/v1/request?take=30&skip=0&filter=all' }).catch(() => ({ results: [] })),
         window.kunaAPI.qbitTorrents().catch(() => []),
+        window.kunaAPI.playNowStatus().catch(() => ({ items: [] })),
       ]);
+      const pnItems = pnRes?.items || [];
       const seen = new Set();
       const items = [];
       for (const r of reqs.results || []) {
@@ -138,18 +140,21 @@ export default function App() {
           if (seen.has(key)) continue;
           seen.add(key);
           const qMatch = torrents.find((t) => (t.name || '').toLowerCase() === (d.title || '').toLowerCase());
-          const size = qMatch?.size || d.size || 0;
-          const progress = qMatch?.progress ?? (size > 0 ? Math.max(0, (size - (d.sizeLeft ?? size)) / size) : 0);
+          const pnMatch = pnItems.find((p) => (p.name || '').toLowerCase() === (d.title || '').toLowerCase())
+            || pnItems.find((p) => p.size && d.size && Math.abs(p.size - d.size) / d.size < 0.02);
+          const size = pnMatch?.size || qMatch?.size || d.size || 0;
+          const progress = pnMatch?.progress ?? qMatch?.progress ?? (size > 0 ? Math.max(0, (size - (d.sizeLeft ?? size)) / size) : 0);
           items.push({
             id: key,
             title: d.title || 'Downloading…',
             progress,
             size,
             downloaded: size * progress,
-            speed: qMatch?.dlspeed || null,
-            eta: qMatch?.eta || null,
+            speed: pnMatch?.dlspeed || qMatch?.dlspeed || null,
+            eta: pnMatch?.eta || qMatch?.eta || null,
             timeLeft: d.timeLeft,
-            seeders: qMatch?.num_seeds ?? null,
+            seeders: pnMatch?.seeders ?? qMatch?.num_seeds ?? null,
+            playNow: pnMatch || null,
           });
         }
       }
@@ -164,13 +169,29 @@ export default function App() {
     refreshDownloads();
   }, [signedIn, cfg?.jellyfinUserId, refreshDiscover, refreshLibrary, refreshDownloads]);
 
-  // Live download polling (every 4s while active, 20s idle)
+  // Live download polling (every 4s while active, 15s idle) + automatic Library & Discover sync
   useEffect(() => {
     if (!signedIn) return;
-    const ms = activeDownloads.length > 0 ? 4000 : 20000;
+    const ms = activeDownloads.length > 0 ? 4000 : 15000;
     const t = setInterval(refreshDownloads, ms);
     return () => clearInterval(t);
   }, [signedIn, activeDownloads.length, refreshDownloads]);
+
+  useEffect(() => {
+    if (!signedIn || !cfg?.jellyfinUserId) return;
+    const libTimer = setInterval(() => refreshLibrary(cfg.jellyfinUserId), 20000);
+    const discTimer = setInterval(refreshDiscover, 60000);
+    const onFocus = () => {
+      refreshLibrary(cfg.jellyfinUserId);
+      refreshDownloads();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(libTimer);
+      clearInterval(discTimer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [signedIn, cfg?.jellyfinUserId, refreshLibrary, refreshDiscover, refreshDownloads]);
 
   // Search debounce
   useEffect(() => {
@@ -381,15 +402,6 @@ export default function App() {
                       ))}
                     </div>
                   </div>
-                  <button
-                    className="btn-secondary"
-                    onClick={async () => {
-                      await window.kunaAPI.jellyfin({ method: 'POST', path: '/Library/Refresh' }).catch(() => {});
-                      setTimeout(() => refreshLibrary(), 1500);
-                    }}
-                  >
-                    <RefreshCw size={14} /> Scan NAS
-                  </button>
                 </div>
 
                 <div className="poster-grid">
@@ -463,24 +475,65 @@ export default function App() {
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    {activeDownloads.map((dl) => (
+                    {activeDownloads.map((dl) => {
+                      const pn = dl.playNow;
+                      const threshPct = pn && pn.readyThreshold < 0.96 ? Math.round(pn.readyThreshold * 100) : null;
+                      return (
                       <div key={dl.id} className="glass-card" style={{ padding: 18 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                           <div style={{ fontWeight: 700 }}>{dl.title}</div>
-                          <div style={{ fontWeight: 700, color: '#60a5fa' }}>{(dl.progress * 100).toFixed(1)}%</div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            {pn?.readyToStart && pn.streamURL && (
+                              <button
+                                className="btn-primary"
+                                style={{ padding: '6px 14px', fontSize: 12, background: 'linear-gradient(135deg, #16a34a, #22c55e)', borderColor: 'rgba(74,222,128,0.5)' }}
+                                onClick={() => setPlayingItem({ Id: 'playnow', Name: dl.title, directHLSURL: pn.streamURL })}
+                              >
+                                <Play size={13} fill="white" /> Play Now
+                              </button>
+                            )}
+                            <div style={{ fontWeight: 700, color: pn?.readyToStart ? '#4ade80' : '#60a5fa' }}>{(dl.progress * 100).toFixed(1)}%</div>
+                          </div>
                         </div>
-                        <div className="progress-track" style={{ marginBottom: 10 }}>
-                          <div className="progress-fill" style={{ width: `${Math.round(dl.progress * 100)}%` }} />
+                        <div style={{ position: 'relative', marginBottom: 10 }}>
+                          <div className="progress-track">
+                            <div
+                              className="progress-fill"
+                              style={{
+                                width: `${Math.round(dl.progress * 100)}%`,
+                                background: pn?.readyToStart ? 'linear-gradient(90deg, #16a34a, #4ade80)' : undefined,
+                              }}
+                            />
+                          </div>
+                          {threshPct != null && (
+                            <div
+                              title={`Ready to Start at ${threshPct}%`}
+                              style={{
+                                position: 'absolute',
+                                top: -3,
+                                left: `${threshPct}%`,
+                                width: 3,
+                                height: 11,
+                                borderRadius: 2,
+                                background: pn?.readyToStart ? '#4ade80' : '#ffffff',
+                                boxShadow: '0 0 6px rgba(0,0,0,0.8)',
+                              }}
+                            />
+                          )}
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--muted)' }}>
-                          <span>{formatBytes(dl.downloaded)} / {formatBytes(dl.size)}{dl.seeders != null ? ` · ${dl.seeders} seeds` : ''}</span>
+                          <span>
+                            {formatBytes(dl.downloaded)} / {formatBytes(dl.size)}
+                            {dl.seeders != null ? ` · ${dl.seeders} seeds` : ''}
+                            {threshPct != null && !pn?.readyToStart ? ` · Ready to Start at ${threshPct}%${pn.secondsUntilReady ? ` (~${Math.max(1, Math.round(pn.secondsUntilReady / 60))}m)` : ''}` : ''}
+                          </span>
                           <span>
                             {formatSpeed(dl.speed) ? `${formatSpeed(dl.speed)} · ` : ''}
                             {formatETA(dl.eta) || dl.timeLeft || 'Downloading…'}
                           </span>
                         </div>
                       </div>
-                    ))}
+                    );})}
                   </div>
                 )}
               </>

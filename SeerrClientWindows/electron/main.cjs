@@ -329,6 +329,32 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) 
   return { streamURL, isHLS, playSessionId, mediaSourceId: src?.Id || mediaSourceId || itemId };
 });
 
+// PlayNow Sequential Streamer Status
+ipcMain.handle('playnow:status', async () => {
+  if (!state.jellyfinToken) return { items: [], baseURL: '' };
+  let base = '';
+  try {
+    const u = new URL(activeRoute === 'remote' ? normalizeURL(state.remoteJellyfinURL) : normalizeURL(state.localJellyfinURL));
+    u.port = activeRoute === 'remote' ? '10000' : '8097';
+    u.pathname = '';
+    base = u.toString().replace(/\/$/, '');
+  } catch (_) {
+    base = 'http://192.168.0.64:8097';
+  }
+  try {
+    const r = await fetch(`${base}/api/status?api_key=${encodeURIComponent(state.jellyfinToken)}`);
+    if (!r.ok) return { items: [], baseURL: base };
+    const data = await r.json();
+    const items = (data.items || []).map((it) => ({
+      ...it,
+      streamURL: it.streamPath ? `${base}${it.streamPath}?api_key=${encodeURIComponent(state.jellyfinToken)}` : null,
+    }));
+    return { items, baseURL: base };
+  } catch (_) {
+    return { items: [], baseURL: base };
+  }
+});
+
 // Optional qBittorrent Live Telemetry
 ipcMain.handle('qbit:torrents', async () => {
   if (!state.qbitEnabled || !state.qbitURL || !state.qbitPassword || activeRoute !== 'lan') {

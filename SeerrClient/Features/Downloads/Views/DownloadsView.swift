@@ -15,6 +15,7 @@ struct DownloadsView: View {
     @Environment(JellyfinService.self) private var jellyfin
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var playingItem: JellyfinItem?
+    @State private var playNowTarget: (title: String, url: URL)?
 
     private var gridColumns: [GridItem] {
         if horizontalSizeClass == .regular {
@@ -48,6 +49,20 @@ struct DownloadsView: View {
         }
         .fullScreenCover(item: $playingItem) { item in
             JellyfinPlayerSheet(item: item, jellyfin: jellyfin)
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { playNowTarget != nil },
+            set: { if !$0 { playNowTarget = nil } }
+        )) {
+            if let target = playNowTarget {
+                let synthetic = JellyfinItem(id: "playnow", name: target.title, type: "Movie")
+                JellyfinPlayerSheet(
+                    item: synthetic,
+                    jellyfin: jellyfin,
+                    overrideDirectHLSURL: target.url,
+                    isGuestPlayback: true
+                )
+            }
         }
     }
 
@@ -100,10 +115,20 @@ struct DownloadsView: View {
                 AdaptiveGlassGroup(spacing: 14) {
                     LazyVGrid(columns: gridColumns, spacing: 14) {
                         ForEach(monitor.activeDownloads) { entry in
-                            NavigationLink(value: RequestNavDestination(requestID: entry.requestID)) {
-                                DownloadProgressCardView(entry: entry)
-                            }
-                            .buttonStyle(.plain)
+                            let pn = PlayNowService.shared.match(
+                                releaseTitle: entry.item.title,
+                                mediaTitle: entry.title,
+                                size: entry.item.size
+                            )
+                            DownloadProgressCardView(
+                                entry: entry,
+                                playNow: pn,
+                                onPlayNow: {
+                                    if let pn, let url = PlayNowService.shared.streamURL(for: pn, jellyfin: jellyfin) {
+                                        playNowTarget = (entry.title, url)
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -255,6 +280,8 @@ struct DownloadsView: View {
 /// Sleek iOS 26 Liquid Glass card showing live download percentage, progress bar, size, and ETA.
 struct DownloadProgressCardView: View {
     let entry: ActiveDownloadEntry
+    var playNow: PlayNowItem? = nil
+    var onPlayNow: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -326,9 +353,29 @@ struct DownloadProgressCardView: View {
                     }
                 }
 
-                ProgressView(value: entry.effectiveProgress)
-                    .tint(entry.isStalled ? .orange : .blue)
-                    .animation(.easeInOut(duration: 0.35), value: entry.effectiveProgress)
+                // Progress bar with Xbox-style "Ready to Start" threshold marker
+                GeometryReader { geo in
+                    let pct = min(max(entry.effectiveProgress, 0), 1)
+                    let threshold = min(max(playNow?.readyThreshold ?? 0, 0), 0.98)
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.12))
+                            .frame(height: 6)
+                        Capsule()
+                            .fill(playNow?.readyToStart == true ? Color.green : (entry.isStalled ? Color.orange : Color.blue))
+                            .frame(width: max(6, geo.size.width * pct), height: 6)
+                            .animation(.easeInOut(duration: 0.35), value: pct)
+                        if let playNow, threshold > 0.01 && threshold < 0.95 {
+                            Capsule()
+                                .fill(playNow.readyToStart ? Color.green : Color.white)
+                                .frame(width: 2.5, height: 12)
+                                .offset(x: geo.size.width * threshold)
+                                .shadow(color: .black.opacity(0.45), radius: 2)
+                        }
+                    }
+                    .frame(height: 12)
+                }
+                .frame(height: 12)
 
                 HStack {
                     if let sizeText = entry.item.formattedSizeProgress {
@@ -341,6 +388,33 @@ struct DownloadProgressCardView: View {
                         Label(eta, systemImage: entry.isStalled ? "exclamationmark.triangle" : "clock")
                             .font(.caption2.weight(.medium).monospacedDigit())
                             .foregroundStyle(entry.isStalled ? Color.orange : Color.secondary)
+                    }
+                }
+
+                if let playNow {
+                    if playNow.readyToStart, let onPlayNow {
+                        Button(action: onPlayNow) {
+                            Label("Play Now (While Downloading)", systemImage: "play.fill")
+                                .font(.caption.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .liquidGlassProminentButton(tint: .green)
+                    } else if playNow.readyThreshold < 0.96 {
+                        HStack(spacing: 5) {
+                            Image(systemName: "bolt.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.blue)
+                            if let cd = playNow.readyCountdownText {
+                                Text("Ready to Start at \(playNow.thresholdPercentText) (\(cd))")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("Ready to Start at \(playNow.thresholdPercentText)")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
             }

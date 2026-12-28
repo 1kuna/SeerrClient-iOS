@@ -12,7 +12,7 @@ settings:
     SWIFT_VERSION: "5"
     SWIFT_STRICT_CONCURRENCY: targeted
     MARKETING_VERSION: "1.1.0"
-    CURRENT_PROJECT_VERSION: 9
+    CURRENT_PROJECT_VERSION: 10
     GENERATE_INFOPLIST_FILE: false
     INFOPLIST_FILE: SeerrClient/App/Info.plist
 
@@ -45,6 +45,7 @@ targets:
       - path: SeerrClient/Core/Services/JellyfinService.swift
       - path: SeerrClient/Core/Services/NetworkRouteManager.swift
       - path: SeerrClient/Core/Services/SharePlayManager.swift
+      - path: SeerrClient/Core/Services/PlayNowService.swift
       - path: SeerrClient/Core/Utilities/Logger.swift
       - path: SeerrClient/Features/Library/Views/JellyfinPlayerView.swift
     settings:

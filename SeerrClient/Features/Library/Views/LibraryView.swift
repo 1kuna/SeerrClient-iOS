@@ -53,31 +53,13 @@ struct LibraryView: View {
             if jellyfin.isConnected {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button {
-                            Task { await jellyfin.refreshLibrary() }
-                        } label: {
-                            Label("Refresh Library", systemImage: "arrow.clockwise")
-                        }
-
-                        Button {
-                            Task { await jellyfin.triggerLibraryScan() }
-                        } label: {
-                            Label("Scan NAS for New Files", systemImage: "sparkle.magnifyingglass")
-                        }
-
-                        Divider()
-
                         Button(role: .destructive) {
                             jellyfin.signOut()
                         } label: {
                             Label("Disconnect Jellyfin", systemImage: "rectangle.portrait.and.arrow.right")
                         }
                     } label: {
-                        if jellyfin.isLoading {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "ellipsis.circle")
-                        }
+                        Image(systemName: "ellipsis.circle")
                     }
                 }
             }
@@ -106,8 +88,14 @@ struct LibraryView: View {
                     ?? appState.currentUser?.displayName
                     ?? ""
             }
-            if jellyfin.isConnected && jellyfin.movies.isEmpty && jellyfin.tvShows.isEmpty {
+            if jellyfin.isConnected {
                 await jellyfin.refreshLibrary()
+            }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                if !Task.isCancelled, jellyfin.isConnected {
+                    await jellyfin.refreshLibrary()
+                }
             }
         }
     }
@@ -358,16 +346,6 @@ struct LibraryView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-
-            if searchText.isEmpty {
-                Button {
-                    Task { await jellyfin.triggerLibraryScan() }
-                } label: {
-                    Label("Scan NAS Library Now", systemImage: "arrow.clockwise")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .liquidGlassSecondaryButton()
-            }
         }
         .frame(maxWidth: .infinity)
         .padding(24)

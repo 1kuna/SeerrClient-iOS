@@ -19,11 +19,16 @@ export default function VideoPlayerModal({ item, onClose }) {
 
     async function boot() {
       try {
-        const mediaSourceId = item.MediaSources?.[0]?.Id || item.Id;
-        const resolved = await window.kunaAPI.resolvePlayback({
-          itemId: item.Id,
-          mediaSourceId,
-        });
+        let resolved;
+        if (item.directHLSURL) {
+          resolved = { streamURL: item.directHLSURL, isHLS: true, playSessionId: null, mediaSourceId: null };
+        } else {
+          const mediaSourceId = item.MediaSources?.[0]?.Id || item.Id;
+          resolved = await window.kunaAPI.resolvePlayback({
+            itemId: item.Id,
+            mediaSourceId,
+          });
+        }
         if (cancelled) return;
         sessionRef.current = resolved;
 
@@ -67,6 +72,8 @@ export default function VideoPlayerModal({ item, onClose }) {
           video.src = resolved.streamURL;
           video.addEventListener('loadedmetadata', onReadyToPlay, { once: true });
         }
+
+        if (item.directHLSURL) return;
 
         // Report playback start
         window.kunaAPI.jellyfin({

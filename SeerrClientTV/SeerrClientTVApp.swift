@@ -334,9 +334,8 @@ private struct TVLibraryTab: View {
                             .foregroundStyle(.secondary)
                         Text("Your Library is Empty")
                             .font(.title3.bold())
-                        Button("Refresh Library") {
-                            Task { await jellyfin.refreshLibrary() }
-                        }
+                        Text("Downloaded movies & TV shows appear here automatically.")
+                            .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 120)
@@ -345,7 +344,10 @@ private struct TVLibraryTab: View {
             .padding(60)
         }
         .task {
-            await jellyfin.refreshLibrary()
+            while !Task.isCancelled {
+                await jellyfin.refreshLibrary()
+                try? await Task.sleep(for: .seconds(20))
+            }
         }
     }
 
@@ -460,6 +462,8 @@ private struct TVSearchTab: View {
 
 private struct TVDownloadsTab: View {
     @Environment(TVSeerrService.self) private var seerr
+    @Environment(JellyfinService.self) private var jellyfin
+    @State private var playNowTarget: (title: String, url: URL)?
 
     var body: some View {
         ScrollView {
@@ -468,9 +472,6 @@ private struct TVDownloadsTab: View {
                     Text("Active Downloads")
                         .font(.title2.bold())
                     Spacer()
-                    Button("Refresh") {
-                        Task { await seerr.refreshDownloadsOnly() }
-                    }
                 }
 
                 if seerr.activeDownloads.isEmpty {
@@ -479,7 +480,8 @@ private struct TVDownloadsTab: View {
                         .padding(.top, 60)
                 } else {
                     ForEach(seerr.activeDownloads) { dl in
-                        VStack(alignment: .leading, spacing: 12) {
+                        let pn = PlayNowService.shared.match(releaseTitle: dl.title, mediaTitle: dl.title ?? "", size: dl.size)
+                        VStack(alignment: .leading, spacing: 14) {
                             HStack {
                                 Text(dl.title ?? "Downloading…")
                                     .font(.headline)
@@ -487,10 +489,25 @@ private struct TVDownloadsTab: View {
                                 Spacer()
                                 Text(dl.percentageText)
                                     .font(.headline.monospacedDigit())
-                                    .foregroundStyle(.blue)
+                                    .foregroundStyle(pn?.readyToStart == true ? .green : .blue)
                             }
                             ProgressView(value: dl.progress)
-                                .tint(.blue)
+                                .tint(pn?.readyToStart == true ? .green : .blue)
+
+                            if let pn {
+                                if pn.readyToStart, let url = PlayNowService.shared.streamURL(for: pn, jellyfin: jellyfin) {
+                                    Button {
+                                        playNowTarget = (dl.title ?? "Playing", url)
+                                    } label: {
+                                        Label("Play Now (While Downloading)", systemImage: "play.fill")
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                } else if pn.readyThreshold < 0.96 {
+                                    Text("Ready to Start at \(pn.thresholdPercentText)\(pn.readyCountdownText.map { " (\($0))" } ?? "")")
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         }
                         .padding(24)
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
@@ -499,9 +516,24 @@ private struct TVDownloadsTab: View {
             }
             .padding(60)
         }
+        .fullScreenCover(isPresented: Binding(
+            get: { playNowTarget != nil },
+            set: { if !$0 { playNowTarget = nil } }
+        )) {
+            if let target = playNowTarget {
+                let synthetic = JellyfinItem(id: "playnow", name: target.title, type: "Movie")
+                JellyfinPlayerSheet(
+                    item: synthetic,
+                    jellyfin: jellyfin,
+                    overrideDirectHLSURL: target.url,
+                    isGuestPlayback: true
+                )
+            }
+        }
         .task {
             while !Task.isCancelled {
                 await seerr.refreshDownloadsOnly()
+                await PlayNowService.shared.refresh(jellyfin: jellyfin)
                 try? await Task.sleep(for: .seconds(5))
             }
         }
@@ -535,13 +567,7 @@ private struct TVSettingsTab: View {
                 }
             }
 
-            Section("Actions") {
-                Button("Refresh Library & Discover") {
-                    Task {
-                        await seerr.refreshAll()
-                        await jellyfin.refreshLibrary()
-                    }
-                }
+            Section("Account") {
                 Button("Sign Out", role: .destructive) {
                     seerr.signOut()
                     jellyfin.signOut()
