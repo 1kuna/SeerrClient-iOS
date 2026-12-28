@@ -272,10 +272,51 @@ export default function App() {
             </span>
           )}
         </div>
-        <div className="win-controls">
-          <button className="win-btn" onClick={() => window.kunaAPI.win.minimize()}><Minus size={14} /></button>
-          <button className="win-btn" onClick={() => window.kunaAPI.win.maximize()}><Square size={12} /></button>
-          <button className="win-btn close" onClick={() => window.kunaAPI.win.close()}><X size={15} /></button>
+
+        {signedIn && (
+          <nav className="top-tabs">
+            <button className={`top-tab ${tab === 'discover' ? 'active' : ''}`} onClick={() => setTab('discover')}>
+              <Film size={15} /> Discover
+            </button>
+            <button className={`top-tab ${tab === 'library' ? 'active' : ''}`} onClick={() => { setTab('library'); refreshLibrary(); }}>
+              <PlaySquare size={15} /> Library
+            </button>
+          </nav>
+        )}
+
+        <div className="titlebar-right">
+          {signedIn && (
+            <>
+              <button
+                className={`icon-nav-btn ${tab === 'search' ? 'active' : ''}`}
+                title="Search"
+                onClick={() => setTab('search')}
+              >
+                <Search size={16} />
+              </button>
+              <button
+                className={`icon-nav-btn ${tab === 'downloads' ? 'active' : ''}`}
+                title="Downloads"
+                onClick={() => { setTab('downloads'); refreshDownloads(); }}
+              >
+                <ArrowDownCircle size={16} />
+                {activeDownloads.length > 0 && <span className="icon-badge">{activeDownloads.length}</span>}
+              </button>
+              <button
+                className={`icon-nav-btn ${tab === 'settings' ? 'active' : ''}`}
+                title="Settings"
+                onClick={() => setTab('settings')}
+              >
+                <Settings size={16} />
+              </button>
+              <div className="titlebar-divider" />
+            </>
+          )}
+          <div className="win-controls">
+            <button className="win-btn" onClick={() => window.kunaAPI.win.minimize()}><Minus size={14} /></button>
+            <button className="win-btn" onClick={() => window.kunaAPI.win.maximize()}><Square size={12} /></button>
+            <button className="win-btn close" onClick={() => window.kunaAPI.win.close()}><X size={15} /></button>
+          </div>
         </div>
       </div>
 
@@ -311,29 +352,6 @@ export default function App() {
         </div>
       ) : (
         <div className="workspace">
-          {/* Sidebar */}
-          <aside className="sidebar">
-            <button className={`nav-item ${tab === 'discover' ? 'active' : ''}`} onClick={() => setTab('discover')}>
-              <Film size={18} /> Discover
-            </button>
-            <button className={`nav-item ${tab === 'library' ? 'active' : ''}`} onClick={() => { setTab('library'); refreshLibrary(); }}>
-              <PlaySquare size={18} /> Library
-            </button>
-            <button className={`nav-item ${tab === 'search' ? 'active' : ''}`} onClick={() => setTab('search')}>
-              <Search size={18} /> Search
-            </button>
-            <button className={`nav-item ${tab === 'downloads' ? 'active' : ''}`} onClick={() => { setTab('downloads'); refreshDownloads(); }}>
-              <ArrowDownCircle size={18} /> Downloads
-              {activeDownloads.length > 0 && <span className="nav-badge">{activeDownloads.length}</span>}
-            </button>
-
-            <div style={{ flex: 1 }} />
-
-            <button className={`nav-item ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
-              <Settings size={18} /> Settings
-            </button>
-          </aside>
-
           {/* Main Content */}
           <main className="content">
             {tab === 'discover' && (
@@ -458,23 +476,17 @@ export default function App() {
 
             {tab === 'downloads' && (
               <>
-                <div className="section-header">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div className="section-title">Active Queue</div>
-                    <span className="route-pill"><span className="live-dot" /> Live</span>
-                  </div>
-                </div>
-
                 {activeDownloads.length === 0 ? (
-                  <div className="glass-card" style={{ padding: 24, display: 'flex', alignItems: 'center', gap: 14 }}>
-                    <CheckCircle2 size={28} color="#4ade80" />
-                    <div>
-                      <div style={{ fontWeight: 700 }}>All caught up</div>
-                      <div style={{ fontSize: 13, color: 'var(--muted)' }}>Requested movies & TV shows appear here live with speed, percentage, and ETA.</div>
-                    </div>
-                  </div>
+                  <div style={{ fontSize: 14, color: 'var(--muted)', paddingTop: 12 }}>No active downloads</div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <>
+                    <div className="section-header">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div className="section-title">Active Queue</div>
+                        <span className="route-pill"><span className="live-dot" /> Live</span>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     {activeDownloads.map((dl) => {
                       const pn = dl.playNow;
                       const threshPct = pn && pn.readyThreshold < 0.96 ? Math.round(pn.readyThreshold * 100) : null;
@@ -534,7 +546,8 @@ export default function App() {
                         </div>
                       </div>
                     );})}
-                  </div>
+                    </div>
+                  </>
                 )}
               </>
             )}

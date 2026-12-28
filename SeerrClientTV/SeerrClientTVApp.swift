@@ -475,7 +475,7 @@ private struct TVDownloadsTab: View {
                 }
 
                 if seerr.activeDownloads.isEmpty {
-                    Text("All caught up — no active downloads on your NAS.")
+                    Text("No active downloads")
                         .foregroundStyle(.secondary)
                         .padding(.top, 60)
                 } else {

@@ -30,20 +30,26 @@ struct DownloadsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                activeSection
+                if !monitor.activeDownloads.isEmpty {
+                    activeSection
+                }
                 if !monitor.queuedRequests.isEmpty {
                     queuedSection
                 }
                 if !monitor.recentCompleted.isEmpty {
                     readyToWatchSection
                 }
+                if monitor.activeDownloads.isEmpty && monitor.queuedRequests.isEmpty && monitor.recentCompleted.isEmpty {
+                    Text("No active downloads")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 48)
+                }
             }
             .padding()
         }
         .navigationTitle("Downloads")
-        .refreshable {
-            await monitor.refreshNow()
-        }
         .task {
             await monitor.refreshNow()
         }
@@ -94,42 +100,23 @@ struct DownloadsView: View {
                 }
             }
 
-            if monitor.activeDownloads.isEmpty {
-                HStack(spacing: 14) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.title2)
-                        .foregroundStyle(.green)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("All caught up")
-                            .font(.headline)
-                        Text("When you request a movie or show, live torrent progress and ETA appear right here.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(16)
-                .liquidGlassCard(cornerRadius: 20)
-            } else {
-                AdaptiveGlassGroup(spacing: 14) {
-                    LazyVGrid(columns: gridColumns, spacing: 14) {
-                        ForEach(monitor.activeDownloads) { entry in
-                            let pn = PlayNowService.shared.match(
-                                releaseTitle: entry.item.title,
-                                mediaTitle: entry.title,
-                                size: entry.item.size
-                            )
-                            DownloadProgressCardView(
-                                entry: entry,
-                                playNow: pn,
-                                onPlayNow: {
-                                    if let pn, let url = PlayNowService.shared.streamURL(for: pn, jellyfin: jellyfin) {
-                                        playNowTarget = (entry.title, url)
-                                    }
+            AdaptiveGlassGroup(spacing: 14) {
+                LazyVGrid(columns: gridColumns, spacing: 14) {
+                    ForEach(monitor.activeDownloads) { entry in
+                        let pn = PlayNowService.shared.match(
+                            releaseTitle: entry.item.title,
+                            mediaTitle: entry.title,
+                            size: entry.item.size
+                        )
+                        DownloadProgressCardView(
+                            entry: entry,
+                            playNow: pn,
+                            onPlayNow: {
+                                if let pn, let url = PlayNowService.shared.streamURL(for: pn, jellyfin: jellyfin) {
+                                    playNowTarget = (entry.title, url)
                                 }
-                            )
-                        }
+                            }
+                        )
                     }
                 }
             }
