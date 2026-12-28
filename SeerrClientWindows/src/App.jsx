@@ -98,14 +98,6 @@ export default function App() {
     });
   }, []);
 
-  useEffect(() => {
-    const unsub = window.kunaAPI.mpv?.onClosed?.(() => {
-      setMpvActive(false);
-      if (cfg?.jellyfinUserId) refreshLibrary(cfg.jellyfinUserId);
-    });
-    return () => unsub?.();
-  }, [cfg?.jellyfinUserId, refreshLibrary]);
-
   const refreshLibrary = useCallback(async (userIdOverride) => {
     const uid = userIdOverride || cfg?.jellyfinUserId;
     if (!uid) return;
@@ -123,6 +115,14 @@ export default function App() {
     setLibShows(shows);
     libraryLoadedRef.current = true;
   }, [cfg?.jellyfinUserId]);
+
+  useEffect(() => {
+    const unsub = window.kunaAPI.mpv?.onClosed?.(() => {
+      setMpvActive(false);
+      if (cfg?.jellyfinUserId) refreshLibrary(cfg.jellyfinUserId);
+    });
+    return () => unsub?.();
+  }, [cfg?.jellyfinUserId, refreshLibrary]);
 
   const refreshDiscover = useCallback(async () => {
     const [tr, mv, tv] = await Promise.all([
