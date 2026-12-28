@@ -24,6 +24,7 @@ struct ContentView: View {
 
     @State private var isInLaunchPhase = !UITestLaunchConfiguration.current.disableLaunchAnimation
     @State private var selectedTab = UITestLaunchConfiguration.current.initialTab
+    @State private var handoffPlayback: (item: JellyfinItem, resumeSeconds: Double, hotURL: URL?)?
 
     private var defaultSessionTab: AppTab {
         UITestLaunchConfiguration.current.initialTab
@@ -139,8 +140,80 @@ struct ContentView: View {
     /// inner display while preserving navigation stacks across transitions.
     @ViewBuilder
     private var adaptiveMainInterface: some View {
-        standardMainInterface
-            .liquidGlassAdaptiveTabChrome()
+        ZStack(alignment: .bottom) {
+            standardMainInterface
+                .liquidGlassAdaptiveTabChrome()
+
+            if let remote = HandoffManager.shared.remoteSession {
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(.green)
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Playing on \(remote.deviceName)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text("\(remote.displayTitle) · \(remote.formattedPosition)")
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        Task {
+                            let reuse = remote.streamURL != nil
+                            if let claimed = await HandoffManager.shared.takeover(jellyfin: jellyfinService, reuseStream: reuse) {
+                                let item = JellyfinItem(
+                                    id: claimed.itemId,
+                                    name: claimed.title,
+                                    type: "Movie",
+                                    seriesName: claimed.seriesName,
+                                    mediaSources: claimed.mediaSourceId.map {
+                                        [JellyfinMediaSource(id: $0, container: nil, size: nil, bitrate: nil, mediaStreams: nil)]
+                                    }
+                                )
+                                handoffPlayback = (item, claimed.positionSeconds, claimed.hotStreamURL(for: jellyfinService))
+                            }
+                        }
+                    } label: {
+                        Label("Switch Here", systemImage: "play.fill")
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .clipShape(Capsule())
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 1))
+                .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 64)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.28), value: HandoffManager.shared.remoteSession)
+        .task(id: jellyfinService.isConnected) {
+            guard jellyfinService.isConnected else { return }
+            while !Task.isCancelled {
+                await HandoffManager.shared.refresh(jellyfin: jellyfinService)
+                try? await Task.sleep(for: .seconds(2.5))
+            }
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { handoffPlayback != nil },
+            set: { if !$0 { handoffPlayback = nil } }
+        )) {
+            if let hp = handoffPlayback {
+                JellyfinPlayerSheet(
+                    item: hp.item,
+                    jellyfin: jellyfinService,
+                    initialResumeSeconds: hp.resumeSeconds,
+                    overrideHotStreamURL: hp.hotURL
+                )
+            }
+        }
     }
 
     @ViewBuilder

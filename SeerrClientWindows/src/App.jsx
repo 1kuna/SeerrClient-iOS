@@ -73,6 +73,8 @@ export default function App() {
   const [playingItem, setPlayingItem] = useState(null);
   const [selectedSeries, setSelectedSeries] = useState(null);
   const [seriesEpisodes, setSeriesEpisodes] = useState([]);
+  const [handoffRemote, setHandoffRemote] = useState(null);
+  const prewarmedRef = useRef({ itemId: null, resolved: null });
 
   // Load persisted config on launch
   useEffect(() => {
@@ -335,6 +337,37 @@ export default function App() {
       window.removeEventListener('focus', onFocus);
     };
   }, [signedIn, cfg?.jellyfinUserId, refreshLibrary, refreshDiscover, refreshDownloads, refreshWatchlist]);
+
+  // Live Handoff polling (2.5s when idle) + silent background PlaybackInfo pre-warm
+  useEffect(() => {
+    if (!signedIn || playingItem) {
+      setHandoffRemote(null);
+      return;
+    }
+    let alive = true;
+    const poll = async () => {
+      try {
+        const res = await window.kunaAPI.handoff.current();
+        if (!alive) return;
+        const active = res?.active || null;
+        setHandoffRemote(active);
+        if (active?.itemId && prewarmedRef.current.itemId !== active.itemId) {
+          prewarmedRef.current = { itemId: active.itemId, resolved: null };
+          window.kunaAPI.resolvePlayback({
+            itemId: active.itemId,
+            mediaSourceId: active.mediaSourceId || active.itemId,
+          }).then((resolved) => {
+            if (prewarmedRef.current.itemId === active.itemId) {
+              prewarmedRef.current.resolved = resolved;
+            }
+          }).catch(() => {});
+        }
+      } catch (_) {}
+    };
+    poll();
+    const t = setInterval(poll, 2500);
+    return () => { alive = false; clearInterval(t); };
+  }, [signedIn, playingItem]);
 
   // Search debounce
   useEffect(() => {
@@ -974,6 +1007,70 @@ export default function App() {
               View
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Floating Cross-Device Handoff Pill */}
+      {signedIn && !playingItem && handoffRemote && (
+        <div
+          className="glass-card"
+          style={{
+            position: 'fixed',
+            bottom: 22,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 75,
+            padding: '10px 14px 10px 18px',
+            borderRadius: 999,
+            background: 'rgba(15, 23, 42, 0.92)',
+            borderColor: 'rgba(96, 165, 250, 0.42)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 14,
+            boxShadow: '0 14px 36px rgba(0,0,0,0.55)',
+          }}
+        >
+          <span className="live-dot" />
+          <div style={{ lineHeight: 1.25 }}>
+            <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600 }}>
+              Playing on {handoffRemote.deviceName}
+            </div>
+            <div style={{ fontSize: 13.5, fontWeight: 700 }}>
+              {handoffRemote.seriesName ? `${handoffRemote.seriesName} · ${handoffRemote.title}` : handoffRemote.title}
+              {' · '}
+              <span style={{ color: '#60a5fa', fontVariantNumeric: 'tabular-nums' }}>
+                {(() => {
+                  const s = Math.max(0, Math.floor(handoffRemote.positionSeconds || 0));
+                  const h = Math.floor(s / 3600);
+                  const m = Math.floor((s % 3600) / 60);
+                  const r = s % 60;
+                  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}` : `${m}:${String(r).padStart(2, '0')}`;
+                })()}
+              </span>
+            </div>
+          </div>
+          <button
+            className="btn-primary"
+            style={{ padding: '7px 14px', fontSize: 12.5, borderRadius: 999 }}
+            onClick={async () => {
+              const res = await window.kunaAPI.handoff.takeover({ reuseStream: false });
+              const sess = res?.session || handoffRemote;
+              const libMatch = [...libraryRef.current.movies, ...libraryRef.current.shows].find((m) => m.Id === sess.itemId);
+              const pre = prewarmedRef.current.itemId === sess.itemId ? prewarmedRef.current.resolved : null;
+              setHandoffRemote(null);
+              setPlayingItem({
+                ...(libMatch || {}),
+                Id: sess.itemId,
+                Name: sess.title,
+                SeriesName: sess.seriesName || undefined,
+                MediaSources: libMatch?.MediaSources || (sess.mediaSourceId ? [{ Id: sess.mediaSourceId }] : undefined),
+                handoffResumeSeconds: sess.positionSeconds,
+                prewarmedPlayback: pre,
+              });
+            }}
+          >
+            <Play size={13} fill="white" /> Switch Here
+          </button>
         </div>
       )}
 

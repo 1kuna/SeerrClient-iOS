@@ -20,12 +20,18 @@ struct JellyfinPlayerSheet: View {
     var overrideToken: String? = nil
     var overrideUserId: String? = nil
     var overrideDirectHLSURL: URL? = nil
+    var initialResumeSeconds: Double? = nil
+    var overrideHotStreamURL: URL? = nil
     var isGuestPlayback: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     @State private var player: AVPlayer?
     @State private var playSessionId = UUID().uuidString
     @State private var progressTask: Task<Void, Never>?
+    @State private var handoffTask: Task<Void, Never>?
+    @State private var activeStreamURLString: String?
+    @State private var handedOffPreserveEncoding = false
+    @State private var didStop = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -82,6 +88,11 @@ struct JellyfinPlayerSheet: View {
                 streamURL = directHLS
                 authHeader = nil
                 resolvedSessionId = UUID().uuidString
+            } else if let hotURL = overrideHotStreamURL {
+                // Fast-path Handoff: reuse the already-hot HLS stream from the previous device!
+                streamURL = hotURL
+                authHeader = jellyfin.accessToken.map { jellyfin.authorizationHeader(token: $0) }
+                resolvedSessionId = UUID().uuidString
             } else {
                 let resolved = try await jellyfin.resolvePlayback(
                     itemId: item.id,
@@ -95,6 +106,7 @@ struct JellyfinPlayerSheet: View {
                 resolvedSessionId = resolved.playSessionId
             }
             self.playSessionId = resolvedSessionId
+            self.activeStreamURLString = streamURL.absoluteString
 
             let asset: AVURLAsset
             if let authHeader {
@@ -122,12 +134,18 @@ struct JellyfinPlayerSheet: View {
                 positionSeconds: item.hasResumePosition ? item.resumeSeconds : 0
             )
 
+            let startSeconds: Double? = {
+                if let explicit = initialResumeSeconds, explicit > 1 { return explicit }
+                if overrideDirectHLSURL == nil && item.hasResumePosition { return item.resumeSeconds }
+                return nil
+            }()
+
             if let groupSession {
                 avPlayer.playbackCoordinator.coordinateWithSession(groupSession)
                 self.player = avPlayer
                 avPlayer.play()
-            } else if overrideDirectHLSURL == nil && item.hasResumePosition {
-                let target = CMTime(seconds: item.resumeSeconds, preferredTimescale: 600)
+            } else if let startSeconds {
+                let target = CMTime(seconds: startSeconds, preferredTimescale: 600)
                 self.player = avPlayer
                 avPlayer.seek(to: target, toleranceBefore: .positiveInfinity, toleranceAfter: .positiveInfinity) { _ in
                     Task { @MainActor in
@@ -150,6 +168,39 @@ struct JellyfinPlayerSheet: View {
                 mediaSourceId: sourceId,
                 playSessionId: sessionId
             )
+
+            // Live 2-second Handoff heartbeat + auto-pause when another device takes over
+            let handoffStreamURL = activeStreamURLString
+            handoffTask = Task { @MainActor in
+                var firstBeat = true
+                while !Task.isCancelled {
+                    guard let currentPlayer = self.player else { break }
+                    let secs = currentPlayer.currentTime().seconds
+                    let pos = (secs.isFinite && secs > 0) ? secs : (startSeconds ?? 0)
+                    let dur = currentPlayer.currentItem?.duration.seconds
+                    let res = await HandoffManager.shared.sendHeartbeat(
+                        jellyfin: jellyfin,
+                        itemId: itemId,
+                        mediaSourceId: sourceId,
+                        title: item.name,
+                        seriesName: item.seriesName,
+                        positionSeconds: pos,
+                        durationSeconds: (dur?.isFinite == true) ? dur : nil,
+                        isPlaying: currentPlayer.timeControlStatus == .playing,
+                        streamURL: handoffStreamURL,
+                        streamCodec: "hevc",
+                        force: firstBeat
+                    )
+                    firstBeat = false
+                    if res.shouldPause {
+                        handedOffPreserveEncoding = res.preserveEncoding
+                        currentPlayer.pause()
+                        dismiss()
+                        break
+                    }
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            }
 
             progressTask = Task { @MainActor in
                 var wasWaiting = false
@@ -198,8 +249,12 @@ struct JellyfinPlayerSheet: View {
     }
 
     private func stopPlayback() {
+        guard !didStop else { return }
+        didStop = true
         progressTask?.cancel()
         progressTask = nil
+        handoffTask?.cancel()
+        handoffTask = nil
         let seconds = player?.currentTime().seconds ?? 0
         PlayNowService.shared.logTelemetry(
             jellyfin: jellyfin,
@@ -214,14 +269,19 @@ struct JellyfinPlayerSheet: View {
         let sessionId = playSessionId
         let itemId = item.id
         let sourceId = item.primaryMediaSourceId
+        let preserve = handedOffPreserveEncoding
 
         Task {
+            if !preserve {
+                await HandoffManager.shared.clear(jellyfin: jellyfin)
+            }
             if seconds.isFinite, seconds > 0 {
                 await jellyfin.reportPlaybackStopped(
                     itemId: itemId,
                     mediaSourceId: sourceId,
                     playSessionId: sessionId,
-                    positionSeconds: seconds
+                    positionSeconds: seconds,
+                    preserveEncoding: preserve
                 )
             }
             await jellyfin.refreshLibrary()

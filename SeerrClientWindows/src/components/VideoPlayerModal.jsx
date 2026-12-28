@@ -59,6 +59,7 @@ export default function VideoPlayerModal({ item, onClose }) {
   useEffect(() => {
     let cancelled = false;
     let progressTimer = null;
+    let handoffTimer = null;
     let directFallbackTimer = null;
 
     async function boot(forceTranscode = false) {
@@ -66,6 +67,8 @@ export default function VideoPlayerModal({ item, onClose }) {
         let resolved;
         if (item.directHLSURL) {
           resolved = { streamURL: item.directHLSURL, isHLS: true, playSessionId: null, mediaSourceId: null };
+        } else if (item.prewarmedPlayback && !forceTranscode) {
+          resolved = item.prewarmedPlayback;
         } else {
           const mediaSourceId = item.MediaSources?.[0]?.Id || item.Id;
           resolved = await window.kunaAPI.resolvePlayback({
@@ -95,8 +98,9 @@ export default function VideoPlayerModal({ item, onClose }) {
         if (!video) return;
         video.volume = volume;
 
-        const resumeSeconds = (item.UserData?.PlaybackPositionTicks || 0) / 10_000_000;
-        const hasResume = resumeSeconds > 15 && (item.UserData?.PlayedPercentage || 0) < 95;
+        const explicitResume = typeof item.handoffResumeSeconds === 'number' && item.handoffResumeSeconds > 1 ? item.handoffResumeSeconds : null;
+        const resumeSeconds = explicitResume ?? ((item.UserData?.PlaybackPositionTicks || 0) / 10_000_000);
+        const hasResume = explicitResume != null || (resumeSeconds > 15 && (item.UserData?.PlayedPercentage || 0) < 95);
 
         const onReadyToPlay = () => {
           setStatus('ready');
@@ -179,6 +183,37 @@ export default function VideoPlayerModal({ item, onClose }) {
             },
           }).catch(() => {});
         }, 10000);
+
+        // Live 2s Handoff heartbeat + automatic pause when another device takes over
+        let firstBeat = true;
+        const sendBeat = async () => {
+          if (cancelled || stoppedRef.current) return;
+          const pos = (video && Number.isFinite(video.currentTime) && video.currentTime > 0)
+            ? video.currentTime
+            : (lastTimeRef.current || resumeSeconds || 0);
+          const dur = video && Number.isFinite(video.duration) ? video.duration : 0;
+          const res = await window.kunaAPI.handoff.heartbeat({
+            itemId: item.Id,
+            mediaSourceId: resolved.mediaSourceId,
+            title: item.Name || 'Playing',
+            seriesName: item.SeriesName || null,
+            positionSeconds: pos,
+            durationSeconds: dur,
+            isPlaying: video ? !video.paused : true,
+            streamURL: resolved.streamURL,
+            streamCodec: 'h264',
+            force: firstBeat,
+          }).catch(() => ({ shouldPause: false }));
+          firstBeat = false;
+          if (res?.shouldPause && !cancelled) {
+            if (video) video.pause();
+            await reportStopped(!!res.preserveEncoding);
+            if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+            onClose();
+          }
+        };
+        sendBeat();
+        handoffTimer = setInterval(sendBeat, 2000);
       } catch (err) {
         if (!cancelled) {
           setErrorMsg(err.message || 'Unable to start playback');
@@ -224,6 +259,7 @@ export default function VideoPlayerModal({ item, onClose }) {
     return () => {
       cancelled = true;
       if (progressTimer) clearInterval(progressTimer);
+      if (handoffTimer) clearInterval(handoffTimer);
       if (directFallbackTimer) clearTimeout(directFallbackTimer);
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
       window.removeEventListener('keydown', onKeyDown);
@@ -236,7 +272,7 @@ export default function VideoPlayerModal({ item, onClose }) {
     };
   }, [item.Id]);
 
-  async function reportStopped() {
+  async function reportStopped(preserveEncoding = false) {
     if (stoppedRef.current) return;
     const sess = sessionRef.current;
     if (!sess || item.directHLSURL) return;
@@ -256,13 +292,16 @@ export default function VideoPlayerModal({ item, onClose }) {
         },
       }).catch(() => {}),
     ];
-    if (sess.playSessionId && sess.deviceId) {
-      reqs.push(
-        window.kunaAPI.jellyfin({
-          method: 'DELETE',
-          path: `/Videos/ActiveEncodings?DeviceId=${encodeURIComponent(sess.deviceId)}&PlaySessionId=${encodeURIComponent(sess.playSessionId)}`,
-        }).catch(() => {})
-      );
+    if (!preserveEncoding) {
+      reqs.push(window.kunaAPI.handoff.clear().catch(() => {}));
+      if (sess.playSessionId && sess.deviceId) {
+        reqs.push(
+          window.kunaAPI.jellyfin({
+            method: 'DELETE',
+            path: `/Videos/ActiveEncodings?DeviceId=${encodeURIComponent(sess.deviceId)}&PlaySessionId=${encodeURIComponent(sess.playSessionId)}`,
+          }).catch(() => {})
+        );
+      }
     }
     await Promise.all(reqs);
   }

@@ -21,6 +21,12 @@ contextBridge.exposeInMainWorld('kunaAPI', {
   jellyfin: (opts) => ipcRenderer.invoke('jellyfin:request', opts),
   resolvePlayback: (opts) => ipcRenderer.invoke('jellyfin:resolvePlayback', opts),
   playNowStatus: () => ipcRenderer.invoke('playnow:status'),
+  handoff: {
+    current: () => ipcRenderer.invoke('handoff:current'),
+    heartbeat: (payload) => ipcRenderer.invoke('handoff:heartbeat', payload),
+    takeover: (opts) => ipcRenderer.invoke('handoff:takeover', opts),
+    clear: () => ipcRenderer.invoke('handoff:clear'),
+  },
   qbitTorrents: () => ipcRenderer.invoke('qbit:torrents'),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
 });

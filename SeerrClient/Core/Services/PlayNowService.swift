@@ -166,3 +166,216 @@ public final class PlayNowService {
             .joined(separator: " ")
     }
 }
+
+// MARK: - Cross-Device Live Handoff
+
+public struct HandoffSession: Codable, Sendable, Identifiable, Equatable {
+    public var id: String { "\(deviceId)-\(itemId)" }
+    public let itemId: String
+    public let mediaSourceId: String?
+    public let title: String
+    public let seriesName: String?
+    public let positionSeconds: Double
+    public let durationSeconds: Double?
+    public let isPlaying: Bool
+    public let deviceId: String
+    public let deviceName: String
+    public let platform: String?
+    public let streamURL: String?
+    public let streamCodec: String?
+
+    public var displayTitle: String {
+        if let s = seriesName, !s.isEmpty { return "\(s) · \(title)" }
+        return title
+    }
+
+    public var formattedPosition: String {
+        let total = max(0, Int(positionSeconds))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+
+    /// Rewrites a hot HLS stream URL from another device onto the current LAN/Funnel Jellyfin base.
+    public func hotStreamURL(for jellyfin: JellyfinService) -> URL? {
+        guard let raw = streamURL, !raw.isEmpty, let parsed = URL(string: raw) else { return nil }
+        // Apple AVPlayer can reuse H.264 or HEVC HLS streams directly without respawning FFmpeg!
+        let base = jellyfin.normalizedBaseURL
+        guard let baseURL = URL(string: base), var comps = URLComponents(url: parsed, resolvingAgainstBaseURL: false) else {
+            return parsed
+        }
+        comps.scheme = baseURL.scheme
+        comps.host = baseURL.host
+        comps.port = baseURL.port
+        return comps.url
+    }
+}
+
+private struct HandoffCurrentResponse: Decodable {
+    let active: HandoffSession?
+}
+
+private struct HandoffHeartbeatResponse: Decodable {
+    let ok: Bool?
+    let shouldPause: Bool?
+    let handedOffTo: String?
+    let preserveEncoding: Bool?
+}
+
+private struct HandoffTakeoverResponse: Decodable {
+    let ok: Bool?
+    let session: HandoffSession?
+}
+
+@Observable
+@MainActor
+public final class HandoffManager {
+    public static let shared = HandoffManager()
+
+    public private(set) var remoteSession: HandoffSession?
+    public private(set) var isTakingOver: Bool = false
+
+    @ObservationIgnored
+    public let myDeviceId: String
+    @ObservationIgnored
+    public let myDeviceName: String
+    @ObservationIgnored
+    public let myPlatform: String
+
+    private init() {
+        let key = "KunaSeerr.Handoff.deviceId"
+        if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
+            myDeviceId = existing
+        } else {
+            let fresh = "apple-\(UUID().uuidString.prefix(8))"
+            UserDefaults.standard.set(fresh, forKey: key)
+            myDeviceId = fresh
+        }
+        #if os(tvOS)
+        myDeviceName = "Apple TV"
+        myPlatform = "tvos"
+        #else
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            myDeviceName = "iPad"
+            myPlatform = "ipados"
+        } else {
+            myDeviceName = "iPhone"
+            myPlatform = "ios"
+        }
+        #endif
+    }
+
+    public func refresh(jellyfin: JellyfinService = .shared, routeManager: NetworkRouteManager = .shared) async {
+        guard let token = jellyfin.accessToken, !token.isEmpty else {
+            remoteSession = nil
+            return
+        }
+        let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
+        guard let url = URL(string: "\(base)/api/handoff/current?api_key=\(token)") else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 4
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            let decoded = try JSONDecoder().decode(HandoffCurrentResponse.self, from: data)
+            if let active = decoded.active, active.deviceId != myDeviceId, !active.itemId.isEmpty {
+                remoteSession = active
+            } else {
+                remoteSession = nil
+            }
+        } catch {}
+    }
+
+    public func sendHeartbeat(
+        jellyfin: JellyfinService = .shared,
+        routeManager: NetworkRouteManager = .shared,
+        itemId: String,
+        mediaSourceId: String,
+        title: String,
+        seriesName: String?,
+        positionSeconds: Double,
+        durationSeconds: Double?,
+        isPlaying: Bool,
+        streamURL: String?,
+        streamCodec: String = "hevc",
+        force: Bool = false
+    ) async -> (shouldPause: Bool, preserveEncoding: Bool, handedOffTo: String?) {
+        guard let token = jellyfin.accessToken, !token.isEmpty else { return (false, false, nil) }
+        let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
+        guard let url = URL(string: "\(base)/api/handoff/heartbeat?api_key=\(token)") else { return (false, false, nil) }
+        var body: [String: Any] = [
+            "itemId": itemId,
+            "mediaSourceId": mediaSourceId,
+            "title": title,
+            "positionSeconds": positionSeconds,
+            "isPlaying": isPlaying,
+            "deviceId": myDeviceId,
+            "deviceName": myDeviceName,
+            "platform": myPlatform,
+            "streamCodec": streamCodec,
+            "force": force
+        ]
+        if let seriesName { body["seriesName"] = seriesName }
+        if let durationSeconds, durationSeconds.isFinite { body["durationSeconds"] = durationSeconds }
+        if let streamURL { body["streamURL"] = streamURL }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 4
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return (false, false, nil) }
+            let decoded = try JSONDecoder().decode(HandoffHeartbeatResponse.self, from: data)
+            return (decoded.shouldPause ?? false, decoded.preserveEncoding ?? false, decoded.handedOffTo)
+        } catch {
+            return (false, false, nil)
+        }
+    }
+
+    public func takeover(
+        jellyfin: JellyfinService = .shared,
+        routeManager: NetworkRouteManager = .shared,
+        reuseStream: Bool
+    ) async -> HandoffSession? {
+        guard let token = jellyfin.accessToken, !token.isEmpty else { return nil }
+        isTakingOver = true
+        defer { isTakingOver = false }
+        let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
+        guard let url = URL(string: "\(base)/api/handoff/takeover?api_key=\(token)") else { return nil }
+        let body: [String: Any] = [
+            "deviceId": myDeviceId,
+            "deviceName": myDeviceName,
+            "platform": myPlatform,
+            "reuseStream": reuseStream
+        ]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 5
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            let decoded = try JSONDecoder().decode(HandoffTakeoverResponse.self, from: data)
+            remoteSession = nil
+            return decoded.session
+        } catch {
+            return nil
+        }
+    }
+
+    public func clear(jellyfin: JellyfinService = .shared, routeManager: NetworkRouteManager = .shared) async {
+        guard let token = jellyfin.accessToken, !token.isEmpty else { return }
+        let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
+        guard let url = URL(string: "\(base)/api/handoff/clear?api_key=\(token)") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 4
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["deviceId": myDeviceId])
+        _ = try? await URLSession.shared.data(for: req)
+    }
+}

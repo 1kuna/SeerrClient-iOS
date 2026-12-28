@@ -48,6 +48,7 @@ struct TVRootView: View {
     @Environment(SharePlayManager.self) private var sharePlay
 
     @State private var playingItem: JellyfinItem?
+    @State private var handoffPlayback: (item: JellyfinItem, resumeSeconds: Double, hotURL: URL?)?
     @State private var selectedSeerrItem: TVMediaItem?
     @State private var selectedLibraryItem: JellyfinItem?
 
@@ -61,6 +62,26 @@ struct TVRootView: View {
         }
         .fullScreenCover(item: $playingItem) { item in
             JellyfinPlayerSheet(item: item, jellyfin: jellyfin)
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { handoffPlayback != nil },
+            set: { if !$0 { handoffPlayback = nil } }
+        )) {
+            if let hp = handoffPlayback {
+                JellyfinPlayerSheet(
+                    item: hp.item,
+                    jellyfin: jellyfin,
+                    initialResumeSeconds: hp.resumeSeconds,
+                    overrideHotStreamURL: hp.hotURL
+                )
+            }
+        }
+        .task(id: jellyfin.isConnected) {
+            guard jellyfin.isConnected else { return }
+            while !Task.isCancelled {
+                await HandoffManager.shared.refresh(jellyfin: jellyfin)
+                try? await Task.sleep(for: .seconds(2.5))
+            }
         }
         .fullScreenCover(item: Binding(
             get: { sharePlay.activePlaybackRequest },
@@ -103,13 +124,17 @@ struct TVRootView: View {
 
     private var mainTabs: some View {
         TabView {
-            TVDiscoverTab(onSelect: { selectedSeerrItem = $0 })
+            TVDiscoverTab(
+                onSelect: { selectedSeerrItem = $0 },
+                onHandoffTakeover: { Task { await claimHandoff() } }
+            )
                 .tabItem { Label("Discover", systemImage: "film.stack") }
 
             TVLibraryTab(
                 onPlay: { playingItem = $0 },
                 onSelect: { selectedLibraryItem = $0 },
-                onSelectSeerr: { selectedSeerrItem = $0 }
+                onSelectSeerr: { selectedSeerrItem = $0 },
+                onHandoffTakeover: { Task { await claimHandoff() } }
             )
             .tabItem { Label("Library", systemImage: "play.rectangle.on.rectangle.fill") }
 
@@ -122,6 +147,21 @@ struct TVRootView: View {
             TVSettingsTab()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
+    }
+
+    private func claimHandoff() async {
+        let reuse = HandoffManager.shared.remoteSession?.streamURL != nil
+        guard let claimed = await HandoffManager.shared.takeover(jellyfin: jellyfin, reuseStream: reuse) else { return }
+        let item = JellyfinItem(
+            id: claimed.itemId,
+            name: claimed.title,
+            type: "Movie",
+            seriesName: claimed.seriesName,
+            mediaSources: claimed.mediaSourceId.map {
+                [JellyfinMediaSource(id: $0, container: nil, size: nil, bitrate: nil, mediaStreams: nil)]
+            }
+        )
+        handoffPlayback = (item, claimed.positionSeconds, claimed.hotStreamURL(for: jellyfin))
     }
 }
 
@@ -206,10 +246,14 @@ private struct TVDiscoverTab: View {
     @Environment(TVSeerrService.self) private var seerr
     @State private var showSignIn = false
     let onSelect: (TVMediaItem) -> Void
+    let onHandoffTakeover: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 44) {
+                if let remote = HandoffManager.shared.remoteSession {
+                    TVHandoffBanner(session: remote, onSwitch: onHandoffTakeover)
+                }
                 if !seerr.trending.isEmpty {
                     TVSeerrShelf(title: "Trending Now", items: seerr.trending, onSelect: onSelect)
                 }
@@ -317,10 +361,14 @@ private struct TVLibraryTab: View {
     let onPlay: (JellyfinItem) -> Void
     let onSelect: (JellyfinItem) -> Void
     let onSelectSeerr: (TVMediaItem) -> Void
+    let onHandoffTakeover: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 44) {
+                if let remote = HandoffManager.shared.remoteSession {
+                    TVHandoffBanner(session: remote, onSwitch: onHandoffTakeover)
+                }
                 if !jellyfin.continueWatching.isEmpty {
                     libraryShelf(title: "Continue Watching", items: jellyfin.continueWatching, quickPlay: true)
                 }
@@ -835,5 +883,43 @@ private struct TVLibraryDetailSheet: View {
             guard item.isSeries else { return }
             episodes = (try? await jellyfin.fetchEpisodes(seriesId: item.id)) ?? []
         }
+    }
+}
+
+// MARK: - Live Handoff Banner (Apple TV)
+
+private struct TVHandoffBanner: View {
+    let session: HandoffSession
+    let onSwitch: () -> Void
+
+    var body: some View {
+        Button(action: onSwitch) {
+            HStack(spacing: 24) {
+                Circle()
+                    .fill(.green)
+                    .frame(width: 14, height: 14)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Playing on \(session.deviceName)")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("\(session.displayTitle) · \(session.formattedPosition)")
+                        .font(.title3.bold())
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Label("Switch to TV", systemImage: "play.fill")
+                    .font(.headline)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
+                    .background(.blue, in: Capsule())
+            }
+            .padding(.horizontal, 32)
+            .padding(.vertical, 22)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }

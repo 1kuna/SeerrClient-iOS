@@ -340,18 +340,21 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) 
   return { streamURL, isHLS, playSessionId, mediaSourceId: src?.Id || mediaSourceId || itemId, deviceId: state.deviceId };
 });
 
-// PlayNow Sequential Streamer Status
-ipcMain.handle('playnow:status', async () => {
-  if (!state.jellyfinToken) return { items: [], baseURL: '' };
-  let base = '';
+function activePlayNowBase() {
   try {
     const u = new URL(activeRoute === 'remote' ? normalizeURL(state.remoteJellyfinURL) : normalizeURL(state.localJellyfinURL));
     u.port = activeRoute === 'remote' ? '10000' : '8097';
     u.pathname = '';
-    base = u.toString().replace(/\/$/, '');
+    return u.toString().replace(/\/$/, '');
   } catch (_) {
-    base = 'http://192.168.0.64:8097';
+    return 'http://192.168.0.64:8097';
   }
+}
+
+// PlayNow Sequential Streamer Status
+ipcMain.handle('playnow:status', async () => {
+  if (!state.jellyfinToken) return { items: [], baseURL: '' };
+  const base = activePlayNowBase();
   try {
     const r = await fetch(`${base}/api/status?api_key=${encodeURIComponent(state.jellyfinToken)}`);
     if (!r.ok) return { items: [], baseURL: base };
@@ -363,6 +366,78 @@ ipcMain.handle('playnow:status', async () => {
     return { items, baseURL: base };
   } catch (_) {
     return { items: [], baseURL: base };
+  }
+});
+
+// Cross-Device Live Handoff
+ipcMain.handle('handoff:current', async () => {
+  if (!state.jellyfinToken) return { active: null };
+  const base = activePlayNowBase();
+  try {
+    const r = await fetch(`${base}/api/handoff/current?api_key=${encodeURIComponent(state.jellyfinToken)}`);
+    if (!r.ok) return { active: null };
+    const data = await r.json();
+    if (data.active && data.active.deviceId === state.deviceId) return { active: null };
+    return data;
+  } catch (_) {
+    return { active: null };
+  }
+});
+
+ipcMain.handle('handoff:heartbeat', async (_, payload) => {
+  if (!state.jellyfinToken) return { ok: false, shouldPause: false };
+  const base = activePlayNowBase();
+  try {
+    const r = await fetch(`${base}/api/handoff/heartbeat?api_key=${encodeURIComponent(state.jellyfinToken)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...payload,
+        deviceId: state.deviceId,
+        deviceName: 'Windows PC',
+        platform: 'windows',
+      }),
+    });
+    if (!r.ok) return { ok: false, shouldPause: false };
+    return await r.json();
+  } catch (_) {
+    return { ok: false, shouldPause: false };
+  }
+});
+
+ipcMain.handle('handoff:takeover', async (_, opts = {}) => {
+  if (!state.jellyfinToken) return { ok: false };
+  const base = activePlayNowBase();
+  try {
+    const r = await fetch(`${base}/api/handoff/takeover?api_key=${encodeURIComponent(state.jellyfinToken)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: state.deviceId,
+        deviceName: 'Windows PC',
+        platform: 'windows',
+        reuseStream: !!opts.reuseStream,
+      }),
+    });
+    if (!r.ok) return { ok: false };
+    return await r.json();
+  } catch (_) {
+    return { ok: false };
+  }
+});
+
+ipcMain.handle('handoff:clear', async () => {
+  if (!state.jellyfinToken) return { ok: false };
+  const base = activePlayNowBase();
+  try {
+    await fetch(`${base}/api/handoff/clear?api_key=${encodeURIComponent(state.jellyfinToken)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: state.deviceId }),
+    });
+    return { ok: true };
+  } catch (_) {
+    return { ok: false };
   }
 });
 

@@ -483,7 +483,8 @@ public final class JellyfinService {
         itemId: String,
         mediaSourceId: String,
         playSessionId: String,
-        positionSeconds: Double
+        positionSeconds: Double,
+        preserveEncoding: Bool = false
     ) async {
         let ticks = Int64(max(positionSeconds, 0) * 10_000_000.0)
         await postPlaybackEvent(
@@ -495,8 +496,9 @@ public final class JellyfinService {
                 "PositionTicks": ticks
             ]
         )
-        // Immediately stop any active server FFmpeg transcode for this session
-        if let token = accessToken, !token.isEmpty,
+        // Immediately stop any active server FFmpeg transcode unless another device is reusing the hot stream
+        if !preserveEncoding,
+           let token = accessToken, !token.isEmpty,
            var comps = URLComponents(string: "\(normalizedBaseURL)/Videos/ActiveEncodings") {
             comps.queryItems = [
                 URLQueryItem(name: "DeviceId", value: deviceId),
@@ -543,7 +545,7 @@ public final class JellyfinService {
         _ = try? await session.data(for: req)
     }
 
-    private func authorizationHeader(token: String?) -> String {
+    public func authorizationHeader(token: String?) -> String {
         var header = "MediaBrowser Client=\"SeerrClient\", Device=\"iPhone\", DeviceId=\"\(deviceId)\", Version=\"1.1.0\""
         if let token, !token.isEmpty {
             header += ", Token=\"\(token)\""
