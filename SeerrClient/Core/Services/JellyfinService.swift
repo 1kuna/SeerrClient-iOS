@@ -326,6 +326,8 @@ public final class JellyfinService {
                     ]
                 ],
                 "SubtitleProfiles": [
+                    ["Format": "tx3g", "Method": "Embed"],
+                    ["Format": "mov_text", "Method": "Embed"],
                     ["Format": "vtt", "Method": "External"],
                     ["Format": "srt", "Method": "External"],
                     ["Format": "ass", "Method": "External"],
@@ -354,7 +356,7 @@ public final class JellyfinService {
                         "Type": "VideoAudio",
                         "Codec": "aac,ac3,eac3",
                         "Conditions": [
-                            ["Condition": "LessThanEqual", "Property": "AudioChannels", "Value": "6", "IsRequired": false]
+                            ["Condition": "LessThanEqual", "Property": "AudioChannels", "Value": "8", "IsRequired": false]
                         ]
                     ]
                 ]
@@ -407,6 +409,32 @@ public final class JellyfinService {
             throw JellyfinError.invalidURL
         }
         return (fallback, playSessionId, auth)
+    }
+
+    public struct ExternalSubtitleTrack: Identifiable, Hashable, Sendable {
+        public let id: Int
+        public let title: String
+        public let language: String?
+        public let vttURL: URL
+    }
+
+    public func externalSubtitleTracks(
+        for item: JellyfinItem,
+        overrideBaseURL: String? = nil,
+        overrideToken: String? = nil
+    ) -> [ExternalSubtitleTrack] {
+        let base = overrideBaseURL.map { NetworkRouteManager.normalize($0) } ?? normalizedBaseURL
+        let token = overrideToken ?? accessToken ?? ""
+        guard !base.isEmpty, !token.isEmpty else { return [] }
+        let sourceId = item.primaryMediaSourceId
+        return item.textSubtitleStreams.compactMap { s in
+            guard let idx = s.index else { return nil }
+            guard let url = URL(string: "\(base)/Videos/\(item.id)/\(sourceId)/Subtitles/\(idx)/0/Stream.vtt?api_key=\(token)") else {
+                return nil
+            }
+            let title = s.displayTitle ?? s.language?.uppercased() ?? "Track \(idx)"
+            return ExternalSubtitleTrack(id: idx, title: title, language: s.language, vttURL: url)
+        }
     }
 
     public func hlsStreamURL(for item: JellyfinItem, playSessionId: String = UUID().uuidString) -> URL? {

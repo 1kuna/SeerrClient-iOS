@@ -162,7 +162,13 @@ public struct JellyfinItem: Codable, Sendable, Identifiable, Hashable {
     }
 
     public var hasResumePosition: Bool {
-        resumeSeconds > 15 && resumeProgress < 0.95
+        resumeSeconds > 15 && resumeProgress < 0.96
+    }
+
+    public var textSubtitleStreams: [JellyfinMediaStream] {
+        (mediaSources?.first?.mediaStreams ?? []).filter {
+            $0.type == "Subtitle" && ($0.isTextSubtitleStream == true || ["subrip", "srt", "vtt", "webvtt", "ass", "ssa", "mov_text", "tx3g"].contains(($0.codec ?? "").lowercased()))
+        }
     }
 
     public var episodeCode: String? {
@@ -236,6 +242,7 @@ public struct JellyfinMediaSource: Codable, Sendable, Hashable {
 // MARK: - JellyfinMediaStream
 
 public struct JellyfinMediaStream: Codable, Sendable, Hashable {
+    public let index: Int?
     public let type: String?
     public let codec: String?
     public let width: Int?
@@ -245,8 +252,11 @@ public struct JellyfinMediaStream: Codable, Sendable, Hashable {
     public let channels: Int?
     public let language: String?
     public let displayTitle: String?
+    public let isExternal: Bool?
+    public let isTextSubtitleStream: Bool?
 
     enum CodingKeys: String, CodingKey {
+        case index = "Index"
         case type = "Type"
         case codec = "Codec"
         case width = "Width"
@@ -256,5 +266,7 @@ public struct JellyfinMediaStream: Codable, Sendable, Hashable {
         case channels = "Channels"
         case language = "Language"
         case displayTitle = "DisplayTitle"
+        case isExternal = "IsExternal"
+        case isTextSubtitleStream = "IsTextSubtitleStream"
     }
 }

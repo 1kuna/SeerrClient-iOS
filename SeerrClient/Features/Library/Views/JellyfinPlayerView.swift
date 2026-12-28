@@ -33,14 +33,43 @@ struct JellyfinPlayerSheet: View {
     @State private var handedOffPreserveEncoding = false
     @State private var didStop = false
     @State private var errorMessage: String?
+    @State private var fallbackSubTracks: [JellyfinService.ExternalSubtitleTrack] = []
+    @State private var selectedFallbackSubId: Int? = nil
+    @State private var parsedVTTCues: [VTTCue] = []
+    @State private var activeCaptionText: String = ""
+    @State private var captionTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
             if let player {
-                NativeVideoPlayerController(player: player)
-                    .ignoresSafeArea()
+                NativeVideoPlayerController(
+                    player: player,
+                    fallbackSubTracks: fallbackSubTracks,
+                    selectedFallbackSubId: selectedFallbackSubId,
+                    onSelectFallbackSub: { trackId in
+                        selectFallbackSubtitle(trackId)
+                    }
+                )
+                .ignoresSafeArea()
+
+                if !activeCaptionText.isEmpty {
+                    VStack {
+                        Spacer()
+                        Text(activeCaptionText)
+                            .font(.system(size: captionFontSize, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 10)
+                            .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .shadow(color: .black.opacity(0.9), radius: 6, y: 2)
+                            .padding(.horizontal, 80)
+                            .padding(.bottom, captionBottomPadding)
+                    }
+                    .allowsHitTesting(false)
+                }
             } else if let errorMessage {
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -159,6 +188,23 @@ struct JellyfinPlayerSheet: View {
                 avPlayer.play()
             }
 
+            // Check if the asset already provides native AVFoundation legible subtitles (embedded tx3g or HLS VTT).
+            // Only expose external Jellyfin VTT fallback menu if native legible tracks are absent.
+            let candidateSubs = jellyfin.externalSubtitleTracks(
+                for: item,
+                overrideBaseURL: overrideBaseURL,
+                overrideToken: overrideToken
+            )
+            if !candidateSubs.isEmpty {
+                Task { @MainActor in
+                    let nativeGroup = try? await asset.loadMediaSelectionGroup(for: .legible)
+                    let nativeOptions = (nativeGroup?.options ?? []).filter { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
+                    if nativeOptions.isEmpty {
+                        self.fallbackSubTracks = candidateSubs
+                    }
+                }
+            }
+
             guard overrideDirectHLSURL == nil, !isGuestPlayback, jellyfin.isConnected else { return }
 
             let sessionId = resolvedSessionId
@@ -250,6 +296,53 @@ struct JellyfinPlayerSheet: View {
         }
     }
 
+    private var captionFontSize: CGFloat {
+#if os(tvOS)
+        return 42
+#else
+        return 19
+#endif
+    }
+
+    private var captionBottomPadding: CGFloat {
+#if os(tvOS)
+        return 72
+#else
+        return 36
+#endif
+    }
+
+    private func selectFallbackSubtitle(_ trackId: Int?) {
+        selectedFallbackSubId = trackId
+        captionTask?.cancel()
+        captionTask = nil
+        parsedVTTCues = []
+        activeCaptionText = ""
+
+        guard let trackId, let track = fallbackSubTracks.first(where: { $0.id == trackId }) else {
+            return
+        }
+        captionTask = Task { @MainActor in
+            do {
+                let (data, _) = try await URLSession.shared.data(from: track.vttURL)
+                guard !Task.isCancelled, let raw = String(data: data, encoding: .utf8) else { return }
+                let cues = VTTCue.parse(raw)
+                self.parsedVTTCues = cues
+                while !Task.isCancelled {
+                    if let t = self.player?.currentTime().seconds, t.isFinite {
+                        let matching = cues.filter { t >= $0.start && t <= $0.end }.map(\.text).joined(separator: "\n")
+                        if self.activeCaptionText != matching {
+                            self.activeCaptionText = matching
+                        }
+                    }
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+            } catch {
+                AppLogger.warning("JellyfinPlayerSheet: failed loading VTT subtitles — \(error)")
+            }
+        }
+    }
+
     private func stopPlayback() {
         guard !didStop else { return }
         didStop = true
@@ -257,6 +350,9 @@ struct JellyfinPlayerSheet: View {
         progressTask = nil
         handoffTask?.cancel()
         handoffTask = nil
+        captionTask?.cancel()
+        captionTask = nil
+        activeCaptionText = ""
         let seconds = player?.currentTime().seconds ?? 0
         PlayNowService.shared.logTelemetry(
             jellyfin: jellyfin,
@@ -300,10 +396,63 @@ struct JellyfinPlayerSheet: View {
     }
 }
 
+// MARK: - VTTCue Parser (Fallback External Subtitles)
+
+private struct VTTCue: Sendable {
+    let start: Double
+    let end: Double
+    let text: String
+
+    static func parse(_ raw: String) -> [VTTCue] {
+        let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let blocks = normalized.components(separatedBy: "\n\n")
+        var cues: [VTTCue] = []
+        cues.reserveCapacity(blocks.count)
+        for block in blocks {
+            let lines = block.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            guard let arrowIdx = lines.firstIndex(where: { $0.contains("-->") }) else { continue }
+            let timing = lines[arrowIdx].components(separatedBy: "-->")
+            guard timing.count >= 2,
+                  let start = parseTimestamp(timing[0]),
+                  let end = parseTimestamp(timing[1].split(separator: " ").first.map(String.init) ?? timing[1]) else {
+                continue
+            }
+            let bodyLines = lines[(arrowIdx + 1)...].map { stripTags($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            guard !bodyLines.isEmpty else { continue }
+            cues.append(VTTCue(start: start, end: end, text: bodyLines.joined(separator: "\n")))
+        }
+        return cues
+    }
+
+    private static func parseTimestamp(_ raw: String) -> Double? {
+        let cleaned = raw.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        let parts = cleaned.split(separator: ":").map(String.init)
+        if parts.count == 3, let h = Double(parts[0]), let m = Double(parts[1]), let s = Double(parts[2]) {
+            return h * 3600 + m * 60 + s
+        }
+        if parts.count == 2, let m = Double(parts[0]), let s = Double(parts[1]) {
+            return m * 60 + s
+        }
+        return nil
+    }
+
+    private static func stripTags(_ text: String) -> String {
+        text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+    }
+}
+
 // MARK: - NativeVideoPlayerController
 
 private struct NativeVideoPlayerController: UIViewControllerRepresentable {
     let player: AVPlayer
+    let fallbackSubTracks: [JellyfinService.ExternalSubtitleTrack]
+    let selectedFallbackSubId: Int?
+    let onSelectFallbackSub: (Int?) -> Void
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
@@ -314,6 +463,7 @@ private struct NativeVideoPlayerController: UIViewControllerRepresentable {
         controller.entersFullScreenWhenPlaybackBegins = false
         controller.exitsFullScreenWhenPlaybackEnds = false
 #endif
+        applySubtitleMenu(to: controller)
         return controller
     }
 
@@ -321,5 +471,41 @@ private struct NativeVideoPlayerController: UIViewControllerRepresentable {
         if uiViewController.player !== player {
             uiViewController.player = player
         }
+        applySubtitleMenu(to: uiViewController)
+    }
+
+    private func applySubtitleMenu(to controller: AVPlayerViewController) {
+#if os(tvOS)
+        guard !fallbackSubTracks.isEmpty else {
+            if !controller.transportBarCustomMenuItems.isEmpty {
+                controller.transportBarCustomMenuItems = []
+            }
+            return
+        }
+        var actions: [UIAction] = [
+            UIAction(
+                title: "Off",
+                state: selectedFallbackSubId == nil ? .on : .off
+            ) { _ in
+                onSelectFallbackSub(nil)
+            }
+        ]
+        for track in fallbackSubTracks {
+            actions.append(
+                UIAction(
+                    title: track.title,
+                    state: selectedFallbackSubId == track.id ? .on : .off
+                ) { _ in
+                    onSelectFallbackSub(track.id)
+                }
+            )
+        }
+        let menu = UIMenu(
+            title: "Subtitles",
+            image: UIImage(systemName: selectedFallbackSubId != nil ? "captions.bubble.fill" : "captions.bubble"),
+            children: actions
+        )
+        controller.transportBarCustomMenuItems = [menu]
+#endif
     }
 }

@@ -249,51 +249,55 @@ private struct TVDiscoverTab: View {
     let onHandoffTakeover: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 44) {
-                if let remote = HandoffManager.shared.remoteSession {
-                    TVHandoffBanner(session: remote, onSwitch: onHandoffTakeover)
-                }
-                if !seerr.trending.isEmpty {
-                    TVSeerrShelf(title: "Trending Now", items: seerr.trending, onSelect: onSelect)
-                }
-                if !seerr.popularMovies.isEmpty {
-                    TVSeerrShelf(title: "Popular Movies", items: seerr.popularMovies, onSelect: onSelect)
-                }
-                if !seerr.popularTV.isEmpty {
-                    TVSeerrShelf(title: "Popular TV Shows", items: seerr.popularTV, onSelect: onSelect)
-                }
-                if seerr.trending.isEmpty && seerr.popularMovies.isEmpty {
-                    VStack(spacing: 18) {
-                        if let err = seerr.lastError {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.largeTitle)
-                                .foregroundStyle(.orange)
-                            Text(err)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                            HStack(spacing: 20) {
-                                if !seerr.isConnected {
-                                    Button("Sign In to Seerr") {
-                                        showSignIn = true
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                }
-                                Button("Retry") {
-                                    Task { await seerr.refreshAll() }
-                                }
-                            }
-                        } else {
-                            ProgressView()
-                            Text("Loading Discover…").foregroundStyle(.secondary)
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 36) {
+                    if let remote = HandoffManager.shared.remoteSession {
+                        TVHandoffBanner(session: remote, onSwitch: onHandoffTakeover)
+                            .padding(.horizontal, 80)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .focusSection()
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 120)
+                    if !seerr.trending.isEmpty {
+                        TVSeerrShelf(title: "Trending Now", items: seerr.trending, onSelect: onSelect)
+                    }
+                    if !seerr.popularMovies.isEmpty {
+                        TVSeerrShelf(title: "Popular Movies", items: seerr.popularMovies, onSelect: onSelect)
+                    }
+                    if !seerr.popularTV.isEmpty {
+                        TVSeerrShelf(title: "Popular TV Shows", items: seerr.popularTV, onSelect: onSelect)
+                    }
+                    if seerr.trending.isEmpty && seerr.popularMovies.isEmpty {
+                        VStack(spacing: 18) {
+                            if let err = seerr.lastError {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.largeTitle)
+                                    .foregroundStyle(.orange)
+                                Text(err)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                HStack(spacing: 20) {
+                                    if !seerr.isConnected {
+                                        Button("Sign In to Seerr") {
+                                            showSignIn = true
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                    }
+                                    Button("Retry") {
+                                        Task { await seerr.refreshAll() }
+                                    }
+                                }
+                            } else {
+                                ProgressView()
+                                Text("Loading Discover…").foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 120)
+                    }
                 }
+                .padding(.vertical, 48)
             }
-            .padding(60)
-        }
+            .scrollClipDisabled()
         .sheet(isPresented: $showSignIn) {
             TVSignInView()
         }
@@ -311,14 +315,15 @@ private struct TVSeerrShelf: View {
     let onSelect: (TVMediaItem) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.title2.bold())
+                .padding(.horizontal, 80)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 36) {
+                LazyHStack(alignment: .top, spacing: 48) {
                     ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 14) {
                             Button {
                                 onSelect(item)
                             } label: {
@@ -339,6 +344,7 @@ private struct TVSeerrShelf: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             }
                             .buttonStyle(.card)
+                            .buttonBorderShape(.roundedRectangle(radius: 18))
 
                             Text(item.displayTitle)
                                 .font(.headline)
@@ -347,9 +353,13 @@ private struct TVSeerrShelf: View {
                         }
                     }
                 }
-                .padding(.vertical, 12)
+                .padding(.horizontal, 80)
+                .padding(.vertical, 36)
             }
+            .scrollClipDisabled()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
     }
 }
 
@@ -365,9 +375,12 @@ private struct TVLibraryTab: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 44) {
+            VStack(alignment: .leading, spacing: 36) {
                 if let remote = HandoffManager.shared.remoteSession {
                     TVHandoffBanner(session: remote, onSwitch: onHandoffTakeover)
+                        .padding(.horizontal, 80)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .focusSection()
                 }
                 if !jellyfin.continueWatching.isEmpty {
                     libraryShelf(title: "Continue Watching", items: jellyfin.continueWatching, quickPlay: true)
@@ -395,8 +408,9 @@ private struct TVLibraryTab: View {
                     .padding(.top, 120)
                 }
             }
-            .padding(60)
+            .padding(.vertical, 48)
         }
+        .scrollClipDisabled()
         .task {
             while !Task.isCancelled {
                 await jellyfin.refreshLibrary()
@@ -408,14 +422,15 @@ private struct TVLibraryTab: View {
 
     @ViewBuilder
     private func watchlistShelf(items: [TVMediaItem]) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("Watchlist")
                 .font(.title2.bold())
+                .padding(.horizontal, 80)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 36) {
+                LazyHStack(alignment: .top, spacing: 48) {
                     ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 14) {
                             Button {
                                 onSelectSeerr(item)
                             } label: {
@@ -436,6 +451,7 @@ private struct TVLibraryTab: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             }
                             .buttonStyle(.card)
+                            .buttonBorderShape(.roundedRectangle(radius: 18))
 
                             Text(item.displayTitle)
                                 .font(.headline)
@@ -444,21 +460,26 @@ private struct TVLibraryTab: View {
                         }
                     }
                 }
-                .padding(.vertical, 12)
+                .padding(.horizontal, 80)
+                .padding(.vertical, 36)
             }
+            .scrollClipDisabled()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
     }
 
     @ViewBuilder
     private func libraryShelf(title: String, items: [JellyfinItem], quickPlay: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.title2.bold())
+                .padding(.horizontal, 80)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 36) {
+                LazyHStack(alignment: .top, spacing: 48) {
                     ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 14) {
                             Button {
                                 if quickPlay && !item.isSeries {
                                     onPlay(item)
@@ -490,6 +511,7 @@ private struct TVLibraryTab: View {
                                 }
                             }
                             .buttonStyle(.card)
+                            .buttonBorderShape(.roundedRectangle(radius: 18))
 
                             Text(item.seriesName ?? item.name)
                                 .font(.headline)
@@ -498,9 +520,13 @@ private struct TVLibraryTab: View {
                         }
                     }
                 }
-                .padding(.vertical, 12)
+                .padding(.horizontal, 80)
+                .padding(.vertical, 36)
             }
+            .scrollClipDisabled()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
     }
 }
 
@@ -537,6 +563,7 @@ private struct TVSearchTab: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 }
                                 .buttonStyle(.card)
+                                .buttonBorderShape(.roundedRectangle(radius: 16))
 
                                 Text(item.displayTitle)
                                     .font(.headline)
@@ -545,9 +572,10 @@ private struct TVSearchTab: View {
                             }
                         }
                     }
-                    .padding(60)
+                    .padding(80)
                 }
             }
+            .scrollClipDisabled()
             .searchable(text: $query, prompt: "Movies, TV shows…")
             .onChange(of: query) { _, newValue in
                 Task { await seerr.search(query: newValue) }
