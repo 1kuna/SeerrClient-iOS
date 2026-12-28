@@ -7,6 +7,9 @@
 
 import Foundation
 import Observation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // MARK: - PlayNowItem
 
@@ -198,6 +201,7 @@ public struct HandoffSession: Codable, Sendable, Identifiable, Equatable {
     }
 
     /// Rewrites a hot HLS stream URL from another device onto the current LAN/Funnel Jellyfin base.
+    @MainActor
     public func hotStreamURL(for jellyfin: JellyfinService) -> URL? {
         guard let raw = streamURL, !raw.isEmpty, let parsed = URL(string: raw) else { return nil }
         // Apple AVPlayer can reuse H.264 or HEVC HLS streams directly without respawning FFmpeg!
