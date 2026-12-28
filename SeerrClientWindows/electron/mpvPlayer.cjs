@@ -94,7 +94,6 @@ class EmbeddedMpvController {
     const pipePath = `\\\\.\\pipe\\kuna-mpv-${process.pid}-${Date.now()}`;
     const args = [
       `--input-ipc-server=${pipePath}`,
-      `--geometry=${bounds.width}x${bounds.height}+${bounds.x}+${bounds.y}`,
       `--title=${displayTitle} — Kuna Seerr`,
       `--force-media-title=${displayTitle}`,
       `--volume=${initialVol}`,
@@ -102,6 +101,10 @@ class EmbeddedMpvController {
     ];
     if (mainWin.isMaximized()) {
       args.push('--window-maximized=yes');
+    } else if (bounds.x >= 0 && bounds.y >= 0) {
+      args.push(`--geometry=${bounds.width}x${bounds.height}+${bounds.x}+${bounds.y}`);
+    } else {
+      args.push(`--autofit=${bounds.width}x${bounds.height}`);
     }
     if (resumeSeconds > 1) {
       args.push(`--start=${resumeSeconds.toFixed(2)}`);
