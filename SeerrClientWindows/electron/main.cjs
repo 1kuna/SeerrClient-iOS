@@ -270,7 +270,9 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) 
     DeviceProfile: {
       MaxStreamingBitrate: maxBitrate,
       DirectPlayProfiles: [
-        { Container: 'mp4,m4v,mov,webm', Type: 'Video', VideoCodec: 'h264,hevc,vp9,av1', AudioCodec: 'aac,mp3,opus,flac' },
+        // Electron's stock Chromium build does not ship with a software HEVC decoder;
+        // let Jellyfin's Intel QuickSync (QSV) hardware-transcode HEVC to H.264 HLS cleanly.
+        { Container: 'mp4,m4v,mov,webm', Type: 'Video', VideoCodec: 'h264,vp9,av1', AudioCodec: 'aac,mp3,opus,flac' },
       ],
       TranscodingProfiles: [
         {

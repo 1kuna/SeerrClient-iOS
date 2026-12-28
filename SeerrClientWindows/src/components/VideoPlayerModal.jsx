@@ -1,17 +1,52 @@
 // src/components/VideoPlayerModal.jsx
-// Native-feeling full-screen HLS player using hls.js + Jellyfin PlaybackInfo
-// with automatic resume and 10-second Jellyfin watch-progress sync.
+// Clean custom pitch-black HLS/Direct player with auto-hiding glass controls,
+// Intel QSV hardware-transcoded HEVC playback, resume, and 10s Jellyfin progress sync.
 
 import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { X, Maximize, Loader2, AlertTriangle } from 'lucide-react';
+import {
+  ArrowLeft, Play, Pause, RotateCcw, RotateCw,
+  Volume2, VolumeX, Maximize, Minimize, Loader2, AlertTriangle
+} from 'lucide-react';
+
+function fmtTime(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
 
 export default function VideoPlayerModal({ item, onClose }) {
+  const containerRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const sessionRef = useRef(null);
-  const [status, setStatus] = useState('loading');
+  const hideTimerRef = useRef(null);
+
+  const [status, setStatus] = useState('loading'); // loading | ready | error
+  const [buffering, setBuffering] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [paused, setPaused] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+
+  const bumpControls = () => {
+    setControlsVisible(true);
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = setTimeout(() => {
+      if (videoRef.current && !videoRef.current.paused) {
+        setControlsVisible(false);
+      }
+    }, 2600);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -39,17 +74,19 @@ export default function VideoPlayerModal({ item, onClose }) {
         const hasResume = resumeSeconds > 15 && (item.UserData?.PlayedPercentage || 0) < 95;
 
         const onReadyToPlay = () => {
-          setStatus('playing');
+          setStatus('ready');
           if (hasResume) {
             try { video.currentTime = resumeSeconds; } catch (_) {}
           }
           video.play().catch(() => {});
+          bumpControls();
         };
 
         if (resolved.isHLS && Hls.isSupported()) {
           const hls = new Hls({
             enableWorker: true,
             maxBufferLength: 30,
+            maxMaxBufferLength: 60,
             startPosition: hasResume ? resumeSeconds : -1,
           });
           hlsRef.current = hls;
@@ -65,6 +102,7 @@ export default function VideoPlayerModal({ item, onClose }) {
               } else {
                 setErrorMsg(`Playback error: ${data.details}`);
                 setStatus('error');
+                setBuffering(false);
               }
             }
           });
@@ -75,7 +113,6 @@ export default function VideoPlayerModal({ item, onClose }) {
 
         if (item.directHLSURL) return;
 
-        // Report playback start
         window.kunaAPI.jellyfin({
           method: 'POST',
           path: '/Sessions/Playing',
@@ -88,7 +125,6 @@ export default function VideoPlayerModal({ item, onClose }) {
           },
         }).catch(() => {});
 
-        // Sync watch progress every 10s
         progressTimer = setInterval(() => {
           if (!video || !Number.isFinite(video.currentTime) || video.currentTime <= 0) return;
           window.kunaAPI.jellyfin({
@@ -107,25 +143,40 @@ export default function VideoPlayerModal({ item, onClose }) {
         if (!cancelled) {
           setErrorMsg(err.message || 'Unable to start playback');
           setStatus('error');
+          setBuffering(false);
         }
       }
     }
 
     boot();
 
+    const onFS = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onFS);
+
     const onKeyDown = (e) => {
       const video = videoRef.current;
-      if (e.key === 'Escape') handleClose();
+      if (e.key === 'Escape') {
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        } else {
+          handleClose();
+        }
+        return;
+      }
       if (!video) return;
+      bumpControls();
       if (e.key === ' ') {
         e.preventDefault();
         video.paused ? video.play() : video.pause();
       } else if (e.key === 'ArrowRight') {
-        video.currentTime += 10;
+        video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10);
       } else if (e.key === 'ArrowLeft') {
         video.currentTime = Math.max(0, video.currentTime - 10);
       } else if (e.key.toLowerCase() === 'f') {
-        document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen?.();
+        toggleFullscreen();
+      } else if (e.key.toLowerCase() === 'm') {
+        video.muted = !video.muted;
+        setMuted(video.muted);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -133,7 +184,9 @@ export default function VideoPlayerModal({ item, onClose }) {
     return () => {
       cancelled = true;
       if (progressTimer) clearInterval(progressTimer);
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
       window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFS);
       reportStopped();
       if (hlsRef.current) {
         hlsRef.current.destroy();
@@ -145,7 +198,7 @@ export default function VideoPlayerModal({ item, onClose }) {
   function reportStopped() {
     const video = videoRef.current;
     const sess = sessionRef.current;
-    if (!sess) return;
+    if (!sess || item.directHLSURL) return;
     const secs = video && Number.isFinite(video.currentTime) ? video.currentTime : 0;
     window.kunaAPI.jellyfin({
       method: 'POST',
@@ -165,45 +218,288 @@ export default function VideoPlayerModal({ item, onClose }) {
     onClose();
   }
 
+  function togglePlay() {
+    const v = videoRef.current;
+    if (!v) return;
+    v.paused ? v.play().catch(() => {}) : v.pause();
+    bumpControls();
+  }
+
+  function skip(delta) {
+    const v = videoRef.current;
+    if (!v) return;
+    v.currentTime = Math.max(0, Math.min(v.duration || Infinity, v.currentTime + delta));
+    bumpControls();
+  }
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      containerRef.current?.requestFullscreen?.().catch(() => {});
+    }
+  }
+
+  function handleSeek(e) {
+    const v = videoRef.current;
+    if (!v || !duration) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    v.currentTime = frac * duration;
+    setCurrentTime(v.currentTime);
+    bumpControls();
+  }
+
+  const pct = duration > 0 ? (currentTime / duration) * 100 : 0;
+  const bufPct = duration > 0 ? (bufferedEnd / duration) * 100 : 0;
+  const titleText = item.SeriesName ? `${item.SeriesName} · ${item.Name}` : item.Name;
+
   return (
-    <div className="player-overlay">
-      <div className="player-topbar">
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 700 }}>{item.SeriesName ? `${item.SeriesName} · ${item.Name}` : item.Name}</div>
-          <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.65)' }}>
-            Space: Play/Pause · ←/→: ±10s · F: Fullscreen · Watch progress syncs automatically
-          </div>
-        </div>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <button
-            className="btn-secondary"
-            onClick={() => videoRef.current?.requestFullscreen?.()}
-          >
-            <Maximize size={15} /> Fullscreen
-          </button>
-          <button className="btn-secondary" onClick={handleClose}>
-            <X size={16} /> Close
-          </button>
+    <div
+      ref={containerRef}
+      onMouseMove={bumpControls}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 100,
+        background: '#000',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        cursor: controlsVisible ? 'default' : 'none',
+        userSelect: 'none',
+      }}
+    >
+      <video
+        ref={videoRef}
+        playsInline
+        onClick={togglePlay}
+        onDoubleClick={toggleFullscreen}
+        onPlay={() => { setPaused(false); setBuffering(false); }}
+        onPause={() => { setPaused(true); setControlsVisible(true); }}
+        onWaiting={() => setBuffering(true)}
+        onPlaying={() => setBuffering(false)}
+        onCanPlay={() => setBuffering(false)}
+        onTimeUpdate={(e) => {
+          const v = e.currentTarget;
+          setCurrentTime(v.currentTime || 0);
+          if (v.buffered?.length > 0) {
+            setBufferedEnd(v.buffered.end(v.buffered.length - 1));
+          }
+        }}
+        onDurationChange={(e) => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d) && d > 0) setDuration(d);
+        }}
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'contain',
+          background: '#000',
+        }}
+      />
+
+      {/* Top Gradient Overlay */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          padding: '20px 26px 42px',
+          background: 'linear-gradient(to bottom, rgba(0,0,0,0.82), transparent)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 14,
+          opacity: controlsVisible ? 1 : 0,
+          pointerEvents: controlsVisible ? 'auto' : 'none',
+          transition: 'opacity 0.22s ease',
+        }}
+      >
+        <button
+          onClick={handleClose}
+          title="Back"
+          style={{
+            width: 38,
+            height: 38,
+            borderRadius: '50%',
+            border: '1px solid rgba(255,255,255,0.16)',
+            background: 'rgba(255,255,255,0.08)',
+            backdropFilter: 'blur(14px)',
+            color: 'white',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
+        >
+          <ArrowLeft size={18} />
+        </button>
+        <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: '-0.01em', textShadow: '0 2px 10px rgba(0,0,0,0.7)' }}>
+          {titleText}
         </div>
       </div>
 
-      {status === 'loading' && (
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, zIndex: 5 }}>
-          <Loader2 size={34} className="spin" />
-          <div style={{ color: 'rgba(255,255,255,0.75)' }}>Starting stream…</div>
+      {/* Subtle Center Loading Spinner */}
+      {(status === 'loading' || buffering) && status !== 'error' && (
+        <div
+          style={{
+            position: 'absolute',
+            pointerEvents: 'none',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Loader2 size={44} color="rgba(255,255,255,0.9)" className="spin" />
         </div>
       )}
 
+      {/* Error State */}
       {status === 'error' && (
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, zIndex: 5 }}>
-          <AlertTriangle size={38} color="#f59e0b" />
-          <div style={{ fontWeight: 700, fontSize: 18 }}>Unable to Play</div>
-          <div style={{ color: 'rgba(255,255,255,0.7)', maxWidth: 460, textAlign: 'center' }}>{errorMsg}</div>
-          <button className="btn-primary" onClick={handleClose}>Close</button>
+        <div
+          className="glass-card"
+          style={{
+            position: 'absolute',
+            padding: 24,
+            maxWidth: 440,
+            textAlign: 'center',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 12,
+          }}
+        >
+          <AlertTriangle size={30} color="#f59e0b" />
+          <div style={{ fontWeight: 700 }}>Playback Error</div>
+          <div style={{ fontSize: 13, color: 'var(--muted)' }}>{errorMsg}</div>
+          <button className="btn-secondary" onClick={handleClose}>Close</button>
         </div>
       )}
 
-      <video ref={videoRef} className="player-video" controls autoPlay />
+      {/* Bottom Controls Overlay */}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: 0,
+          left: 0,
+          right: 0,
+          padding: '44px 28px 22px',
+          background: 'linear-gradient(to top, rgba(0,0,0,0.88), transparent)',
+          opacity: controlsVisible ? 1 : 0,
+          pointerEvents: controlsVisible ? 'auto' : 'none',
+          transition: 'opacity 0.22s ease',
+        }}
+      >
+        {/* Interactive Scrub Bar */}
+        <div
+          onClick={handleSeek}
+          style={{
+            height: 16,
+            display: 'flex',
+            alignItems: 'center',
+            cursor: 'pointer',
+            marginBottom: 10,
+          }}
+        >
+          <div
+            style={{
+              position: 'relative',
+              width: '100%',
+              height: 4,
+              borderRadius: 999,
+              background: 'rgba(255,255,255,0.22)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: `${Math.min(100, bufPct)}%`,
+                background: 'rgba(255,255,255,0.32)',
+              }}
+            />
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: `${Math.min(100, pct)}%`,
+                background: 'linear-gradient(90deg, #3b82f6, #60a5fa)',
+                borderRadius: 999,
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Control Row */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <button onClick={togglePlay} style={ctrlBtnStyle} title={paused ? 'Play' : 'Pause'}>
+              {paused ? <Play size={20} fill="white" /> : <Pause size={20} fill="white" />}
+            </button>
+            <button onClick={() => skip(-10)} style={ctrlBtnStyle} title="Back 10s">
+              <RotateCcw size={18} />
+            </button>
+            <button onClick={() => skip(10)} style={ctrlBtnStyle} title="Forward 10s">
+              <RotateCw size={18} />
+            </button>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 4 }}>
+              <button
+                onClick={() => {
+                  const v = videoRef.current;
+                  if (!v) return;
+                  v.muted = !v.muted;
+                  setMuted(v.muted);
+                }}
+                style={ctrlBtnStyle}
+                title={muted ? 'Unmute' : 'Mute'}
+              >
+                {muted || volume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
+              </button>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={muted ? 0 : volume}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  setVolume(val);
+                  setMuted(val === 0);
+                  if (videoRef.current) {
+                    videoRef.current.volume = val;
+                    videoRef.current.muted = val === 0;
+                  }
+                }}
+                style={{ width: 78, accentColor: '#60a5fa', cursor: 'pointer' }}
+              />
+            </div>
+
+            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.82)', fontVariantNumeric: 'tabular-nums', marginLeft: 6 }}>
+              {fmtTime(currentTime)} <span style={{ color: 'rgba(255,255,255,0.45)' }}>/ {fmtTime(duration)}</span>
+            </div>
+          </div>
+
+          <button onClick={toggleFullscreen} style={ctrlBtnStyle} title="Fullscreen">
+            {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
+
+const ctrlBtnStyle = {
+  width: 36,
+  height: 36,
+  borderRadius: '50%',
+  border: 'none',
+  background: 'transparent',
+  color: 'white',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  cursor: 'pointer',
+};
