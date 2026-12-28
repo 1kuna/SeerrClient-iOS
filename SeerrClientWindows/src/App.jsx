@@ -248,18 +248,24 @@ export default function App() {
               posterPath: det.posterPath,
               releaseDate: det.releaseDate || det.firstAirDate,
               noDigitalRelease,
-              isStuck: ageSec >= 45,
+              isStuck: noDigitalRelease ? ageSec >= 30 : ageSec >= 120,
+              hydrated: true,
               createdAt: r.createdAt,
             };
           } catch (_) {
-            return { id: r.id, tmdbId, mediaType: kind, title: `Request #${r.id}`, isStuck: ageSec >= 45, createdAt: r.createdAt };
+            return { id: r.id, tmdbId, mediaType: kind, title: `Request #${r.id}`, isStuck: false, hydrated: false, createdAt: r.createdAt };
           }
         })
       );
-      // Also skip any request whose title matches a completed (100%) torrent in qBittorrent
-      const finishedTorrentNames = torrents
-        .filter((t) => (t.progress ?? 0) >= 0.999 || /UP$/i.test(t.state || ''))
-        .map((t) => (t.name || '').toLowerCase());
+      // Also skip any request whose title matches a completed (100%) torrent in qBittorrent or PlayNow
+      const finishedTorrentNames = [
+        ...torrents
+          .filter((t) => (t.progress ?? 0) >= 0.999 || /UP$/i.test(t.state || ''))
+          .map((t) => (t.name || '').toLowerCase()),
+        ...pnItems
+          .filter((p) => (p.progress ?? 0) >= 0.999 || /UP$/i.test(p.state || ''))
+          .map((p) => (p.name || '').toLowerCase()),
+      ];
 
       const trulyQueued = hydratedQueued.filter((q) => {
         const normTitle = (q.title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -270,7 +276,7 @@ export default function App() {
       setQueuedRequests(trulyQueued);
 
       for (const q of trulyQueued) {
-        if (q.isStuck && !notifiedStuckRef.current.has(q.id)) {
+        if (q.isStuck && q.hydrated && !notifiedStuckRef.current.has(q.id)) {
           notifiedStuckRef.current.add(q.id);
           const reason = q.noDigitalRelease
             ? `${q.title} is still in theaters (no digital release yet — theater recordings are blocked).`
