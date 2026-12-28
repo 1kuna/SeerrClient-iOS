@@ -35,6 +35,15 @@ If you love self-hosted media, this was made for you.
 
 ---
 
+## This fork
+
+This fork adds an Apple TV app (`SeerrClientTV`) and a Windows app (`SeerrClientWindows`) to the iPhone and iPad app in `SeerrClient`.
+
+- **iPhone, iPad and Apple TV:** open `SeerrClient.xcodeproj` in Xcode and choose the app's scheme.
+- **Windows:** in `SeerrClientWindows`, run `npm install`, then `npm run dist:win`.
+
+---
+
 ## Getting Started
 
 See [seerrclient.dev/docs/getting-started](https://seerrclient.dev/docs/getting-started/) for installation, server setup, and sign-in guides.
