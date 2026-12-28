@@ -33,7 +33,10 @@ export default function VideoPlayerModal({ item, onClose }) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
-  const [volume, setVolume] = useState(1);
+  const [volume, setVolume] = useState(() => {
+    const saved = parseFloat(localStorage.getItem('kuna_player_volume'));
+    return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 0.25;
+  });
   const [muted, setMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -71,6 +74,7 @@ export default function VideoPlayerModal({ item, onClose }) {
 
         const video = videoRef.current;
         if (!video) return;
+        video.volume = volume;
 
         const resumeSeconds = (item.UserData?.PlaybackPositionTicks || 0) / 10_000_000;
         const hasResume = resumeSeconds > 15 && (item.UserData?.PlayedPercentage || 0) < 95;
@@ -483,6 +487,7 @@ export default function VideoPlayerModal({ item, onClose }) {
                   const val = parseFloat(e.target.value);
                   setVolume(val);
                   setMuted(val === 0);
+                  try { localStorage.setItem('kuna_player_volume', String(val)); } catch (_) {}
                   if (videoRef.current) {
                     videoRef.current.volume = val;
                     videoRef.current.muted = val === 0;
