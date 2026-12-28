@@ -367,7 +367,7 @@ export default function VideoPlayerModal({ item, onClose }) {
           opacity: controlsVisible || status !== 'ready' || paused ? 1 : 0,
           pointerEvents: controlsVisible || status !== 'ready' || paused ? 'auto' : 'none',
           transition: 'opacity 0.22s ease',
-          WebkitAppRegion: 'no-drag',
+          WebkitAppRegion: 'drag',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
