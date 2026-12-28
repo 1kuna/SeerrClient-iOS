@@ -59,6 +59,7 @@ export default function App() {
   const [libShows, setLibShows] = useState([]);
   const [libFilter, setLibFilter] = useState('all');
   const [activeDownloads, setActiveDownloads] = useState([]);
+  const [queuedRequests, setQueuedRequests] = useState([]);
   const [watchlist, setWatchlist] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
@@ -173,8 +174,13 @@ export default function App() {
       const pnItems = pnRes?.items || [];
       const seen = new Set();
       const items = [];
+      const queued = [];
       for (const r of reqs.results || []) {
         const dls = [...(r.media?.downloadStatus || []), ...(r.media?.downloadStatus4k || [])];
+        if (dls.length === 0 && r.status === 2 && (r.media?.status === 2 || r.media?.status === 3)) {
+          queued.push(r);
+          continue;
+        }
         for (const d of dls) {
           const key = `${d.externalId || 0}-${d.title || ''}`;
           if (seen.has(key)) continue;
@@ -199,6 +205,27 @@ export default function App() {
         }
       }
       setActiveDownloads(items);
+      const hydratedQueued = await Promise.all(
+        queued.map(async (r) => {
+          const kind = r.type === 'tv' ? 'tv' : 'movie';
+          const tmdbId = r.media?.tmdbId;
+          try {
+            const det = await window.kunaAPI.seerr({ path: `/api/v1/${kind}/${tmdbId}` });
+            return {
+              id: r.id,
+              tmdbId,
+              mediaType: kind,
+              title: det.title || det.name || `Request #${r.id}`,
+              posterPath: det.posterPath,
+              status: det.status,
+              createdAt: r.createdAt,
+            };
+          } catch (_) {
+            return { id: r.id, tmdbId, mediaType: kind, title: `Request #${r.id}`, createdAt: r.createdAt };
+          }
+        })
+      );
+      setQueuedRequests(hydratedQueued);
     } catch (_) {}
   }, []);
 
@@ -351,7 +378,9 @@ export default function App() {
                 onClick={() => { setTab('downloads'); refreshDownloads(); }}
               >
                 <ArrowDownCircle size={16} />
-                {activeDownloads.length > 0 && <span className="icon-badge">{activeDownloads.length}</span>}
+                {(activeDownloads.length + queuedRequests.length) > 0 && (
+                  <span className="icon-badge">{activeDownloads.length + queuedRequests.length}</span>
+                )}
               </button>
               <button
                 className={`icon-nav-btn ${tab === 'settings' ? 'active' : ''}`}
@@ -552,17 +581,19 @@ export default function App() {
 
             {tab === 'downloads' && (
               <>
-                {activeDownloads.length === 0 ? (
+                {activeDownloads.length === 0 && queuedRequests.length === 0 ? (
                   <div style={{ fontSize: 14, color: 'var(--muted)', paddingTop: 12 }}>No active downloads</div>
                 ) : (
                   <>
-                    <div className="section-header">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div className="section-title">Active Queue</div>
-                        <span className="route-pill"><span className="live-dot" /> Live</span>
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {activeDownloads.length > 0 && (
+                      <>
+                        <div className="section-header">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <div className="section-title">Active Queue</div>
+                            <span className="route-pill"><span className="live-dot" /> Live</span>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 28 }}>
                     {activeDownloads.map((dl) => {
                       const pn = dl.playNow;
                       const threshPct = pn && pn.readyThreshold < 0.96 ? Math.round(pn.readyThreshold * 100) : null;
@@ -622,7 +653,46 @@ export default function App() {
                         </div>
                       </div>
                     );})}
-                    </div>
+                        </div>
+                      </>
+                    )}
+
+                    {queuedRequests.length > 0 && (
+                      <>
+                        <div className="section-header">
+                          <div className="section-title">Searching & Queued</div>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          {queuedRequests.map((q) => (
+                            <div key={q.id} className="glass-card" style={{ padding: 14, display: 'flex', alignItems: 'center', gap: 14 }}>
+                              {q.posterPath && (
+                                <img
+                                  src={`https://image.tmdb.org/t/p/w154${q.posterPath}`}
+                                  alt={q.title}
+                                  style={{ width: 42, height: 63, borderRadius: 8, objectFit: 'cover' }}
+                                />
+                              )}
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ fontWeight: 700, fontSize: 14 }}>{q.title}</div>
+                                <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 3 }}>
+                                  Searching indexers · Waiting for a clean release (CAM/TS blocked)
+                                </div>
+                              </div>
+                              <button
+                                className="btn-secondary"
+                                style={{ padding: '6px 12px', fontSize: 12, color: '#f87171', borderColor: 'rgba(248,113,113,0.35)' }}
+                                onClick={async () => {
+                                  await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
+                                  refreshDownloads();
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
               </>
