@@ -5,8 +5,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
-  ArrowLeft, X, Play, Pause, RotateCcw, RotateCw,
-  Volume2, VolumeX, Maximize, Minimize, Loader2, AlertTriangle, Subtitles
+  ArrowLeft, X, Minus, Square, Play, Pause, RotateCcw, RotateCw,
+  Volume2, VolumeX, Maximize, Minimize, Loader2, AlertTriangle, Subtitles, PictureInPicture2
 } from 'lucide-react';
 
 function fmtTime(sec) {
@@ -285,6 +285,17 @@ export default function VideoPlayerModal({ item, onClose }) {
     }
   }
 
+  function togglePiP() {
+    const v = videoRef.current;
+    if (!v) return;
+    if (document.pictureInPictureElement) {
+      document.exitPictureInPicture().catch(() => {});
+    } else if (document.pictureInPictureEnabled) {
+      v.requestPictureInPicture().catch(() => {});
+    }
+    bumpControls();
+  }
+
   function handleSeek(e) {
     const v = videoRef.current;
     if (!v || !duration) return;
@@ -395,26 +406,33 @@ export default function VideoPlayerModal({ item, onClose }) {
             {titleText}
           </div>
         </div>
-        <button
-          onClick={handleClose}
-          title="Close Player (Esc)"
-          style={{
-            width: 38,
-            height: 38,
-            borderRadius: '50%',
-            border: '1px solid rgba(255,255,255,0.18)',
-            background: 'rgba(255,255,255,0.1)',
-            backdropFilter: 'blur(14px)',
-            color: 'white',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            WebkitAppRegion: 'no-drag',
-          }}
-        >
-          <X size={18} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, WebkitAppRegion: 'no-drag' }}>
+          {!isFullscreen && (
+            <>
+              <button
+                onClick={() => window.kunaAPI.win.minimize()}
+                title="Minimize Window"
+                style={topIconBtnStyle}
+              >
+                <Minus size={16} />
+              </button>
+              <button
+                onClick={() => window.kunaAPI.win.maximize()}
+                title="Maximize / Restore Window"
+                style={topIconBtnStyle}
+              >
+                <Square size={13} />
+              </button>
+            </>
+          )}
+          <button
+            onClick={handleClose}
+            title="Close Player (Esc)"
+            style={topIconBtnStyle}
+          >
+            <X size={18} />
+          </button>
+        </div>
       </div>
 
       {/* Subtle Center Loading Spinner */}
@@ -608,6 +626,11 @@ export default function VideoPlayerModal({ item, onClose }) {
                 )}
               </>
             )}
+            {document.pictureInPictureEnabled && (
+              <button onClick={togglePiP} style={ctrlBtnStyle} title="Picture-in-Picture">
+                <PictureInPicture2 size={18} />
+              </button>
+            )}
             <button onClick={toggleFullscreen} style={ctrlBtnStyle} title="Fullscreen">
               {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
             </button>
@@ -617,6 +640,21 @@ export default function VideoPlayerModal({ item, onClose }) {
     </div>
   );
 }
+
+const topIconBtnStyle = {
+  width: 38,
+  height: 38,
+  borderRadius: '50%',
+  border: '1px solid rgba(255,255,255,0.18)',
+  background: 'rgba(255,255,255,0.1)',
+  backdropFilter: 'blur(14px)',
+  color: 'white',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  cursor: 'pointer',
+  WebkitAppRegion: 'no-drag',
+};
 
 const ctrlBtnStyle = {
   width: 36,
