@@ -130,15 +130,9 @@ function createWindow() {
   if (!mpvController) {
     mpvController = new EmbeddedMpvController({
       getMainWindow: () => mainWindow,
-      getOverlayURL: () => {
-        if (process.env.VITE_DEV_SERVER_URL) {
-          return `${process.env.VITE_DEV_SERVER_URL}?overlay=1`;
-        }
-        return `${pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).href}?overlay=1`;
-      },
-      preloadPath: path.join(__dirname, 'preload.cjs'),
       getActiveJellyfinBase: () => activeJellyfinBase(),
       getState: () => state,
+      saveState: (patch) => saveState(patch),
       jellyfinRequest: async ({ method = 'GET', path: reqPath, body }) => {
         const base = activeJellyfinBase();
         const url = `${base}${reqPath.startsWith('/') ? '' : '/'}${reqPath}`;
