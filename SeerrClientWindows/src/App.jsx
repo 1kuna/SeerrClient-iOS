@@ -192,15 +192,16 @@ export default function App() {
             || pnItems.find((p) => p.size && d.size && Math.abs(p.size - d.size) / d.size < 0.02);
           const size = pnMatch?.size || qMatch?.size || d.size || 0;
           const progress = pnMatch?.progress ?? qMatch?.progress ?? (size > 0 ? Math.max(0, (size - (d.sizeLeft ?? size)) / size) : 0);
+          const isSeedingOrDone = progress >= 0.999 || /UP$/i.test(qMatch?.state || pnMatch?.state || '');
           items.push({
             id: key,
             title: d.title || 'Downloading…',
             progress,
             size,
             downloaded: size * progress,
-            speed: pnMatch?.dlspeed || qMatch?.dlspeed || null,
-            eta: pnMatch?.eta || qMatch?.eta || null,
-            timeLeft: d.timeLeft,
+            speed: isSeedingOrDone ? null : (pnMatch?.dlspeed || qMatch?.dlspeed || null),
+            eta: isSeedingOrDone ? null : (pnMatch?.eta || qMatch?.eta || null),
+            timeLeft: isSeedingOrDone ? 'Importing to Library…' : d.timeLeft,
             seeders: pnMatch?.seeders ?? qMatch?.num_seeds ?? null,
             playNow: pnMatch || null,
           });
