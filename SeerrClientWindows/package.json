@@ -32,13 +32,6 @@
       "dist/**/*",
       "electron/**/*"
     ],
-    "extraResources": [
-      {
-        "from": "resources/mpv",
-        "to": "mpv",
-        "filter": ["**/*"]
-      }
-    ],
     "win": {
       "target": [
         {

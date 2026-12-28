@@ -72,16 +72,15 @@ export default function App() {
   // Modals
   const [selectedSeerrItem, setSelectedSeerrItem] = useState(null);
   const [playingItem, setPlayingItem] = useState(null);
-  const [mpvActive, setMpvActive] = useState(false);
-  const mpvAvailableRef = useRef(false);
   const [selectedSeries, setSelectedSeries] = useState(null);
   const [seriesEpisodes, setSeriesEpisodes] = useState([]);
   const [handoffRemote, setHandoffRemote] = useState(null);
-  const prewarmedRef = useRef({ itemId: null, resolved: null });
+  const [handoffWarmURL, setHandoffWarmURL] = useState(null);
+  const prewarmMapRef = useRef(new Map());
+  const hoverTimerRef = useRef(null);
 
-  // Load persisted config & check embedded mpv availability on launch
+  // Load persisted config on launch
   useEffect(() => {
-    window.kunaAPI.mpv?.isAvailable?.().then((ok) => { mpvAvailableRef.current = !!ok; }).catch(() => {});
     window.kunaAPI.state.get().then((s) => {
       setCfg(s);
       setLoginForm((prev) => ({
@@ -97,6 +96,27 @@ export default function App() {
       }
     });
   }, []);
+
+  const prewarmItem = useCallback((item) => {
+    if (!item?.Id || item.Type === 'Series') return;
+    const cached = prewarmMapRef.current.get(item.Id);
+    if (cached && Date.now() - cached.ts < 90000) return;
+    const mediaSourceId = item.MediaSources?.[0]?.Id || item.Id;
+    prewarmMapRef.current.set(item.Id, { resolved: null, ts: Date.now() });
+    window.kunaAPI.resolvePlayback({ itemId: item.Id, mediaSourceId })
+      .then((resolved) => {
+        prewarmMapRef.current.set(item.Id, { resolved, ts: Date.now() });
+        if (resolved && !resolved.isHLS && resolved.streamURL) {
+          window.kunaAPI.prefetchHeader?.(resolved.streamURL).catch(() => {});
+        }
+      })
+      .catch(() => { prewarmMapRef.current.delete(item.Id); });
+  }, []);
+
+  const scheduleHoverPrewarm = useCallback((item) => {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = setTimeout(() => prewarmItem(item), 160);
+  }, [prewarmItem]);
 
   const refreshLibrary = useCallback(async (userIdOverride) => {
     const uid = userIdOverride || cfg?.jellyfinUserId;
@@ -114,15 +134,11 @@ export default function App() {
     setLibMovies(movies);
     setLibShows(shows);
     libraryLoadedRef.current = true;
-  }, [cfg?.jellyfinUserId]);
-
-  useEffect(() => {
-    const unsub = window.kunaAPI.mpv?.onClosed?.(() => {
-      setMpvActive(false);
-      if (cfg?.jellyfinUserId) refreshLibrary(cfg.jellyfinUserId);
-    });
-    return () => unsub?.();
-  }, [cfg?.jellyfinUserId, refreshLibrary]);
+    // Silently pre-warm top Continue Watching item so clicking it opens near-instantly
+    if (cw.Items?.[0]?.Id) {
+      prewarmItem(cw.Items[0]);
+    }
+  }, [cfg?.jellyfinUserId, prewarmItem]);
 
   const refreshDiscover = useCallback(async () => {
     const [tr, mv, tv] = await Promise.all([
@@ -360,10 +376,11 @@ export default function App() {
     };
   }, [signedIn, cfg?.jellyfinUserId, refreshLibrary, refreshDiscover, refreshDownloads, refreshWatchlist]);
 
-  // Live Handoff polling (2.5s when idle) + silent background PlaybackInfo pre-warm
+  // Live Handoff polling (2.5s when idle) + silent Direct Play pre-warm for <250ms Switch Here
   useEffect(() => {
-    if (!signedIn || playingItem || mpvActive) {
+    if (!signedIn || playingItem) {
       setHandoffRemote(null);
+      setHandoffWarmURL(null);
       return;
     }
     let alive = true;
@@ -373,23 +390,34 @@ export default function App() {
         if (!alive) return;
         const active = res?.active || null;
         setHandoffRemote(active);
-        if (!mpvAvailableRef.current && active?.itemId && prewarmedRef.current.itemId !== active.itemId) {
-          prewarmedRef.current = { itemId: active.itemId, resolved: null };
+        if (!active?.itemId) {
+          setHandoffWarmURL(null);
+          return;
+        }
+        const existing = prewarmMapRef.current.get(active.itemId);
+        if (!existing || Date.now() - existing.ts > 90000) {
+          prewarmMapRef.current.set(active.itemId, { resolved: null, ts: Date.now() });
           window.kunaAPI.resolvePlayback({
             itemId: active.itemId,
             mediaSourceId: active.mediaSourceId || active.itemId,
           }).then((resolved) => {
-            if (prewarmedRef.current.itemId === active.itemId) {
-              prewarmedRef.current.resolved = resolved;
+            if (!alive) return;
+            prewarmMapRef.current.set(active.itemId, { resolved, ts: Date.now() });
+            if (resolved && !resolved.isHLS && resolved.streamURL) {
+              const pos = Math.max(0, Math.floor(active.positionSeconds || 0));
+              setHandoffWarmURL(`${resolved.streamURL}#t=${pos}`);
             }
           }).catch(() => {});
+        } else if (existing.resolved && !existing.resolved.isHLS && existing.resolved.streamURL && !handoffWarmURL) {
+          const pos = Math.max(0, Math.floor(active.positionSeconds || 0));
+          setHandoffWarmURL(`${existing.resolved.streamURL}#t=${pos}`);
         }
       } catch (_) {}
     };
     poll();
     const t = setInterval(poll, 2500);
     return () => { alive = false; clearInterval(t); };
-  }, [signedIn, playingItem, mpvActive]);
+  }, [signedIn, playingItem]);
 
   // Search debounce
   useEffect(() => {
@@ -447,37 +475,10 @@ export default function App() {
     return `${cfg.activeJellyfinURL}/Items/${id}/Images/Backdrop?maxWidth=${width}&quality=85`;
   }
 
-  async function startPlayback(item) {
-    if (mpvAvailableRef.current && window.kunaAPI.mpv?.play) {
-      const explicitResume = typeof item.handoffResumeSeconds === 'number' && item.handoffResumeSeconds > 1 ? item.handoffResumeSeconds : null;
-      const ticksResume = (item.UserData?.PlaybackPositionTicks || 0) / 10_000_000;
-      const resumeSeconds = explicitResume ?? ((ticksResume > 15 && (item.UserData?.PlayedPercentage || 0) < 97) ? ticksResume : 0);
-      const durationSeconds = (item.RunTimeTicks || 0) / 10_000_000;
-      const savedVol = parseFloat(localStorage.getItem('kuna_player_volume'));
-      const volume = Number.isFinite(savedVol) && savedVol >= 0 && savedVol <= 1 ? Math.round(savedVol * 100) : 25;
-      const mediaSourceId = item.MediaSources?.[0]?.Id || item.Id;
-      const externalSubs = (item.MediaSources?.[0]?.MediaStreams || [])
-        .filter((s) => s.Type === 'Subtitle' && s.IsExternal && cfg?.activeJellyfinURL)
-        .map((s) => `${cfg.activeJellyfinURL}/Videos/${item.Id}/${mediaSourceId}/Subtitles/${s.Index}/0/Stream.srt`);
-      try {
-        setMpvActive(true);
-        await window.kunaAPI.mpv.play({
-          itemId: item.Id,
-          mediaSourceId,
-          title: item.Name,
-          seriesName: item.SeriesName || null,
-          resumeSeconds,
-          durationSeconds,
-          volume,
-          directHLSURL: item.directHLSURL || null,
-          externalSubs,
-        });
-        return;
-      } catch (_) {
-        setMpvActive(false);
-      }
-    }
-    setPlayingItem(item);
+  function startPlayback(item) {
+    const cached = item?.Id ? prewarmMapRef.current.get(item.Id) : null;
+    const pre = item.prewarmedPlayback || (cached && Date.now() - cached.ts < 90000 ? cached.resolved : null);
+    setPlayingItem(pre ? { ...item, prewarmedPlayback: pre } : item);
   }
 
   function findJellyfinMatch(seerrItem) {
@@ -631,7 +632,7 @@ export default function App() {
                       {continueWatching.map((item) => {
                         const pct = item.UserData?.PlayedPercentage || 0;
                         return (
-                          <div key={item.Id} className="cw-card" onClick={() => startPlayback(item)}>
+                          <div key={item.Id} className="cw-card" onMouseEnter={() => scheduleHoverPrewarm(item)} onClick={() => startPlayback(item)}>
                             <div className="cw-thumb">
                               <img src={jellyfinBackdrop(item.SeriesId || item.Id)} alt={item.Name} onError={(e) => { e.currentTarget.src = jellyfinPoster(item.Id); }} />
                               <div style={{ position: 'absolute', bottom: 8, left: 10, right: 10 }}>
@@ -668,7 +669,7 @@ export default function App() {
                     const is4K = (video?.Width || 0) >= 3800;
                     const isHDR = (video?.VideoRange || '').toLowerCase().includes('hdr');
                     return (
-                      <div key={item.Id} className="poster-card" onClick={() => item.Type === 'Series' ? openSeries(item) : startPlayback(item)}>
+                      <div key={item.Id} className="poster-card" onMouseEnter={() => item.Type !== 'Series' && scheduleHoverPrewarm(item)} onClick={() => item.Type === 'Series' ? openSeries(item) : startPlayback(item)}>
                         <div className="poster-frame">
                           <img src={jellyfinPoster(item.Id)} alt={item.Name} />
                           <div className="poster-badges">
@@ -1065,8 +1066,20 @@ export default function App() {
         </div>
       )}
 
+      {/* Silent pre-buffered Direct Play video while Handoff pill is visible for instant Switch Here */}
+      {signedIn && !playingItem && handoffWarmURL && (
+        <video
+          key={handoffWarmURL}
+          src={handoffWarmURL}
+          preload="auto"
+          muted
+          playsInline
+          style={{ position: 'fixed', width: 1, height: 1, opacity: 0, pointerEvents: 'none', left: -9999 }}
+        />
+      )}
+
       {/* Floating Cross-Device Handoff Pill */}
-      {signedIn && !playingItem && !mpvActive && handoffRemote && (
+      {signedIn && !playingItem && handoffRemote && (
         <div
           className="glass-card"
           style={{
@@ -1111,8 +1124,10 @@ export default function App() {
               const res = await window.kunaAPI.handoff.takeover({ reuseStream: false });
               const sess = res?.session || handoffRemote;
               const libMatch = [...libraryRef.current.movies, ...libraryRef.current.shows].find((m) => m.Id === sess.itemId);
-              const pre = prewarmedRef.current.itemId === sess.itemId ? prewarmedRef.current.resolved : null;
+              const cached = prewarmMapRef.current.get(sess.itemId);
+              const pre = cached && Date.now() - cached.ts < 90000 ? cached.resolved : null;
               setHandoffRemote(null);
+              setHandoffWarmURL(null);
               startPlayback({
                 ...(libMatch || {}),
                 Id: sess.itemId,

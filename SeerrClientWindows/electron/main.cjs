@@ -6,8 +6,10 @@
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { pathToFileURL } = require('url');
-const { EmbeddedMpvController } = require('./mpvPlayer.cjs');
+
+// Enable hardware 4K 10-bit HEVC (hvc1) + AV1 + H.264 Direct Play inside Chromium <video>
+app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
 
 const STORE_PATH = path.join(app.getPath('userData'), 'kuna-seerr-state.json');
 
@@ -33,7 +35,6 @@ const DEFAULT_STATE = {
 let state = loadState();
 let activeRoute = 'lan'; // 'lan' | 'remote'
 let mainWindow = null;
-let mpvController = null;
 
 function loadState() {
   try {
@@ -126,43 +127,6 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
-
-  if (!mpvController) {
-    mpvController = new EmbeddedMpvController({
-      getMainWindow: () => mainWindow,
-      getActiveJellyfinBase: () => activeJellyfinBase(),
-      getState: () => state,
-      saveState: (patch) => saveState(patch),
-      jellyfinRequest: async ({ method = 'GET', path: reqPath, body }) => {
-        const base = activeJellyfinBase();
-        const url = `${base}${reqPath.startsWith('/') ? '' : '/'}${reqPath}`;
-        const headers = { Authorization: jellyfinAuthHeader(state.jellyfinToken) };
-        if (body !== undefined) headers['Content-Type'] = 'application/json';
-        const res = await fetch(url, {
-          method,
-          headers,
-          body: body !== undefined ? JSON.stringify(body) : undefined,
-        });
-        const text = await res.text();
-        return text ? JSON.parse(text) : {};
-      },
-      handoffRequest: async (kind, payload) => {
-        if (!state.jellyfinToken) return { ok: false, shouldPause: false };
-        const base = activePlayNowBase();
-        const r = await fetch(`${base}/api/handoff/${kind}?api_key=${encodeURIComponent(state.jellyfinToken)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...payload,
-            deviceId: state.deviceId,
-            deviceName: 'Windows PC',
-            platform: 'windows',
-          }),
-        });
-        return r.ok ? await r.json() : { ok: false, shouldPause: false };
-      },
-    });
-  }
 }
 
 app.whenReady().then(async () => {
@@ -296,11 +260,19 @@ ipcMain.handle('jellyfin:request', async (_, { method = 'GET', path: reqPath, bo
   return text ? JSON.parse(text) : {};
 });
 
-// Jellyfin PlaybackInfo -> Direct Play (H.264/VP9/AV1 MP4) or 0.12s QSV H.264 HLS (no subtitle burn-in)
-ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) => {
+// Jellyfin PlaybackInfo -> Hardware Direct Play (4K HEVC/AV1/H.264 MP4) with instant QSV H.264 HLS fallback
+ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId, forceTranscode = false }) => {
   const base = activeJellyfinBase();
   const isRemote = activeRoute === 'remote';
   const maxBitrate = isRemote ? 35000000 : 120000000;
+
+  const directPlayProfiles = forceTranscode
+    ? []
+    : [
+        // Electron 35 + PlatformHEVCDecoderSupport decodes 4K 10-bit HEVC (hvc1), AV1, VP9, and H.264
+        // directly on GPU inside <video> with 0% NAS CPU and instant byte-range seeking.
+        { Container: 'mp4,m4v,mov,webm', Type: 'Video', VideoCodec: 'hevc,h264,vp9,av1', AudioCodec: 'aac,mp3,opus,flac' },
+      ];
 
   const body = {
     UserId: state.jellyfinUserId,
@@ -311,11 +283,7 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) 
     SubtitleStreamIndex: -1,
     DeviceProfile: {
       MaxStreamingBitrate: maxBitrate,
-      DirectPlayProfiles: [
-        // Only advertise codecs Electron's Chromium reliably decodes natively;
-        // 4K HEVC/MKV uses Jellyfin's Intel QuickSync H.264 HLS (~0.12s first segment).
-        { Container: 'mp4,m4v,mov,webm', Type: 'Video', VideoCodec: 'h264,vp9,av1', AudioCodec: 'aac,mp3,opus,flac' },
-      ],
+      DirectPlayProfiles: directPlayProfiles,
       TranscodingProfiles: [
         {
           Container: 'mp4',
@@ -346,7 +314,7 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) 
         {
           Type: 'VideoAudio',
           Codec: 'aac',
-          Conditions: [{ Condition: 'LessThanEqual', Property: 'AudioChannels', Value: '6', IsRequired: false }],
+          Conditions: [{ Condition: 'LessThanEqual', Property: 'AudioChannels', Value: '8', IsRequired: false }],
         },
       ],
     },
@@ -366,6 +334,39 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) 
   const sources = data.MediaSources || [];
   const src = sources.find((s) => s.Id === mediaSourceId) || sources[0];
 
+  // Safety check: if Direct Play is offered on a container whose primary audio track is non-Chromium
+  // (e.g. EAC3/AC3/DTS without an AAC first track), fall back to HLS so the user never gets silence or commentary.
+  const audioStreams = (src?.MediaStreams || []).filter((s) => s.Type === 'Audio');
+  const firstAudioCodec = (audioStreams[0]?.Codec || '').toLowerCase();
+  const primaryAudioOk = !firstAudioCodec || ['aac', 'mp3', 'opus', 'flac', 'vorbis'].includes(firstAudioCodec);
+
+  if (!forceTranscode && src?.SupportsDirectPlay && !src?.TranscodingUrl && !primaryAudioOk) {
+    // Re-request as QSV HLS (or audio-remux HLS) cleanly
+    body.DeviceProfile.DirectPlayProfiles = [];
+    const fbRes = await fetch(`${base}/Items/${itemId}/PlaybackInfo`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: jellyfinAuthHeader(state.jellyfinToken),
+      },
+      body: JSON.stringify(body),
+    });
+    if (fbRes.ok) {
+      const fbData = await fbRes.json();
+      const fbSrc = (fbData.MediaSources || []).find((s) => s.Id === mediaSourceId) || fbData.MediaSources?.[0];
+      if (fbSrc?.TranscodingUrl) {
+        const fbUrl = fbSrc.TranscodingUrl.startsWith('http') ? fbSrc.TranscodingUrl : `${base}${fbSrc.TranscodingUrl}`;
+        return {
+          streamURL: fbUrl,
+          isHLS: true,
+          playSessionId: fbData.PlaySessionId || playSessionId,
+          mediaSourceId: fbSrc.Id || mediaSourceId || itemId,
+          deviceId: state.deviceId,
+        };
+      }
+    }
+  }
+
   let streamURL = '';
   let isHLS = true;
   if (src?.TranscodingUrl) {
@@ -374,10 +375,28 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) 
     streamURL = `${base}/Videos/${itemId}/stream?Static=true&MediaSourceId=${src.Id}&ApiKey=${state.jellyfinToken}`;
     isHLS = false;
   } else {
-    streamURL = `${base}/videos/${itemId}/master.m3u8?MediaSourceId=${mediaSourceId || itemId}&DeviceId=${state.deviceId}&ApiKey=${state.jellyfinToken}&PlaySessionId=${playSessionId}&VideoCodec=h264&AudioCodec=aac&SegmentContainer=mp4&MinSegments=2&TranscodingMaxAudioChannels=6`;
+    streamURL = `${base}/videos/${itemId}/master.m3u8?MediaSourceId=${mediaSourceId || itemId}&DeviceId=${state.deviceId}&ApiKey=${state.jellyfinToken}&PlaySessionId=${playSessionId}&VideoCodec=h264&AudioCodec=aac&SegmentContainer=mp4&MinSegments=1&TranscodingMaxAudioChannels=6`;
   }
 
   return { streamURL, isHLS, playSessionId, mediaSourceId: src?.Id || mediaSourceId || itemId, deviceId: state.deviceId };
+});
+
+// Lightweight 512 KB range prefetch to warm the MP4 moov atom into NAS RAM cache on hover
+ipcMain.handle('jellyfin:prefetchHeader', async (_, url) => {
+  if (!url || !url.includes('Static=true')) return { ok: false };
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 2500);
+    const res = await fetch(url, {
+      headers: { Range: 'bytes=0-524287' },
+      signal: ctrl.signal,
+    });
+    await res.arrayBuffer();
+    clearTimeout(t);
+    return { ok: res.ok };
+  } catch (_) {
+    return { ok: false };
+  }
 });
 
 function activePlayNowBase() {
@@ -479,19 +498,6 @@ ipcMain.handle('handoff:clear', async () => {
   } catch (_) {
     return { ok: false };
   }
-});
-
-// Embedded mpv Direct Play IPC
-ipcMain.handle('mpv:isAvailable', () => !!mpvController?.isAvailable());
-ipcMain.handle('mpv:play', async (_, opts) => {
-  if (!mpvController) throw new Error('mpv controller unavailable');
-  return mpvController.play(opts);
-});
-ipcMain.handle('mpv:cmd', (_, { action, value }) => {
-  mpvController?.command(action, value);
-});
-ipcMain.handle('mpv:stop', async () => {
-  await mpvController?.stop({ skipNotifyMain: false, preserveEncoding: false });
 });
 
 // Optional qBittorrent Live Telemetry

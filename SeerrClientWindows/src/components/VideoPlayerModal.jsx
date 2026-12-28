@@ -47,6 +47,9 @@ export default function VideoPlayerModal({ item, onClose }) {
   const [subtitleTracks, setSubtitleTracks] = useState([]);
   const [activeSubIndex, setActiveSubIndex] = useState(null);
   const [subMenuOpen, setSubMenuOpen] = useState(false);
+  const [scrubHoverPct, setScrubHoverPct] = useState(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const scrubBarRef = useRef(null);
 
   const bumpControls = () => {
     setControlsVisible(true);
@@ -63,8 +66,16 @@ export default function VideoPlayerModal({ item, onClose }) {
     let progressTimer = null;
     let handoffTimer = null;
     let directFallbackTimer = null;
+    let audioCheckTimer = null;
+    let directFallbackTriggered = false;
+    let cleanupDirectListeners = null;
 
     async function boot(forceTranscode = false) {
+      if (directFallbackTimer) { clearTimeout(directFallbackTimer); directFallbackTimer = null; }
+      if (audioCheckTimer) { clearTimeout(audioCheckTimer); audioCheckTimer = null; }
+      if (cleanupDirectListeners) { cleanupDirectListeners(); cleanupDirectListeners = null; }
+      if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+      if (handoffTimer) { clearInterval(handoffTimer); handoffTimer = null; }
       try {
         let resolved;
         if (item.directHLSURL) {
@@ -102,11 +113,27 @@ export default function VideoPlayerModal({ item, onClose }) {
 
         const explicitResume = typeof item.handoffResumeSeconds === 'number' && item.handoffResumeSeconds > 1 ? item.handoffResumeSeconds : null;
         const resumeSeconds = explicitResume ?? ((item.UserData?.PlaybackPositionTicks || 0) / 10_000_000);
-        const hasResume = explicitResume != null || (resumeSeconds > 15 && (item.UserData?.PlayedPercentage || 0) < 95);
+        const hasResume = explicitResume != null || (resumeSeconds > 15 && (item.UserData?.PlayedPercentage || 0) < 96);
+
+        const triggerDirectFallback = () => {
+          if (cancelled || directFallbackTriggered || forceTranscode || item.directHLSURL) return;
+          directFallbackTriggered = true;
+          if (cleanupDirectListeners) { cleanupDirectListeners(); cleanupDirectListeners = null; }
+          if (directFallbackTimer) { clearTimeout(directFallbackTimer); directFallbackTimer = null; }
+          if (audioCheckTimer) { clearTimeout(audioCheckTimer); audioCheckTimer = null; }
+          video.removeAttribute('src');
+          video.load();
+          boot(true);
+        };
 
         const onReadyToPlay = () => {
+          if (cancelled) return;
+          if (!resolved.isHLS && !forceTranscode && video.readyState >= 2 && video.videoWidth === 0) {
+            triggerDirectFallback();
+            return;
+          }
           setStatus('ready');
-          if (!resolved.isHLS && hasResume) {
+          if (!resolved.isHLS && hasResume && Math.abs((video.currentTime || 0) - resumeSeconds) > 2) {
             try { video.currentTime = resumeSeconds; } catch (_) {}
           }
           video.play().catch(() => {});
@@ -149,17 +176,43 @@ export default function VideoPlayerModal({ item, onClose }) {
             }
           });
         } else {
-          video.src = resolved.streamURL;
-          video.addEventListener('loadedmetadata', onReadyToPlay, { once: true });
-          // If hardware Direct Play (e.g. HEVC) fails to decode a frame within 4s, fall back to QSV HLS automatically
+          // Direct Play: use #t= media fragment so Chromium skips downloading 00:00:00 GOP on resume!
+          const fragURL = hasResume ? `${resolved.streamURL}#t=${resumeSeconds.toFixed(1)}` : resolved.streamURL;
+          const onDirectErr = () => triggerDirectFallback();
+          const onDirectData = () => {
+            if (video.videoWidth === 0) {
+              triggerDirectFallback();
+            } else {
+              setStatus('ready');
+              setBuffering(false);
+            }
+          };
+          video.addEventListener('loadedmetadata', onReadyToPlay);
+          video.addEventListener('loadeddata', onDirectData);
+          video.addEventListener('error', onDirectErr);
+          cleanupDirectListeners = () => {
+            video.removeEventListener('loadedmetadata', onReadyToPlay);
+            video.removeEventListener('loadeddata', onDirectData);
+            video.removeEventListener('error', onDirectErr);
+          };
+          video.src = fragURL;
+
+          // Automatic fallback if hardware Direct Play fails to decode video or audio
           if (!forceTranscode && !item.directHLSURL) {
             directFallbackTimer = setTimeout(() => {
-              if (!cancelled && video && video.readyState < 3 && video.currentTime === 0) {
-                video.removeAttribute('src');
-                video.load();
-                boot(true);
+              if (!cancelled && video && (video.readyState < 2 || video.videoWidth === 0)) {
+                triggerDirectFallback();
               }
-            }, 4000);
+            }, 4500);
+            audioCheckTimer = setTimeout(() => {
+              if (
+                !cancelled && video && !video.paused && !video.muted && video.volume > 0 &&
+                video.readyState >= 3 && typeof video.webkitAudioDecodedByteCount === 'number' &&
+                video.webkitAudioDecodedByteCount === 0
+              ) {
+                triggerDirectFallback();
+              }
+            }, 3000);
           }
         }
 
@@ -269,6 +322,8 @@ export default function VideoPlayerModal({ item, onClose }) {
       if (progressTimer) clearInterval(progressTimer);
       if (handoffTimer) clearInterval(handoffTimer);
       if (directFallbackTimer) clearTimeout(directFallbackTimer);
+      if (audioCheckTimer) clearTimeout(audioCheckTimer);
+      if (cleanupDirectListeners) cleanupDirectListeners();
       if (seekCommitTimerRef.current) clearTimeout(seekCommitTimerRef.current);
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
       window.removeEventListener('keydown', onKeyDown);
@@ -350,13 +405,20 @@ export default function VideoPlayerModal({ item, onClose }) {
   function skip(delta) {
     const v = videoRef.current;
     if (!v) return;
+    const isDirect = !sessionRef.current?.isHLS;
     const base = pendingSeekRef.current != null ? pendingSeekRef.current : (v.currentTime || 0);
     const target = Math.max(0, Math.min(v.duration || Infinity, base + delta));
-    pendingSeekRef.current = target;
     setCurrentTime(target);
     bumpControls();
 
-    // If target is already inside the local buffered range, jump immediately (0ms)!
+    // Direct Play MP4 uses instant HTTP byte-range seeking (no server FFmpeg!) -> jump immediately
+    if (isDirect) {
+      pendingSeekRef.current = null;
+      v.currentTime = target;
+      return;
+    }
+
+    pendingSeekRef.current = target;
     let isBuffered = false;
     try {
       for (let i = 0; i < v.buffered.length; i++) {
@@ -372,15 +434,52 @@ export default function VideoPlayerModal({ item, onClose }) {
       v.currentTime = target;
       pendingSeekRef.current = null;
     } else {
-      // Coalesce rapid unbuffered skips so Jellyfin only spawns 1 FFmpeg seek instead of N
+      // Coalesce rapid unbuffered HLS skips so Jellyfin only spawns 1 FFmpeg seek instead of N
       seekCommitTimerRef.current = setTimeout(() => {
         if (videoRef.current && pendingSeekRef.current != null) {
           videoRef.current.currentTime = pendingSeekRef.current;
           pendingSeekRef.current = null;
         }
-      }, 240);
+      }, 220);
     }
   }
+
+  function seekToClientX(clientX) {
+    const bar = scrubBarRef.current;
+    const v = videoRef.current;
+    if (!bar || !v || !duration) return;
+    const rect = bar.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const target = frac * duration;
+    v.currentTime = target;
+    setCurrentTime(target);
+    bumpControls();
+  }
+
+  useEffect(() => {
+    if (!isScrubbing) return;
+    const onMove = (e) => {
+      const bar = scrubBarRef.current;
+      if (!bar || !duration) return;
+      const rect = bar.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      setScrubHoverPct(frac * 100);
+      setCurrentTime(frac * duration);
+      if (!sessionRef.current?.isHLS && videoRef.current) {
+        videoRef.current.currentTime = frac * duration;
+      }
+    };
+    const onUp = (e) => {
+      seekToClientX(e.clientX);
+      setIsScrubbing(false);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [isScrubbing, duration]);
 
   function toggleFullscreen() {
     if (document.fullscreenElement) {
@@ -398,16 +497,6 @@ export default function VideoPlayerModal({ item, onClose }) {
     } else if (document.pictureInPictureEnabled) {
       v.requestPictureInPicture().catch(() => {});
     }
-    bumpControls();
-  }
-
-  function handleSeek(e) {
-    const v = videoRef.current;
-    if (!v || !duration) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    v.currentTime = frac * duration;
-    setCurrentTime(v.currentTime);
     bumpControls();
   }
 
@@ -593,25 +682,55 @@ export default function VideoPlayerModal({ item, onClose }) {
           transition: 'opacity 0.22s ease',
         }}
       >
-        {/* Interactive Scrub Bar */}
+        {/* Interactive Scrub Bar with Hover Preview & Click-Drag */}
         <div
-          onClick={handleSeek}
+          ref={scrubBarRef}
+          onMouseDown={(e) => { setIsScrubbing(true); seekToClientX(e.clientX); }}
+          onMouseMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            setScrubHoverPct(frac * 100);
+          }}
+          onMouseLeave={() => { if (!isScrubbing) setScrubHoverPct(null); }}
           style={{
-            height: 16,
+            position: 'relative',
+            height: 22,
             display: 'flex',
             alignItems: 'center',
             cursor: 'pointer',
-            marginBottom: 10,
+            marginBottom: 8,
           }}
         >
+          {scrubHoverPct != null && duration > 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                bottom: 24,
+                left: `${Math.max(4, Math.min(96, scrubHoverPct))}%`,
+                transform: 'translateX(-50%)',
+                padding: '3px 8px',
+                borderRadius: 6,
+                background: 'rgba(15, 23, 42, 0.92)',
+                border: '1px solid rgba(255,255,255,0.16)',
+                fontSize: 11.5,
+                fontWeight: 600,
+                fontVariantNumeric: 'tabular-nums',
+                color: '#f8fafc',
+                pointerEvents: 'none',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {fmtTime((scrubHoverPct / 100) * duration)}
+            </div>
+          )}
           <div
             style={{
               position: 'relative',
               width: '100%',
-              height: 4,
+              height: scrubHoverPct != null || isScrubbing ? 6 : 4,
               borderRadius: 999,
               background: 'rgba(255,255,255,0.22)',
-              overflow: 'hidden',
+              transition: 'height 0.12s ease',
             }}
           >
             <div
@@ -620,6 +739,7 @@ export default function VideoPlayerModal({ item, onClose }) {
                 inset: 0,
                 width: `${Math.min(100, bufPct)}%`,
                 background: 'rgba(255,255,255,0.32)',
+                borderRadius: 999,
               }}
             />
             <div
@@ -631,6 +751,21 @@ export default function VideoPlayerModal({ item, onClose }) {
                 borderRadius: 999,
               }}
             />
+            {(scrubHoverPct != null || isScrubbing) && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '50%',
+                  left: `${Math.min(100, pct)}%`,
+                  transform: 'translate(-50%, -50%)',
+                  width: 14,
+                  height: 14,
+                  borderRadius: '50%',
+                  background: '#ffffff',
+                  boxShadow: '0 0 10px rgba(96, 165, 250, 0.9)',
+                }}
+              />
+            )}
           </div>
         </div>
 
