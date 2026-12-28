@@ -7,11 +7,6 @@ const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
-// Unlock hardware HEVC (H.265) decoding via Windows Media Foundation / RTX GPU
-// so 4K MP4s Direct Play with instant scrubbing instead of server transcoding.
-app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,MediaFoundationClearPlayback');
-app.commandLine.appendSwitch('ignore-gpu-blocklist');
-
 const STORE_PATH = path.join(app.getPath('userData'), 'kuna-seerr-state.json');
 
 const DEFAULT_STATE = {

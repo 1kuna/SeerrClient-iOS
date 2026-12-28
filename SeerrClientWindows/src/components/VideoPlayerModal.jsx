@@ -101,14 +101,16 @@ export default function VideoPlayerModal({ item, onClose }) {
           hls.loadSource(resolved.streamURL);
           hls.attachMedia(video);
           hls.on(Hls.Events.MANIFEST_PARSED, onReadyToPlay);
+          let mediaRecoveries = 0;
           hls.on(Hls.Events.ERROR, (_, data) => {
             if (data.fatal) {
               if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
                 hls.startLoad();
-              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
+                mediaRecoveries += 1;
                 hls.recoverMediaError();
               } else {
-                setErrorMsg(`Playback error: ${data.details}`);
+                setErrorMsg(`Playback error: ${data.details || data.type}`);
                 setStatus('error');
                 setBuffering(false);
               }
