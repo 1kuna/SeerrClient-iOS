@@ -106,19 +106,6 @@ struct ProfileView: View {
 
             RequestQualityPreferencesSection(preferences: requestPreferences)
 
-            Section {
-                Toggle(isOn: Binding(
-                    get: { JellyfinService.shared.ecoStreamingEnabled },
-                    set: { JellyfinService.shared.ecoStreamingEnabled = $0 }
-                )) {
-                    Label("Cool & Battery Saver", systemImage: "leaf.fill")
-                }
-            } header: {
-                Text("Playback & Battery")
-            } footer: {
-                Text("Caps streaming to 1080p SDR (12 Mbps) to keep your device cool and save OLED battery. Also activates automatically in Low Power Mode or if your phone gets warm.")
-            }
-
             RemoteAccessPreferencesSection(routeManager: routeManager)
 
             LiveDownloadTelemetrySection(qbit: qbitService)

@@ -39,21 +39,16 @@ public final class JellyfinService {
         didSet { UserDefaults.standard.set(accessToken, forKey: Keys.accessToken) }
     }
 
-    public var ecoStreamingEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(ecoStreamingEnabled, forKey: Keys.ecoStreaming)
-            prewarmedPlayback.removeAll()
-        }
-    }
-
     /// True while fullscreen video playback is active — pauses all background polling
     /// (Handoff, Downloads, Library) so the radio sleeps and ProMotion drops to 24Hz.
     @ObservationIgnored
     public var isFullscreenPlaybackActive: Bool = false
 
+    /// Automatically adapts streaming intensity on iOS when Low Power Mode is on
+    /// or the device gets warm, keeping the phone cool without manual toggles.
     public var shouldUseLowPowerProfile: Bool {
 #if os(iOS)
-        if ecoStreamingEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {
             return true
         }
         let thermal = ProcessInfo.processInfo.thermalState
@@ -114,7 +109,6 @@ public final class JellyfinService {
         static let userId = "SeerrClient.jellyfin.userId"
         static let accessToken = "SeerrClient.jellyfin.accessToken"
         static let deviceId = "SeerrClient.jellyfin.deviceId"
-        static let ecoStreaming = "SeerrClient.jellyfin.ecoStreaming"
     }
 
     public init(session: URLSession = .shared) {
@@ -124,7 +118,6 @@ public final class JellyfinService {
         self.username = defaults.string(forKey: Keys.username)
         self.userId = defaults.string(forKey: Keys.userId)
         self.accessToken = defaults.string(forKey: Keys.accessToken)
-        self.ecoStreamingEnabled = defaults.bool(forKey: Keys.ecoStreaming)
         if let savedDevice = defaults.string(forKey: Keys.deviceId), !savedDevice.isEmpty {
             self.deviceId = savedDevice
         } else {
