@@ -3,7 +3,7 @@
 // (4K Compact 2-20GB, 1080p HD, 4K Full) + TV full-season selector + Watch Now.
 
 import React, { useEffect, useState } from 'react';
-import { X, Play, Download, Tv, Film, Sparkles, CheckCircle2, Loader2 } from 'lucide-react';
+import { X, Play, Download, Tv, Film, Sparkles, CheckCircle2, Loader2, Bookmark } from 'lucide-react';
 
 const PRESETS = [
   { id: '4k_compact', title: '4K Compact', badge: '4K · 2–20GB', sub: '2–20 GB · HDR Preferred · Auto 1080p Fallback' },
@@ -11,13 +11,14 @@ const PRESETS = [
   { id: '4k_full', title: '4K Full', badge: '4K MAX', sub: 'Unrestricted Ultra-HD · Large files' },
 ];
 
-export default function RequestModal({ item, jellyfinMatch, profiles, onPlay, onRequested, onClose }) {
+export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlist, onToggleWatchlist, onPlay, onRequested, onClose }) {
   const isTV = item.mediaType === 'tv' || (!item.title && !!item.name);
   const [preset, setPreset] = useState('4k_compact');
   const [details, setDetails] = useState(null);
   const [allSeasons, setAllSeasons] = useState(true);
   const [selectedSeasons, setSelectedSeasons] = useState([]);
   const [submitting, setSubmitting] = useState(false);
+  const [wlBusy, setWlBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
 
@@ -107,11 +108,31 @@ export default function RequestModal({ item, jellyfinMatch, profiles, onPlay, on
             <p style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--muted)' }}>{item.overview}</p>
           )}
 
-          {jellyfinMatch && jellyfinMatch.Type !== 'Series' && (
-            <button className="btn-primary" style={{ background: 'linear-gradient(135deg, #16a34a, #22c55e)', borderColor: 'rgba(74,222,128,0.5)' }} onClick={() => onPlay(jellyfinMatch)}>
-              <Play size={16} fill="white" /> {jellyfinMatch.UserData?.PlaybackPositionTicks > 150000000 ? 'Resume in Player' : 'Watch Now'}
-            </button>
-          )}
+          <div style={{ display: 'flex', gap: 10 }}>
+            {jellyfinMatch && jellyfinMatch.Type !== 'Series' && (
+              <button className="btn-primary" style={{ flex: 1, background: 'linear-gradient(135deg, #16a34a, #22c55e)', borderColor: 'rgba(74,222,128,0.5)' }} onClick={() => onPlay(jellyfinMatch)}>
+                <Play size={16} fill="white" /> {jellyfinMatch.UserData?.PlaybackPositionTicks > 150000000 ? 'Resume in Player' : 'Watch Now'}
+              </button>
+            )}
+            {onToggleWatchlist && (
+              <button
+                className={inWatchlist ? 'btn-primary' : 'btn-secondary'}
+                style={{
+                  flex: jellyfinMatch && jellyfinMatch.Type !== 'Series' ? undefined : 1,
+                  padding: '10px 16px',
+                  ...(inWatchlist ? { background: 'rgba(59,130,246,0.24)', borderColor: 'rgba(96,165,250,0.5)' } : {}),
+                }}
+                disabled={wlBusy}
+                onClick={async () => {
+                  setWlBusy(true);
+                  try { await onToggleWatchlist(item); } finally { setWlBusy(false); }
+                }}
+              >
+                <Bookmark size={15} fill={inWatchlist ? 'currentColor' : 'none'} />
+                {inWatchlist ? 'In Watchlist' : 'Save to Watchlist'}
+              </button>
+            )}
+          </div>
 
           {!success ? (
             <div className="glass-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>

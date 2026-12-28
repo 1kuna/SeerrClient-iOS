@@ -108,7 +108,8 @@ struct TVRootView: View {
 
             TVLibraryTab(
                 onPlay: { playingItem = $0 },
-                onSelect: { selectedLibraryItem = $0 }
+                onSelect: { selectedLibraryItem = $0 },
+                onSelectSeerr: { selectedSeerrItem = $0 }
             )
             .tabItem { Label("Library", systemImage: "play.rectangle.on.rectangle.fill") }
 
@@ -312,8 +313,10 @@ private struct TVSeerrShelf: View {
 
 private struct TVLibraryTab: View {
     @Environment(JellyfinService.self) private var jellyfin
+    @Environment(TVSeerrService.self) private var seerr
     let onPlay: (JellyfinItem) -> Void
     let onSelect: (JellyfinItem) -> Void
+    let onSelectSeerr: (TVMediaItem) -> Void
 
     var body: some View {
         ScrollView {
@@ -321,13 +324,16 @@ private struct TVLibraryTab: View {
                 if !jellyfin.continueWatching.isEmpty {
                     libraryShelf(title: "Continue Watching", items: jellyfin.continueWatching, quickPlay: true)
                 }
+                if !seerr.watchlist.isEmpty {
+                    watchlistShelf(items: seerr.watchlist)
+                }
                 if !jellyfin.movies.isEmpty {
                     libraryShelf(title: "Movies", items: jellyfin.movies, quickPlay: false)
                 }
                 if !jellyfin.tvShows.isEmpty {
                     libraryShelf(title: "TV Shows", items: jellyfin.tvShows, quickPlay: false)
                 }
-                if jellyfin.movies.isEmpty && jellyfin.tvShows.isEmpty {
+                if jellyfin.movies.isEmpty && jellyfin.tvShows.isEmpty && seerr.watchlist.isEmpty {
                     VStack(spacing: 18) {
                         Image(systemName: "film.stack")
                             .font(.system(size: 56))
@@ -346,7 +352,51 @@ private struct TVLibraryTab: View {
         .task {
             while !Task.isCancelled {
                 await jellyfin.refreshLibrary()
+                await seerr.refreshWatchlist()
                 try? await Task.sleep(for: .seconds(20))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func watchlistShelf(items: [TVMediaItem]) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Watchlist")
+                .font(.title2.bold())
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 36) {
+                    ForEach(items) { item in
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button {
+                                onSelectSeerr(item)
+                            } label: {
+                                AsyncImage(url: item.posterURL) { phase in
+                                    switch phase {
+                                    case .success(let image):
+                                        image.resizable().aspectRatio(2/3, contentMode: .fill)
+                                    default:
+                                        Rectangle()
+                                            .fill(.gray.opacity(0.25))
+                                            .overlay {
+                                                Image(systemName: item.isTV ? "tv" : "film")
+                                                    .font(.largeTitle)
+                                            }
+                                    }
+                                }
+                                .frame(width: 240, height: 360)
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            }
+                            .buttonStyle(.card)
+
+                            Text(item.displayTitle)
+                                .font(.headline)
+                                .lineLimit(1)
+                                .frame(width: 240, alignment: .leading)
+                        }
+                    }
+                }
+                .padding(.vertical, 12)
             }
         }
     }
@@ -652,17 +702,29 @@ private struct TVSeerrDetailSheet: View {
                             }
                         }
 
-                        Button {
-                            Task { await submitRequest() }
-                        } label: {
-                            if isSubmitting {
-                                ProgressView()
-                            } else {
-                                Label(item.isTV ? "Request All Seasons" : "Request Movie", systemImage: "arrow.down.circle.fill")
+                        HStack(spacing: 20) {
+                            Button {
+                                Task { await submitRequest() }
+                            } label: {
+                                if isSubmitting {
+                                    ProgressView()
+                                } else {
+                                    Label(item.isTV ? "Request All Seasons" : "Request Movie", systemImage: "arrow.down.circle.fill")
+                                }
                             }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isSubmitting)
+
+                            Button {
+                                Task { await seerr.toggleWatchlist(item) }
+                            } label: {
+                                Label(
+                                    seerr.isInWatchlist(item) ? "In Watchlist" : "Watchlist",
+                                    systemImage: seerr.isInWatchlist(item) ? "bookmark.fill" : "bookmark"
+                                )
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isSubmitting)
                     }
 
                     if let statusMessage {

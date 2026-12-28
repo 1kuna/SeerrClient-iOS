@@ -150,7 +150,7 @@ public final class MovieDetailViewModel {
             defer { isTogglingWatchlist = false }
             do {
                 if wasOnWatchlist {
-                    try await repository.removeFromWatchlist(tmdbId: movieId)
+                    try await repository.removeFromWatchlist(tmdbId: movieId, mediaType: "movie")
                     AppLogger.info("MovieDetailViewModel: removed movie \(movieId) from watchlist")
                 } else {
                     try await repository.addToWatchlist(tmdbId: movieId, mediaType: "movie")

@@ -150,8 +150,11 @@ public final class MediaDetailRepository: Sendable {
     ///
     /// - Parameter tmdbId: The TMDB identifier for the movie or TV show.
     /// - Throws: `SeerrAPIError` on network or server failure (except 404, which is ignored).
-    public func removeFromWatchlist(tmdbId: Int) async throws {
-        let path = apiClient.endpoints.watchlistItem(tmdbId: tmdbId)
+    public func removeFromWatchlist(tmdbId: Int, mediaType: String? = nil) async throws {
+        var path = apiClient.endpoints.watchlistItem(tmdbId: tmdbId)
+        if let mediaType, !mediaType.isEmpty {
+            path += "?mediaType=\(mediaType)"
+        }
         do {
             try await apiClient.deleteVoid(path)
         } catch SeerrAPIError.notFound {

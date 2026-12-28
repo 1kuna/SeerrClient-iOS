@@ -123,6 +123,7 @@ public final class TVSeerrService {
     public private(set) var trending: [TVMediaItem] = []
     public private(set) var popularMovies: [TVMediaItem] = []
     public private(set) var popularTV: [TVMediaItem] = []
+    public private(set) var watchlist: [TVMediaItem] = []
     public private(set) var searchResults: [TVMediaItem] = []
     public private(set) var activeDownloads: [TVDownloadItem] = []
     public private(set) var movieProfiles: [TVQualityProfile] = []
@@ -226,6 +227,7 @@ public final class TVSeerrService {
         trending = []
         popularMovies = []
         popularTV = []
+        watchlist = []
         activeDownloads = []
     }
 
@@ -260,6 +262,9 @@ public final class TVSeerrService {
             }
             group.addTask { @MainActor in
                 self.tvProfiles = await self.fetchProfiles(service: "sonarr")
+            }
+            group.addTask { @MainActor in
+                await self.refreshWatchlist()
             }
         }
 
@@ -305,6 +310,95 @@ public final class TVSeerrService {
 
     public func refreshDownloadsOnly() async {
         activeDownloads = await fetchActiveDownloads()
+    }
+
+    public func isInWatchlist(_ item: TVMediaItem) -> Bool {
+        watchlist.contains { $0.id == item.id && $0.isTV == item.isTV }
+    }
+
+    public func refreshWatchlist() async {
+        guard let url = URL(string: "\(baseURL)/api/v1/discover/watchlist?page=1") else { return }
+        struct WLRow: Decodable {
+            let tmdbId: Int
+            let mediaType: String
+            let title: String?
+        }
+        struct WLResp: Decodable {
+            let results: [WLRow]?
+        }
+        do {
+            let (data, resp) = try await session.data(for: authorizedRequest(url: url, timeout: 10))
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            let rows = (try? JSONDecoder().decode(WLResp.self, from: data).results) ?? []
+            var hydrated: [TVMediaItem] = []
+            await withTaskGroup(of: TVMediaItem?.self) { group in
+                for row in rows {
+                    group.addTask { [weak self] in
+                        guard let self else { return nil }
+                        let kind = row.mediaType.lowercased() == "tv" ? "tv" : "movie"
+                        guard let detURL = URL(string: "\(await self.baseURL)/api/v1/\(kind)/\(row.tmdbId)") else { return nil }
+                        let req = await self.authorizedRequest(url: detURL, timeout: 8)
+                        guard let (d, r) = try? await self.session.data(for: req),
+                              let h = r as? HTTPURLResponse, (200..<300).contains(h.statusCode),
+                              let item = try? JSONDecoder().decode(TVMediaItem.self, from: d) else {
+                            return TVMediaItem(
+                                id: row.tmdbId,
+                                mediaType: kind,
+                                title: kind == "movie" ? row.title : nil,
+                                name: kind == "tv" ? row.title : nil,
+                                overview: nil,
+                                posterPath: nil,
+                                backdropPath: nil,
+                                releaseDate: nil,
+                                firstAirDate: nil,
+                                voteAverage: nil
+                            )
+                        }
+                        return TVMediaItem(
+                            id: item.id,
+                            mediaType: kind,
+                            title: item.title,
+                            name: item.name,
+                            overview: item.overview,
+                            posterPath: item.posterPath,
+                            backdropPath: item.backdropPath,
+                            releaseDate: item.releaseDate,
+                            firstAirDate: item.firstAirDate,
+                            voteAverage: item.voteAverage
+                        )
+                    }
+                }
+                for await item in group {
+                    if let item { hydrated.append(item) }
+                }
+            }
+            // Preserve server ordering
+            let byKey = Dictionary(uniqueKeysWithValues: hydrated.map { ("\($0.isTV ? "tv" : "movie")-\($0.id)", $0) })
+            self.watchlist = rows.compactMap { byKey["\($0.mediaType.lowercased() == "tv" ? "tv" : "movie")-\($0.tmdbId)"] }
+        } catch {}
+    }
+
+    public func toggleWatchlist(_ item: TVMediaItem) async {
+        let kind = item.isTV ? "tv" : "movie"
+        if isInWatchlist(item) {
+            guard let url = URL(string: "\(baseURL)/api/v1/watchlist/\(item.id)?mediaType=\(kind)") else { return }
+            let req = authorizedRequest(url: url, method: "DELETE", timeout: 10)
+            _ = try? await session.data(for: req)
+            watchlist.removeAll { $0.id == item.id && $0.isTV == item.isTV }
+        } else {
+            guard let url = URL(string: "\(baseURL)/api/v1/watchlist") else { return }
+            var req = authorizedRequest(url: url, method: "POST", timeout: 10)
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "tmdbId": item.id,
+                "mediaType": kind,
+                "title": item.displayTitle
+            ])
+            _ = try? await session.data(for: req)
+            if !isInWatchlist(item) {
+                watchlist.insert(item, at: 0)
+            }
+        }
     }
 
     // MARK: - Private Helpers

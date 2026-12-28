@@ -4,8 +4,8 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import {
-  Film, PlaySquare, Search, ArrowDownCircle, Settings,
-  Minus, Square, X, Wifi, Globe, Play, LogOut, CheckCircle2, Tv
+  Film, PlaySquare, Search, ArrowDownCircle, Settings, Bookmark,
+  Minus, Square, X, Wifi, Globe, Play, LogOut, Tv
 } from 'lucide-react';
 import VideoPlayerModal from './components/VideoPlayerModal.jsx';
 import RequestModal from './components/RequestModal.jsx';
@@ -59,6 +59,7 @@ export default function App() {
   const [libShows, setLibShows] = useState([]);
   const [libFilter, setLibFilter] = useState('all');
   const [activeDownloads, setActiveDownloads] = useState([]);
+  const [watchlist, setWatchlist] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
 
@@ -123,6 +124,45 @@ export default function App() {
     }
   }, []);
 
+  const refreshWatchlist = useCallback(async () => {
+    try {
+      const res = await window.kunaAPI.seerr({ path: '/api/v1/discover/watchlist?page=1' });
+      const rows = res?.results || [];
+      const hydrated = await Promise.all(
+        rows.map(async (row) => {
+          const kind = row.mediaType === 'tv' ? 'tv' : 'movie';
+          try {
+            const det = await window.kunaAPI.seerr({ path: `/api/v1/${kind}/${row.tmdbId}` });
+            return { ...det, id: row.tmdbId, mediaType: kind };
+          } catch (_) {
+            return { id: row.tmdbId, mediaType: kind, title: kind === 'movie' ? row.title : undefined, name: kind === 'tv' ? row.title : undefined };
+          }
+        })
+      );
+      setWatchlist(hydrated);
+    } catch (_) {}
+  }, []);
+
+  const isInWatchlist = useCallback((item) => {
+    const kind = item.mediaType === 'tv' || (!item.title && !!item.name) ? 'tv' : 'movie';
+    return watchlist.some((w) => w.id === item.id && (w.mediaType === 'tv' || (!w.title && !!w.name)) === (kind === 'tv'));
+  }, [watchlist]);
+
+  const toggleWatchlist = useCallback(async (item) => {
+    const kind = item.mediaType === 'tv' || (!item.title && !!item.name) ? 'tv' : 'movie';
+    if (isInWatchlist(item)) {
+      await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/watchlist/${item.id}?mediaType=${kind}` }).catch(() => {});
+      setWatchlist((prev) => prev.filter((w) => !(w.id === item.id && (w.mediaType === 'tv' || (!w.title && !!w.name)) === (kind === 'tv'))));
+    } else {
+      await window.kunaAPI.seerr({
+        method: 'POST',
+        path: '/api/v1/watchlist',
+        body: { tmdbId: item.id, mediaType: kind, title: item.title || item.name || '' },
+      }).catch(() => {});
+      setWatchlist((prev) => [{ ...item, mediaType: kind }, ...prev.filter((w) => w.id !== item.id)]);
+    }
+  }, [isInWatchlist]);
+
   const refreshDownloads = useCallback(async () => {
     try {
       const [reqs, torrents, pnRes] = await Promise.all([
@@ -179,19 +219,23 @@ export default function App() {
 
   useEffect(() => {
     if (!signedIn || !cfg?.jellyfinUserId) return;
+    refreshWatchlist();
     const libTimer = setInterval(() => refreshLibrary(cfg.jellyfinUserId), 20000);
     const discTimer = setInterval(refreshDiscover, 60000);
+    const wlTimer = setInterval(refreshWatchlist, 30000);
     const onFocus = () => {
       refreshLibrary(cfg.jellyfinUserId);
       refreshDownloads();
+      refreshWatchlist();
     };
     window.addEventListener('focus', onFocus);
     return () => {
       clearInterval(libTimer);
       clearInterval(discTimer);
+      clearInterval(wlTimer);
       window.removeEventListener('focus', onFocus);
     };
-  }, [signedIn, cfg?.jellyfinUserId, refreshLibrary, refreshDiscover, refreshDownloads]);
+  }, [signedIn, cfg?.jellyfinUserId, refreshLibrary, refreshDiscover, refreshDownloads, refreshWatchlist]);
 
   // Search debounce
   useEffect(() => {
@@ -287,6 +331,13 @@ export default function App() {
         <div className="titlebar-right">
           {signedIn && (
             <>
+              <button
+                className={`icon-nav-btn ${tab === 'watchlist' ? 'active' : ''}`}
+                title="Watchlist"
+                onClick={() => { setTab('watchlist'); refreshWatchlist(); }}
+              >
+                <Bookmark size={16} />
+              </button>
               <button
                 className={`icon-nav-btn ${tab === 'search' ? 'active' : ''}`}
                 title="Search"
@@ -474,6 +525,31 @@ export default function App() {
               </>
             )}
 
+            {tab === 'watchlist' && (
+              <>
+                <div className="section-header">
+                  <div className="section-title">Watchlist</div>
+                </div>
+                {watchlist.length === 0 ? (
+                  <div style={{ fontSize: 14, color: 'var(--muted)', paddingTop: 12 }}>
+                    Nothing saved yet — click any movie or show and hit Save to Watchlist.
+                  </div>
+                ) : (
+                  <div className="poster-grid">
+                    {watchlist.map((item) => (
+                      <div key={`wl-${item.mediaType}-${item.id}`} className="poster-card" style={{ width: 'auto' }} onClick={() => setSelectedSeerrItem(item)}>
+                        <div className="poster-frame">
+                          {item.posterPath && <img src={`https://image.tmdb.org/t/p/w342${item.posterPath}`} alt={item.title || item.name} />}
+                        </div>
+                        <div className="poster-title">{item.title || item.name}</div>
+                        <div className="poster-sub">{(item.releaseDate || item.firstAirDate || '').slice(0, 4)}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
             {tab === 'downloads' && (
               <>
                 {activeDownloads.length === 0 ? (
@@ -627,6 +703,8 @@ export default function App() {
           item={selectedSeerrItem}
           jellyfinMatch={findJellyfinMatch(selectedSeerrItem)}
           profiles={(selectedSeerrItem.mediaType === 'tv' || (!selectedSeerrItem.title && !!selectedSeerrItem.name)) ? tvProfiles : movieProfiles}
+          inWatchlist={isInWatchlist(selectedSeerrItem)}
+          onToggleWatchlist={toggleWatchlist}
           onPlay={(jfItem) => { setSelectedSeerrItem(null); setPlayingItem(jfItem); }}
           onRequested={() => setTimeout(refreshDownloads, 1500)}
           onClose={() => setSelectedSeerrItem(null)}

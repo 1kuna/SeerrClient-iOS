@@ -240,7 +240,7 @@ public final class TvShowDetailViewModel {
             defer { isTogglingWatchlist = false }
             do {
                 if wasOnWatchlist {
-                    try await repository.removeFromWatchlist(tmdbId: tvId)
+                    try await repository.removeFromWatchlist(tmdbId: tvId, mediaType: "tv")
                     AppLogger.info("TvShowDetailViewModel: removed TV \(tvId) from watchlist")
                 } else {
                     try await repository.addToWatchlist(tmdbId: tvId, mediaType: "tv")
