@@ -72,13 +72,16 @@ export default function App() {
   // Modals
   const [selectedSeerrItem, setSelectedSeerrItem] = useState(null);
   const [playingItem, setPlayingItem] = useState(null);
+  const [mpvActive, setMpvActive] = useState(false);
+  const mpvAvailableRef = useRef(false);
   const [selectedSeries, setSelectedSeries] = useState(null);
   const [seriesEpisodes, setSeriesEpisodes] = useState([]);
   const [handoffRemote, setHandoffRemote] = useState(null);
   const prewarmedRef = useRef({ itemId: null, resolved: null });
 
-  // Load persisted config on launch
+  // Load persisted config & check embedded mpv availability on launch
   useEffect(() => {
+    window.kunaAPI.mpv?.isAvailable?.().then((ok) => { mpvAvailableRef.current = !!ok; }).catch(() => {});
     window.kunaAPI.state.get().then((s) => {
       setCfg(s);
       setLoginForm((prev) => ({
@@ -94,6 +97,14 @@ export default function App() {
       }
     });
   }, []);
+
+  useEffect(() => {
+    const unsub = window.kunaAPI.mpv?.onClosed?.(() => {
+      setMpvActive(false);
+      if (cfg?.jellyfinUserId) refreshLibrary(cfg.jellyfinUserId);
+    });
+    return () => unsub?.();
+  }, [cfg?.jellyfinUserId, refreshLibrary]);
 
   const refreshLibrary = useCallback(async (userIdOverride) => {
     const uid = userIdOverride || cfg?.jellyfinUserId;
@@ -351,7 +362,7 @@ export default function App() {
 
   // Live Handoff polling (2.5s when idle) + silent background PlaybackInfo pre-warm
   useEffect(() => {
-    if (!signedIn || playingItem) {
+    if (!signedIn || playingItem || mpvActive) {
       setHandoffRemote(null);
       return;
     }
@@ -362,7 +373,7 @@ export default function App() {
         if (!alive) return;
         const active = res?.active || null;
         setHandoffRemote(active);
-        if (active?.itemId && prewarmedRef.current.itemId !== active.itemId) {
+        if (!mpvAvailableRef.current && active?.itemId && prewarmedRef.current.itemId !== active.itemId) {
           prewarmedRef.current = { itemId: active.itemId, resolved: null };
           window.kunaAPI.resolvePlayback({
             itemId: active.itemId,
@@ -378,7 +389,7 @@ export default function App() {
     poll();
     const t = setInterval(poll, 2500);
     return () => { alive = false; clearInterval(t); };
-  }, [signedIn, playingItem]);
+  }, [signedIn, playingItem, mpvActive]);
 
   // Search debounce
   useEffect(() => {
@@ -434,6 +445,39 @@ export default function App() {
   function jellyfinBackdrop(id, width = 800) {
     if (!cfg?.activeJellyfinURL) return '';
     return `${cfg.activeJellyfinURL}/Items/${id}/Images/Backdrop?maxWidth=${width}&quality=85`;
+  }
+
+  async function startPlayback(item) {
+    if (mpvAvailableRef.current && window.kunaAPI.mpv?.play) {
+      const explicitResume = typeof item.handoffResumeSeconds === 'number' && item.handoffResumeSeconds > 1 ? item.handoffResumeSeconds : null;
+      const ticksResume = (item.UserData?.PlaybackPositionTicks || 0) / 10_000_000;
+      const resumeSeconds = explicitResume ?? ((ticksResume > 15 && (item.UserData?.PlayedPercentage || 0) < 97) ? ticksResume : 0);
+      const durationSeconds = (item.RunTimeTicks || 0) / 10_000_000;
+      const savedVol = parseFloat(localStorage.getItem('kuna_player_volume'));
+      const volume = Number.isFinite(savedVol) && savedVol >= 0 && savedVol <= 1 ? Math.round(savedVol * 100) : 25;
+      const mediaSourceId = item.MediaSources?.[0]?.Id || item.Id;
+      const externalSubs = (item.MediaSources?.[0]?.MediaStreams || [])
+        .filter((s) => s.Type === 'Subtitle' && s.IsExternal && cfg?.activeJellyfinURL)
+        .map((s) => `${cfg.activeJellyfinURL}/Videos/${item.Id}/${mediaSourceId}/Subtitles/${s.Index}/0/Stream.srt`);
+      try {
+        setMpvActive(true);
+        await window.kunaAPI.mpv.play({
+          itemId: item.Id,
+          mediaSourceId,
+          title: item.Name,
+          seriesName: item.SeriesName || null,
+          resumeSeconds,
+          durationSeconds,
+          volume,
+          directHLSURL: item.directHLSURL || null,
+          externalSubs,
+        });
+        return;
+      } catch (_) {
+        setMpvActive(false);
+      }
+    }
+    setPlayingItem(item);
   }
 
   function findJellyfinMatch(seerrItem) {
@@ -587,7 +631,7 @@ export default function App() {
                       {continueWatching.map((item) => {
                         const pct = item.UserData?.PlayedPercentage || 0;
                         return (
-                          <div key={item.Id} className="cw-card" onClick={() => setPlayingItem(item)}>
+                          <div key={item.Id} className="cw-card" onClick={() => startPlayback(item)}>
                             <div className="cw-thumb">
                               <img src={jellyfinBackdrop(item.SeriesId || item.Id)} alt={item.Name} onError={(e) => { e.currentTarget.src = jellyfinPoster(item.Id); }} />
                               <div style={{ position: 'absolute', bottom: 8, left: 10, right: 10 }}>
@@ -624,7 +668,7 @@ export default function App() {
                     const is4K = (video?.Width || 0) >= 3800;
                     const isHDR = (video?.VideoRange || '').toLowerCase().includes('hdr');
                     return (
-                      <div key={item.Id} className="poster-card" onClick={() => item.Type === 'Series' ? openSeries(item) : setPlayingItem(item)}>
+                      <div key={item.Id} className="poster-card" onClick={() => item.Type === 'Series' ? openSeries(item) : startPlayback(item)}>
                         <div className="poster-frame">
                           <img src={jellyfinPoster(item.Id)} alt={item.Name} />
                           <div className="poster-badges">
@@ -722,7 +766,7 @@ export default function App() {
                               <button
                                 className="btn-primary"
                                 style={{ padding: '6px 14px', fontSize: 12, background: 'linear-gradient(135deg, #16a34a, #22c55e)', borderColor: 'rgba(74,222,128,0.5)' }}
-                                onClick={() => setPlayingItem({ Id: 'playnow', Name: dl.title, directHLSURL: pn.streamURL })}
+                                onClick={() => startPlayback({ Id: 'playnow', Name: dl.title, directHLSURL: pn.streamURL })}
                               >
                                 <Play size={13} fill="white" /> Play Now
                               </button>
@@ -928,7 +972,7 @@ export default function App() {
           profiles={(selectedSeerrItem.mediaType === 'tv' || (!selectedSeerrItem.title && !!selectedSeerrItem.name)) ? tvProfiles : movieProfiles}
           inWatchlist={isInWatchlist(selectedSeerrItem)}
           onToggleWatchlist={toggleWatchlist}
-          onPlay={(jfItem) => { setSelectedSeerrItem(null); setPlayingItem(jfItem); }}
+          onPlay={(jfItem) => { setSelectedSeerrItem(null); startPlayback(jfItem); }}
           onRequested={() => setTimeout(refreshDownloads, 1500)}
           onClose={() => setSelectedSeerrItem(null)}
         />
@@ -950,7 +994,7 @@ export default function App() {
                   key={ep.Id}
                   className="btn-secondary"
                   style={{ justifyContent: 'space-between', padding: '12px 16px' }}
-                  onClick={() => { setSelectedSeries(null); setPlayingItem(ep); }}
+                  onClick={() => { setSelectedSeries(null); startPlayback(ep); }}
                 >
                   <span>S{String(ep.ParentIndexNumber || 0).padStart(2, '0')}E{String(ep.IndexNumber || 0).padStart(2, '0')} · {ep.Name}</span>
                   <Play size={14} />
@@ -1022,7 +1066,7 @@ export default function App() {
       )}
 
       {/* Floating Cross-Device Handoff Pill */}
-      {signedIn && !playingItem && handoffRemote && (
+      {signedIn && !playingItem && !mpvActive && handoffRemote && (
         <div
           className="glass-card"
           style={{
@@ -1069,7 +1113,7 @@ export default function App() {
               const libMatch = [...libraryRef.current.movies, ...libraryRef.current.shows].find((m) => m.Id === sess.itemId);
               const pre = prewarmedRef.current.itemId === sess.itemId ? prewarmedRef.current.resolved : null;
               setHandoffRemote(null);
-              setPlayingItem({
+              startPlayback({
                 ...(libMatch || {}),
                 Id: sess.itemId,
                 Name: sess.title,

@@ -6,6 +6,8 @@
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
+const { EmbeddedMpvController } = require('./mpvPlayer.cjs');
 
 const STORE_PATH = path.join(app.getPath('userData'), 'kuna-seerr-state.json');
 
@@ -31,6 +33,7 @@ const DEFAULT_STATE = {
 let state = loadState();
 let activeRoute = 'lan'; // 'lan' | 'remote'
 let mainWindow = null;
+let mpvController = null;
 
 function loadState() {
   try {
@@ -123,6 +126,49 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+
+  if (!mpvController) {
+    mpvController = new EmbeddedMpvController({
+      getMainWindow: () => mainWindow,
+      getOverlayURL: () => {
+        if (process.env.VITE_DEV_SERVER_URL) {
+          return `${process.env.VITE_DEV_SERVER_URL}?overlay=1`;
+        }
+        return `${pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).href}?overlay=1`;
+      },
+      preloadPath: path.join(__dirname, 'preload.cjs'),
+      getActiveJellyfinBase: () => activeJellyfinBase(),
+      getState: () => state,
+      jellyfinRequest: async ({ method = 'GET', path: reqPath, body }) => {
+        const base = activeJellyfinBase();
+        const url = `${base}${reqPath.startsWith('/') ? '' : '/'}${reqPath}`;
+        const headers = { Authorization: jellyfinAuthHeader(state.jellyfinToken) };
+        if (body !== undefined) headers['Content-Type'] = 'application/json';
+        const res = await fetch(url, {
+          method,
+          headers,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+        const text = await res.text();
+        return text ? JSON.parse(text) : {};
+      },
+      handoffRequest: async (kind, payload) => {
+        if (!state.jellyfinToken) return { ok: false, shouldPause: false };
+        const base = activePlayNowBase();
+        const r = await fetch(`${base}/api/handoff/${kind}?api_key=${encodeURIComponent(state.jellyfinToken)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...payload,
+            deviceId: state.deviceId,
+            deviceName: 'Windows PC',
+            platform: 'windows',
+          }),
+        });
+        return r.ok ? await r.json() : { ok: false, shouldPause: false };
+      },
+    });
+  }
 }
 
 app.whenReady().then(async () => {
@@ -439,6 +485,19 @@ ipcMain.handle('handoff:clear', async () => {
   } catch (_) {
     return { ok: false };
   }
+});
+
+// Embedded mpv Direct Play IPC
+ipcMain.handle('mpv:isAvailable', () => !!mpvController?.isAvailable());
+ipcMain.handle('mpv:play', async (_, opts) => {
+  if (!mpvController) throw new Error('mpv controller unavailable');
+  return mpvController.play(opts);
+});
+ipcMain.handle('mpv:cmd', (_, { action, value }) => {
+  mpvController?.command(action, value);
+});
+ipcMain.handle('mpv:stop', async () => {
+  await mpvController?.stop({ skipNotifyMain: false, preserveEncoding: false });
 });
 
 // Optional qBittorrent Live Telemetry
