@@ -321,7 +321,7 @@ public final class JellyfinService {
                         "Protocol": "hls",
                         "MaxAudioChannels": "6",
                         "MinSegments": 1,
-                        "BreakOnNonKeyFrames": true,
+                        "BreakOnNonKeyFrames": false,
                         "CopyTimestamps": true
                     ]
                 ],

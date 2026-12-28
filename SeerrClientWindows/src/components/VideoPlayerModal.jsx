@@ -25,6 +25,8 @@ export default function VideoPlayerModal({ item, onClose }) {
   const hlsRef = useRef(null);
   const sessionRef = useRef(null);
   const hideTimerRef = useRef(null);
+  const stoppedRef = useRef(false);
+  const lastTimeRef = useRef(0);
 
   const [status, setStatus] = useState('loading'); // loading | ready | error
   const [buffering, setBuffering] = useState(true);
@@ -234,32 +236,44 @@ export default function VideoPlayerModal({ item, onClose }) {
     };
   }, [item.Id]);
 
-  function reportStopped() {
-    const video = videoRef.current;
+  async function reportStopped() {
+    if (stoppedRef.current) return;
     const sess = sessionRef.current;
     if (!sess || item.directHLSURL) return;
-    const secs = video && Number.isFinite(video.currentTime) ? video.currentTime : 0;
-    window.kunaAPI.jellyfin({
-      method: 'POST',
-      path: '/Sessions/Playing/Stopped',
-      body: {
-        ItemId: item.Id,
-        MediaSourceId: sess.mediaSourceId,
-        PlaySessionId: sess.playSessionId,
-        PositionTicks: Math.floor(secs * 10_000_000),
-      },
-    }).catch(() => {});
-    if (sess.playSessionId && sess.deviceId) {
+    stoppedRef.current = true;
+    const video = videoRef.current;
+    const liveSecs = video && Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : 0;
+    const secs = liveSecs || lastTimeRef.current || 0;
+    const reqs = [
       window.kunaAPI.jellyfin({
-        method: 'DELETE',
-        path: `/Videos/ActiveEncodings?DeviceId=${encodeURIComponent(sess.deviceId)}&PlaySessionId=${encodeURIComponent(sess.playSessionId)}`,
-      }).catch(() => {});
+        method: 'POST',
+        path: '/Sessions/Playing/Stopped',
+        body: {
+          ItemId: item.Id,
+          MediaSourceId: sess.mediaSourceId,
+          PlaySessionId: sess.playSessionId,
+          PositionTicks: Math.floor(secs * 10_000_000),
+        },
+      }).catch(() => {}),
+    ];
+    if (sess.playSessionId && sess.deviceId) {
+      reqs.push(
+        window.kunaAPI.jellyfin({
+          method: 'DELETE',
+          path: `/Videos/ActiveEncodings?DeviceId=${encodeURIComponent(sess.deviceId)}&PlaySessionId=${encodeURIComponent(sess.playSessionId)}`,
+        }).catch(() => {})
+      );
     }
+    await Promise.all(reqs);
   }
 
-  function handleClose() {
-    reportStopped();
+  async function handleClose() {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    // Await Jellyfin stop report (capped at 1.2s) so Continue Watching updates immediately on close
+    await Promise.race([
+      reportStopped(),
+      new Promise((r) => setTimeout(r, 1200)),
+    ]);
     onClose();
   }
 
@@ -340,7 +354,9 @@ export default function VideoPlayerModal({ item, onClose }) {
         onCanPlay={() => setBuffering(false)}
         onTimeUpdate={(e) => {
           const v = e.currentTarget;
-          setCurrentTime(v.currentTime || 0);
+          const t = v.currentTime || 0;
+          if (t > 0) lastTimeRef.current = t;
+          setCurrentTime(t);
           if (v.buffered?.length > 0) {
             setBufferedEnd(v.buffered.end(v.buffered.length - 1));
           }

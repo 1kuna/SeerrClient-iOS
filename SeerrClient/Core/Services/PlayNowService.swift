@@ -124,6 +124,41 @@ public final class PlayNowService {
         return URL(string: "\(base)\(path)?api_key=\(token)")
     }
 
+    public func logTelemetry(
+        jellyfin: JellyfinService = .shared,
+        routeManager: NetworkRouteManager = .shared,
+        event: String,
+        title: String,
+        positionSeconds: Double? = nil,
+        extra: [String: Any] = [:]
+    ) {
+        guard let token = jellyfin.accessToken, !token.isEmpty else { return }
+        let base = activeBaseURL(routeManager: routeManager)
+        guard let url = URL(string: "\(base)/api/telemetry?api_key=\(token)") else { return }
+        #if os(tvOS)
+        let platform = "tvOS"
+        #else
+        let platform = "iOS"
+        #endif
+        var payload: [String: Any] = [
+            "platform": platform,
+            "event": event,
+            "title": title
+        ]
+        if let pos = positionSeconds, pos.isFinite {
+            payload["pos"] = round(pos * 10) / 10
+        }
+        for (k, v) in extra { payload[k] = v }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 4
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        Task.detached(priority: .background) {
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
+
     private func normalize(_ raw: String) -> String {
         raw.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)

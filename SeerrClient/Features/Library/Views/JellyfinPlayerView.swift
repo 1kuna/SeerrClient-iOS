@@ -110,9 +110,17 @@ struct JellyfinPlayerSheet: View {
                 asset = AVURLAsset(url: streamURL)
             }
             let playerItem = AVPlayerItem(asset: asset)
+            playerItem.preferredForwardBufferDuration = 15
             let avPlayer = AVPlayer(playerItem: playerItem)
             avPlayer.allowsExternalPlayback = true
             avPlayer.automaticallyWaitsToMinimizeStalling = true
+
+            PlayNowService.shared.logTelemetry(
+                jellyfin: jellyfin,
+                event: "play_start",
+                title: item.name,
+                positionSeconds: item.hasResumePosition ? item.resumeSeconds : 0
+            )
 
             if let groupSession {
                 avPlayer.playbackCoordinator.coordinateWithSession(groupSession)
@@ -144,10 +152,29 @@ struct JellyfinPlayerSheet: View {
             )
 
             progressTask = Task { @MainActor in
+                var wasWaiting = false
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(10))
                     guard let currentPlayer = self.player else { break }
                     let seconds = currentPlayer.currentTime().seconds
+                    let isWaiting = currentPlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                    if isWaiting && !wasWaiting {
+                        PlayNowService.shared.logTelemetry(
+                            jellyfin: jellyfin,
+                            event: "stall",
+                            title: item.name,
+                            positionSeconds: seconds,
+                            extra: ["reason": currentPlayer.reasonForWaitingToPlay?.rawValue ?? "unknown"]
+                        )
+                    } else if !isWaiting && wasWaiting {
+                        PlayNowService.shared.logTelemetry(
+                            jellyfin: jellyfin,
+                            event: "stall_recovered",
+                            title: item.name,
+                            positionSeconds: seconds
+                        )
+                    }
+                    wasWaiting = isWaiting
                     guard seconds.isFinite, seconds > 0 else { continue }
                     await jellyfin.reportPlaybackProgress(
                         itemId: itemId,
@@ -160,6 +187,12 @@ struct JellyfinPlayerSheet: View {
             }
         } catch {
             errorMessage = error.localizedDescription
+            PlayNowService.shared.logTelemetry(
+                jellyfin: jellyfin,
+                event: "play_error",
+                title: item.name,
+                extra: ["error": error.localizedDescription]
+            )
             AppLogger.warning("JellyfinPlayerSheet: resolvePlayback failed — \(error)")
         }
     }
@@ -168,6 +201,12 @@ struct JellyfinPlayerSheet: View {
         progressTask?.cancel()
         progressTask = nil
         let seconds = player?.currentTime().seconds ?? 0
+        PlayNowService.shared.logTelemetry(
+            jellyfin: jellyfin,
+            event: "play_stop",
+            title: item.name,
+            positionSeconds: seconds
+        )
         player?.pause()
         player = nil
 
