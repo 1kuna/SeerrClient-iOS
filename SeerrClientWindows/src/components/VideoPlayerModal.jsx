@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
   ArrowLeft, X, Play, Pause, RotateCcw, RotateCw,
-  Volume2, VolumeX, Maximize, Minimize, Loader2, AlertTriangle
+  Volume2, VolumeX, Maximize, Minimize, Loader2, AlertTriangle, Subtitles
 } from 'lucide-react';
 
 function fmtTime(sec) {
@@ -40,6 +40,9 @@ export default function VideoPlayerModal({ item, onClose }) {
   const [muted, setMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [subtitleTracks, setSubtitleTracks] = useState([]);
+  const [activeSubIndex, setActiveSubIndex] = useState(null);
+  const [subMenuOpen, setSubMenuOpen] = useState(false);
 
   const bumpControls = () => {
     setControlsVisible(true);
@@ -72,6 +75,20 @@ export default function VideoPlayerModal({ item, onClose }) {
         if (cancelled) return;
         sessionRef.current = resolved;
 
+        // Discover external WebVTT text subtitle tracks (zero server burn-in)
+        if (!item.directHLSURL) {
+          const streams = item.MediaSources?.[0]?.MediaStreams || [];
+          const textSubs = streams
+            .filter((s) => s.Type === 'Subtitle' && s.IsTextSubtitleStream)
+            .map((s) => ({
+              index: s.Index,
+              label: s.DisplayTitle || s.Language || `Track ${s.Index}`,
+              lang: (s.Language || 'en').slice(0, 2),
+              url: `${resolved.streamURL.split('/videos/')[0].split('/Videos/')[0]}/Videos/${item.Id}/${resolved.mediaSourceId}/Subtitles/${s.Index}/0/Stream.vtt`,
+            }));
+          setSubtitleTracks(textSubs);
+        }
+
         const video = videoRef.current;
         if (!video) return;
         video.volume = volume;
@@ -92,8 +109,9 @@ export default function VideoPlayerModal({ item, onClose }) {
           const hls = new Hls({
             enableWorker: true,
             startFragPrefetch: true,
-            maxBufferLength: 30,
-            maxMaxBufferLength: 60,
+            maxBufferLength: 24,
+            maxMaxBufferLength: 48,
+            backBufferLength: 30,
             maxBufferHole: 0.5,
             startPosition: hasResume ? resumeSeconds : -1,
           });
@@ -301,6 +319,7 @@ export default function VideoPlayerModal({ item, onClose }) {
       <video
         ref={videoRef}
         playsInline
+        crossOrigin="anonymous"
         onClick={togglePlay}
         onDoubleClick={toggleFullscreen}
         onPlay={() => { setPaused(false); setBuffering(false); }}
@@ -325,7 +344,12 @@ export default function VideoPlayerModal({ item, onClose }) {
           objectFit: 'contain',
           background: '#000',
         }}
-      />
+      >
+        {activeSubIndex != null && (() => {
+          const t = subtitleTracks.find((s) => s.index === activeSubIndex);
+          return t ? <track key={t.index} kind="subtitles" src={t.url} srcLang={t.lang} label={t.label} default /> : null;
+        })()}
+      </video>
 
       {/* Top Gradient Overlay */}
       <div
@@ -536,9 +560,58 @@ export default function VideoPlayerModal({ item, onClose }) {
             </div>
           </div>
 
-          <button onClick={toggleFullscreen} style={ctrlBtnStyle} title="Fullscreen">
-            {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'relative' }}>
+            {subtitleTracks.length > 0 && (
+              <>
+                <button
+                  onClick={() => setSubMenuOpen((o) => !o)}
+                  style={{ ...ctrlBtnStyle, color: activeSubIndex != null ? '#60a5fa' : 'white' }}
+                  title="Captions / Subtitles"
+                >
+                  <Subtitles size={19} />
+                </button>
+                {subMenuOpen && (
+                  <div
+                    className="glass-card"
+                    style={{
+                      position: 'absolute',
+                      bottom: 46,
+                      right: 40,
+                      minWidth: 190,
+                      maxHeight: 260,
+                      overflowY: 'auto',
+                      padding: 6,
+                      background: 'rgba(15, 21, 35, 0.96)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 2,
+                    }}
+                  >
+                    <button
+                      className={activeSubIndex == null ? 'btn-primary' : 'btn-secondary'}
+                      style={{ padding: '6px 10px', fontSize: 12, justifyContent: 'flex-start' }}
+                      onClick={() => { setActiveSubIndex(null); setSubMenuOpen(false); }}
+                    >
+                      Off
+                    </button>
+                    {subtitleTracks.map((t) => (
+                      <button
+                        key={t.index}
+                        className={activeSubIndex === t.index ? 'btn-primary' : 'btn-secondary'}
+                        style={{ padding: '6px 10px', fontSize: 12, justifyContent: 'flex-start' }}
+                        onClick={() => { setActiveSubIndex(t.index); setSubMenuOpen(false); }}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+            <button onClick={toggleFullscreen} style={ctrlBtnStyle} title="Fullscreen">
+              {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -300,6 +300,7 @@ public final class JellyfinService {
             "MaxStreamingBitrate": maxBitrate,
             "AutoOpenLiveStream": true,
             "MediaSourceId": mediaSourceId,
+            "SubtitleStreamIndex": -1,
             "DeviceProfile": [
                 "MaxStreamingBitrate": maxBitrate,
                 "DirectPlayProfiles": [
@@ -319,10 +320,17 @@ public final class JellyfinService {
                         "Context": "Streaming",
                         "Protocol": "hls",
                         "MaxAudioChannels": "6",
-                        "MinSegments": 2,
+                        "MinSegments": 1,
                         "BreakOnNonKeyFrames": true,
                         "CopyTimestamps": true
                     ]
+                ],
+                "SubtitleProfiles": [
+                    ["Format": "vtt", "Method": "External"],
+                    ["Format": "srt", "Method": "External"],
+                    ["Format": "ass", "Method": "External"],
+                    ["Format": "ssa", "Method": "External"],
+                    ["Format": "subrip", "Method": "External"]
                 ],
                 "CodecProfiles": [
                     [
@@ -487,6 +495,21 @@ public final class JellyfinService {
                 "PositionTicks": ticks
             ]
         )
+        // Immediately stop any active server FFmpeg transcode for this session
+        if let token = accessToken, !token.isEmpty,
+           var comps = URLComponents(string: "\(normalizedBaseURL)/Videos/ActiveEncodings") {
+            comps.queryItems = [
+                URLQueryItem(name: "DeviceId", value: deviceId),
+                URLQueryItem(name: "PlaySessionId", value: playSessionId)
+            ]
+            if let url = comps.url {
+                var req = URLRequest(url: url)
+                req.httpMethod = "DELETE"
+                req.setValue(authorizationHeader(token: token), forHTTPHeaderField: "Authorization")
+                req.timeoutInterval = 5
+                _ = try? await session.data(for: req)
+            }
+        }
     }
 
     // MARK: - Private Networking
