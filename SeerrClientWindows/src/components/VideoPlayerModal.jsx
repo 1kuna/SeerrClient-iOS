@@ -27,6 +27,8 @@ export default function VideoPlayerModal({ item, onClose }) {
   const hideTimerRef = useRef(null);
   const stoppedRef = useRef(false);
   const lastTimeRef = useRef(0);
+  const pendingSeekRef = useRef(null);
+  const seekCommitTimerRef = useRef(null);
 
   const [status, setStatus] = useState('loading'); // loading | ready | error
   const [buffering, setBuffering] = useState(true);
@@ -115,9 +117,9 @@ export default function VideoPlayerModal({ item, onClose }) {
           const hls = new Hls({
             enableWorker: true,
             startFragPrefetch: true,
-            maxBufferLength: 24,
-            maxMaxBufferLength: 48,
-            backBufferLength: 30,
+            maxBufferLength: 60,
+            maxMaxBufferLength: 120,
+            backBufferLength: 300,
             maxBufferHole: 0.5,
             startPosition: hasResume ? resumeSeconds : -1,
           });
@@ -244,9 +246,9 @@ export default function VideoPlayerModal({ item, onClose }) {
         e.preventDefault();
         video.paused ? video.play() : video.pause();
       } else if (e.key === 'ArrowRight') {
-        video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10);
+        skip(10);
       } else if (e.key === 'ArrowLeft') {
-        video.currentTime = Math.max(0, video.currentTime - 10);
+        skip(-10);
       } else if (e.key.toLowerCase() === 'f') {
         toggleFullscreen();
       } else if (e.key.toLowerCase() === 'm') {
@@ -261,6 +263,7 @@ export default function VideoPlayerModal({ item, onClose }) {
       if (progressTimer) clearInterval(progressTimer);
       if (handoffTimer) clearInterval(handoffTimer);
       if (directFallbackTimer) clearTimeout(directFallbackTimer);
+      if (seekCommitTimerRef.current) clearTimeout(seekCommitTimerRef.current);
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('fullscreenchange', onFS);
@@ -326,8 +329,36 @@ export default function VideoPlayerModal({ item, onClose }) {
   function skip(delta) {
     const v = videoRef.current;
     if (!v) return;
-    v.currentTime = Math.max(0, Math.min(v.duration || Infinity, v.currentTime + delta));
+    const base = pendingSeekRef.current != null ? pendingSeekRef.current : (v.currentTime || 0);
+    const target = Math.max(0, Math.min(v.duration || Infinity, base + delta));
+    pendingSeekRef.current = target;
+    setCurrentTime(target);
     bumpControls();
+
+    // If target is already inside the local buffered range, jump immediately (0ms)!
+    let isBuffered = false;
+    try {
+      for (let i = 0; i < v.buffered.length; i++) {
+        if (target >= v.buffered.start(i) && target <= v.buffered.end(i)) {
+          isBuffered = true;
+          break;
+        }
+      }
+    } catch (_) {}
+
+    if (seekCommitTimerRef.current) clearTimeout(seekCommitTimerRef.current);
+    if (isBuffered) {
+      v.currentTime = target;
+      pendingSeekRef.current = null;
+    } else {
+      // Coalesce rapid unbuffered skips so Jellyfin only spawns 1 FFmpeg seek instead of N
+      seekCommitTimerRef.current = setTimeout(() => {
+        if (videoRef.current && pendingSeekRef.current != null) {
+          videoRef.current.currentTime = pendingSeekRef.current;
+          pendingSeekRef.current = null;
+        }
+      }, 240);
+    }
   }
 
   function toggleFullscreen() {
