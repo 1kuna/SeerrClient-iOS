@@ -63,6 +63,7 @@ export default function App() {
   const [watchlist, setWatchlist] = useState([]);
   const [toast, setToast] = useState(null);
   const notifiedStuckRef = useRef(new Set());
+  const libraryLoadedRef = useRef(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
 
@@ -102,6 +103,7 @@ export default function App() {
     setContinueWatching(cw.Items || []);
     setLibMovies(mv.Items || []);
     setLibShows(tv.Items || []);
+    libraryLoadedRef.current = true;
   }, [cfg?.jellyfinUserId]);
 
   const refreshDiscover = useCallback(async () => {
@@ -275,18 +277,21 @@ export default function App() {
       });
       setQueuedRequests(trulyQueued);
 
-      for (const q of trulyQueued) {
-        if (q.isStuck && q.hydrated && !notifiedStuckRef.current.has(q.id)) {
-          notifiedStuckRef.current.add(q.id);
-          const reason = q.noDigitalRelease
-            ? `${q.title} is still in theaters (no digital release yet — theater recordings are blocked).`
-            : `No good 4K or 1080p copy found for ${q.title} yet.`;
-          setToast({ title: `Download didn't start: ${q.title}`, body: reason, request: q });
-          try {
-            if (typeof Notification !== 'undefined') {
-              new Notification(`Download didn't start: ${q.title}`, { body: reason });
-            }
-          } catch (_) {}
+      if (libraryLoadedRef.current) {
+        for (const q of trulyQueued) {
+          const ageSec = q.createdAt ? (Date.now() - Date.parse(q.createdAt)) / 1000 : 0;
+          if (q.isStuck && q.hydrated && ageSec < 1800 && !notifiedStuckRef.current.has(q.id)) {
+            notifiedStuckRef.current.add(q.id);
+            const reason = q.noDigitalRelease
+              ? `${q.title} is still in theaters (no digital release yet — theater recordings are blocked).`
+              : `No good 4K or 1080p copy found for ${q.title} yet.`;
+            setToast({ title: `Download didn't start: ${q.title}`, body: reason, request: q });
+            try {
+              if (typeof Notification !== 'undefined') {
+                new Notification(`Download didn't start: ${q.title}`, { body: reason });
+              }
+            } catch (_) {}
+          }
         }
       }
     } catch (_) {}
