@@ -261,7 +261,7 @@ ipcMain.handle('jellyfin:request', async (_, { method = 'GET', path: reqPath, bo
   return text ? JSON.parse(text) : {};
 });
 
-// Jellyfin PlaybackInfo -> Direct Play (RTX HEVC) or fast QSV HLS URL
+// Jellyfin PlaybackInfo -> Direct Play (RTX HEVC MKV/MP4) or instant video-copy remux / QSV HLS
 ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId, forceTranscode = false }) => {
   const base = activeJellyfinBase();
   const isRemote = activeRoute === 'remote';
@@ -272,19 +272,21 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId, fo
     MaxStreamingBitrate: maxBitrate,
     AutoOpenLiveStream: true,
     MediaSourceId: mediaSourceId || itemId,
+    // Prevent Jellyfin from blocking 20-30s extracting/burning-in embedded MKV subtitle tracks
+    SubtitleStreamIndex: -1,
     DeviceProfile: {
       MaxStreamingBitrate: maxBitrate,
       DirectPlayProfiles: forceTranscode
         ? []
         : [
-            { Container: 'mp4,m4v,mov,webm', Type: 'Video', VideoCodec: 'h264,hevc,vp9,av1', AudioCodec: 'aac,mp3,opus,flac' },
+            { Container: 'mp4,m4v,mov,webm,mkv', Type: 'Video', VideoCodec: 'h264,hevc,vp9,av1', AudioCodec: 'aac,mp3,opus,flac' },
           ],
       TranscodingProfiles: [
         {
           Container: 'mp4',
           Type: 'Video',
           AudioCodec: 'aac',
-          VideoCodec: 'h264',
+          VideoCodec: forceTranscode ? 'h264' : 'hevc,h264',
           Context: 'Streaming',
           Protocol: 'hls',
           MaxAudioChannels: '6',
@@ -292,6 +294,13 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId, fo
           BreakOnNonKeyFrames: true,
           CopyTimestamps: true,
         },
+      ],
+      SubtitleProfiles: [
+        { Format: 'vtt', Method: 'External' },
+        { Format: 'srt', Method: 'External' },
+        { Format: 'ass', Method: 'External' },
+        { Format: 'ssa', Method: 'External' },
+        { Format: 'subrip', Method: 'External' },
       ],
       CodecProfiles: [
         {

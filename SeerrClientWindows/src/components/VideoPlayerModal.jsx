@@ -229,6 +229,12 @@ export default function VideoPlayerModal({ item, onClose }) {
         PositionTicks: Math.floor(secs * 10_000_000),
       },
     }).catch(() => {});
+    if (sess.playSessionId) {
+      window.kunaAPI.jellyfin({
+        method: 'DELETE',
+        path: `/Videos/ActiveEncodings?PlaySessionId=${encodeURIComponent(sess.playSessionId)}`,
+      }).catch(() => {});
+    }
   }
 
   function handleClose() {
