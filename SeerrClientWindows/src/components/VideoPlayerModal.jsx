@@ -51,8 +51,9 @@ export default function VideoPlayerModal({ item, onClose }) {
   useEffect(() => {
     let cancelled = false;
     let progressTimer = null;
+    let directFallbackTimer = null;
 
-    async function boot() {
+    async function boot(forceTranscode = false) {
       try {
         let resolved;
         if (item.directHLSURL) {
@@ -62,6 +63,7 @@ export default function VideoPlayerModal({ item, onClose }) {
           resolved = await window.kunaAPI.resolvePlayback({
             itemId: item.Id,
             mediaSourceId,
+            forceTranscode,
           });
         }
         if (cancelled) return;
@@ -85,8 +87,10 @@ export default function VideoPlayerModal({ item, onClose }) {
         if (resolved.isHLS && Hls.isSupported()) {
           const hls = new Hls({
             enableWorker: true,
+            startFragPrefetch: true,
             maxBufferLength: 30,
             maxMaxBufferLength: 60,
+            maxBufferHole: 0.5,
             startPosition: hasResume ? resumeSeconds : -1,
           });
           hlsRef.current = hls;
@@ -109,6 +113,16 @@ export default function VideoPlayerModal({ item, onClose }) {
         } else {
           video.src = resolved.streamURL;
           video.addEventListener('loadedmetadata', onReadyToPlay, { once: true });
+          // If hardware Direct Play (e.g. HEVC) fails to decode a frame within 4s, fall back to QSV HLS automatically
+          if (!forceTranscode && !item.directHLSURL) {
+            directFallbackTimer = setTimeout(() => {
+              if (!cancelled && video && video.readyState < 3 && video.currentTime === 0) {
+                video.removeAttribute('src');
+                video.load();
+                boot(true);
+              }
+            }, 4000);
+          }
         }
 
         if (item.directHLSURL) return;
@@ -184,6 +198,7 @@ export default function VideoPlayerModal({ item, onClose }) {
     return () => {
       cancelled = true;
       if (progressTimer) clearInterval(progressTimer);
+      if (directFallbackTimer) clearTimeout(directFallbackTimer);
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('fullscreenchange', onFS);

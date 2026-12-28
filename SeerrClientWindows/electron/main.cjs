@@ -7,6 +7,11 @@ const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
+// Unlock hardware HEVC (H.265) decoding via Windows Media Foundation / RTX GPU
+// so 4K MP4s Direct Play with instant scrubbing instead of server transcoding.
+app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,MediaFoundationClearPlayback');
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+
 const STORE_PATH = path.join(app.getPath('userData'), 'kuna-seerr-state.json');
 
 const DEFAULT_STATE = {
@@ -256,8 +261,8 @@ ipcMain.handle('jellyfin:request', async (_, { method = 'GET', path: reqPath, bo
   return text ? JSON.parse(text) : {};
 });
 
-// Jellyfin PlaybackInfo -> HLS URL
-ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) => {
+// Jellyfin PlaybackInfo -> Direct Play (RTX HEVC) or fast QSV HLS URL
+ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId, forceTranscode = false }) => {
   const base = activeJellyfinBase();
   const isRemote = activeRoute === 'remote';
   const maxBitrate = isRemote ? 35000000 : 120000000;
@@ -269,11 +274,11 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) 
     MediaSourceId: mediaSourceId || itemId,
     DeviceProfile: {
       MaxStreamingBitrate: maxBitrate,
-      DirectPlayProfiles: [
-        // Electron's stock Chromium build does not ship with a software HEVC decoder;
-        // let Jellyfin's Intel QuickSync (QSV) hardware-transcode HEVC to H.264 HLS cleanly.
-        { Container: 'mp4,m4v,mov,webm', Type: 'Video', VideoCodec: 'h264,vp9,av1', AudioCodec: 'aac,mp3,opus,flac' },
-      ],
+      DirectPlayProfiles: forceTranscode
+        ? []
+        : [
+            { Container: 'mp4,m4v,mov,webm', Type: 'Video', VideoCodec: 'h264,hevc,vp9,av1', AudioCodec: 'aac,mp3,opus,flac' },
+          ],
       TranscodingProfiles: [
         {
           Container: 'mp4',
@@ -283,7 +288,7 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) 
           Context: 'Streaming',
           Protocol: 'hls',
           MaxAudioChannels: '6',
-          MinSegments: 2,
+          MinSegments: 1,
           BreakOnNonKeyFrames: true,
           CopyTimestamps: true,
         },
