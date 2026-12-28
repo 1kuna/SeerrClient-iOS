@@ -64,6 +64,7 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const notifiedStuckRef = useRef(new Set());
   const libraryLoadedRef = useRef(false);
+  const libraryRef = useRef({ movies: [], shows: [] });
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
 
@@ -100,9 +101,12 @@ export default function App() {
       window.kunaAPI.jellyfin({ path: `/Users/${uid}/Items?IncludeItemTypes=Movie&Recursive=true&SortBy=DateCreated,SortName&SortOrder=Descending&Fields=${fields}` }).catch(() => ({ Items: [] })),
       window.kunaAPI.jellyfin({ path: `/Users/${uid}/Items?IncludeItemTypes=Series&Recursive=true&SortBy=DateCreated,SortName&SortOrder=Descending&Fields=${fields}` }).catch(() => ({ Items: [] })),
     ]);
+    const movies = mv.Items || [];
+    const shows = tv.Items || [];
+    libraryRef.current = { movies, shows };
     setContinueWatching(cw.Items || []);
-    setLibMovies(mv.Items || []);
-    setLibShows(tv.Items || []);
+    setLibMovies(movies);
+    setLibShows(shows);
     libraryLoadedRef.current = true;
   }, [cfg?.jellyfinUserId]);
 
@@ -146,7 +150,7 @@ export default function App() {
       );
       setWatchlist(hydrated);
     } catch (_) {}
-  }, [libMovies, libShows]);
+  }, []);
 
   const isInWatchlist = useCallback((item) => {
     const kind = item.mediaType === 'tv' || (!item.title && !!item.name) ? 'tv' : 'movie';
@@ -177,8 +181,8 @@ export default function App() {
       ]);
       const pnItems = pnRes?.items || [];
       const knownInLibrary = new Set([
-        ...libMovies.map((m) => `movie-${m.ProviderIds?.Tmdb || m.ProviderIds?.tmdb || ''}`),
-        ...libShows.map((s) => `tv-${s.ProviderIds?.Tmdb || s.ProviderIds?.tmdb || ''}`),
+        ...libraryRef.current.movies.map((m) => `movie-${m.ProviderIds?.Tmdb || m.ProviderIds?.tmdb || ''}`),
+        ...libraryRef.current.shows.map((s) => `tv-${s.ProviderIds?.Tmdb || s.ProviderIds?.tmdb || ''}`),
       ]);
       const seen = new Set();
       const items = [];
@@ -295,7 +299,7 @@ export default function App() {
         }
       }
     } catch (_) {}
-  }, [libMovies, libShows]);
+  }, []);
 
   useEffect(() => {
     if (!signedIn || !cfg) return;
