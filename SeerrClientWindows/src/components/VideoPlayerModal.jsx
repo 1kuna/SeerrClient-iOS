@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
-  ArrowLeft, Play, Pause, RotateCcw, RotateCw,
+  ArrowLeft, X, Play, Pause, RotateCcw, RotateCw,
   Volume2, VolumeX, Maximize, Minimize, Loader2, AlertTriangle
 } from 'lucide-react';
 
@@ -229,10 +229,10 @@ export default function VideoPlayerModal({ item, onClose }) {
         PositionTicks: Math.floor(secs * 10_000_000),
       },
     }).catch(() => {});
-    if (sess.playSessionId) {
+    if (sess.playSessionId && sess.deviceId) {
       window.kunaAPI.jellyfin({
         method: 'DELETE',
-        path: `/Videos/ActiveEncodings?PlaySessionId=${encodeURIComponent(sess.playSessionId)}`,
+        path: `/Videos/ActiveEncodings?DeviceId=${encodeURIComponent(sess.deviceId)}&PlaySessionId=${encodeURIComponent(sess.playSessionId)}`,
       }).catch(() => {});
     }
   }
@@ -293,6 +293,7 @@ export default function VideoPlayerModal({ item, onClose }) {
         justifyContent: 'center',
         cursor: controlsVisible ? 'default' : 'none',
         userSelect: 'none',
+        WebkitAppRegion: 'no-drag',
       }}
     >
       <video
@@ -335,34 +336,59 @@ export default function VideoPlayerModal({ item, onClose }) {
           background: 'linear-gradient(to bottom, rgba(0,0,0,0.82), transparent)',
           display: 'flex',
           alignItems: 'center',
+          justifyContent: 'space-between',
           gap: 14,
-          opacity: controlsVisible ? 1 : 0,
-          pointerEvents: controlsVisible ? 'auto' : 'none',
+          opacity: controlsVisible || status !== 'ready' || paused ? 1 : 0,
+          pointerEvents: controlsVisible || status !== 'ready' || paused ? 'auto' : 'none',
           transition: 'opacity 0.22s ease',
+          WebkitAppRegion: 'no-drag',
         }}
       >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+          <button
+            onClick={handleClose}
+            title="Back (Esc)"
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: '50%',
+              border: '1px solid rgba(255,255,255,0.18)',
+              background: 'rgba(255,255,255,0.1)',
+              backdropFilter: 'blur(14px)',
+              color: 'white',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              WebkitAppRegion: 'no-drag',
+            }}
+          >
+            <ArrowLeft size={18} />
+          </button>
+          <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: '-0.01em', textShadow: '0 2px 10px rgba(0,0,0,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {titleText}
+          </div>
+        </div>
         <button
           onClick={handleClose}
-          title="Back"
+          title="Close Player (Esc)"
           style={{
             width: 38,
             height: 38,
             borderRadius: '50%',
-            border: '1px solid rgba(255,255,255,0.16)',
-            background: 'rgba(255,255,255,0.08)',
+            border: '1px solid rgba(255,255,255,0.18)',
+            background: 'rgba(255,255,255,0.1)',
             backdropFilter: 'blur(14px)',
             color: 'white',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             cursor: 'pointer',
+            WebkitAppRegion: 'no-drag',
           }}
         >
-          <ArrowLeft size={18} />
+          <X size={18} />
         </button>
-        <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: '-0.01em', textShadow: '0 2px 10px rgba(0,0,0,0.7)' }}>
-          {titleText}
-        </div>
       </div>
 
       {/* Subtle Center Loading Spinner */}

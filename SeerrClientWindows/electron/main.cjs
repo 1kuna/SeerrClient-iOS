@@ -261,8 +261,8 @@ ipcMain.handle('jellyfin:request', async (_, { method = 'GET', path: reqPath, bo
   return text ? JSON.parse(text) : {};
 });
 
-// Jellyfin PlaybackInfo -> Direct Play (RTX HEVC MKV/MP4) or instant video-copy remux / QSV HLS
-ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId, forceTranscode = false }) => {
+// Jellyfin PlaybackInfo -> Direct Play (H.264/VP9/AV1 MP4) or 0.12s QSV H.264 HLS (no subtitle burn-in)
+ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId }) => {
   const base = activeJellyfinBase();
   const isRemote = activeRoute === 'remote';
   const maxBitrate = isRemote ? 35000000 : 120000000;
@@ -276,17 +276,17 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId, fo
     SubtitleStreamIndex: -1,
     DeviceProfile: {
       MaxStreamingBitrate: maxBitrate,
-      DirectPlayProfiles: forceTranscode
-        ? []
-        : [
-            { Container: 'mp4,m4v,mov,webm,mkv', Type: 'Video', VideoCodec: 'h264,hevc,vp9,av1', AudioCodec: 'aac,mp3,opus,flac' },
-          ],
+      DirectPlayProfiles: [
+        // Only advertise codecs Electron's Chromium reliably decodes natively;
+        // 4K HEVC/MKV uses Jellyfin's Intel QuickSync H.264 HLS (~0.12s first segment).
+        { Container: 'mp4,m4v,mov,webm', Type: 'Video', VideoCodec: 'h264,vp9,av1', AudioCodec: 'aac,mp3,opus,flac' },
+      ],
       TranscodingProfiles: [
         {
           Container: 'mp4',
           Type: 'Video',
           AudioCodec: 'aac',
-          VideoCodec: forceTranscode ? 'h264' : 'hevc,h264',
+          VideoCodec: 'h264',
           Context: 'Streaming',
           Protocol: 'hls',
           MaxAudioChannels: '6',
@@ -342,7 +342,7 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId, fo
     streamURL = `${base}/videos/${itemId}/master.m3u8?MediaSourceId=${mediaSourceId || itemId}&DeviceId=${state.deviceId}&ApiKey=${state.jellyfinToken}&PlaySessionId=${playSessionId}&VideoCodec=h264&AudioCodec=aac&SegmentContainer=mp4&MinSegments=2&TranscodingMaxAudioChannels=6`;
   }
 
-  return { streamURL, isHLS, playSessionId, mediaSourceId: src?.Id || mediaSourceId || itemId };
+  return { streamURL, isHLS, playSessionId, mediaSourceId: src?.Id || mediaSourceId || itemId, deviceId: state.deviceId };
 });
 
 // PlayNow Sequential Streamer Status
