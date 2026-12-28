@@ -36,10 +36,7 @@ struct DownloadsView: View {
                 if !monitor.queuedRequests.isEmpty {
                     queuedSection
                 }
-                if !monitor.recentCompleted.isEmpty {
-                    readyToWatchSection
-                }
-                if monitor.activeDownloads.isEmpty && monitor.queuedRequests.isEmpty && monitor.recentCompleted.isEmpty {
+                if monitor.activeDownloads.isEmpty && monitor.queuedRequests.isEmpty {
                     Text("No active downloads")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)

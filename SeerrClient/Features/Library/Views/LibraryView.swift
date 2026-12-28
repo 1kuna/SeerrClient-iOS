@@ -49,21 +49,6 @@ struct LibraryView: View {
             }
         }
         .navigationTitle("Library")
-        .toolbar {
-            if jellyfin.isConnected {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button(role: .destructive) {
-                            jellyfin.signOut()
-                        } label: {
-                            Label("Disconnect Jellyfin", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                }
-            }
-        }
         .fullScreenCover(item: $playingItem) { item in
             JellyfinPlayerSheet(item: item, jellyfin: jellyfin)
         }

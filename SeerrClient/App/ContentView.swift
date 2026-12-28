@@ -25,6 +25,12 @@ struct ContentView: View {
     @State private var isInLaunchPhase = !UITestLaunchConfiguration.current.disableLaunchAnimation
     @State private var selectedTab = UITestLaunchConfiguration.current.initialTab
     @State private var handoffPlayback: (item: JellyfinItem, resumeSeconds: Double, hotURL: URL?)?
+    @State private var activeUtilitySheet: UtilitySheet?
+
+    private enum UtilitySheet: String, Identifiable {
+        case watchlist, downloads, settings
+        var id: String { rawValue }
+    }
 
     private var defaultSessionTab: AppTab {
         UITestLaunchConfiguration.current.initialTab
@@ -230,11 +236,12 @@ struct ContentView: View {
 
     @ViewBuilder
     private var standardMainInterface: some View {
-        let supportsWatchlistRead = appState.activeServerCapabilities?.supportsWatchlistRead ?? false
+        let supportsWatchlistRead = appState.activeServerCapabilities?.supportsWatchlistRead ?? true
 
         TabView(selection: $selectedTab) {
             NavigationStack {
-                DiscoverView(onOpenDownloads: { selectedTab = .downloads })
+                DiscoverView(onOpenDownloads: { activeUtilitySheet = .downloads })
+                    .toolbar { topUtilityToolbar(showWatchlist: supportsWatchlistRead) }
                     .navigationDestination(for: MovieNavDestination.self) { dest in
                         MovieDetailView(movieId: dest.id, movieTitle: dest.title)
                     }
@@ -253,12 +260,14 @@ struct ContentView: View {
 
             NavigationStack {
                 LibraryView()
+                    .toolbar { topUtilityToolbar(showWatchlist: supportsWatchlistRead) }
             }
             .tabItem { Label("Library", systemImage: "play.rectangle.on.rectangle.fill") }
             .tag(AppTab.library)
 
             NavigationStack {
                 SearchView()
+                    .toolbar { topUtilityToolbar(showWatchlist: supportsWatchlistRead) }
                     .navigationDestination(for: MovieNavDestination.self) { dest in
                         MovieDetailView(movieId: dest.id, movieTitle: dest.title)
                     }
@@ -274,60 +283,74 @@ struct ContentView: View {
             }
             .tabItem { Label("Search", systemImage: "magnifyingglass") }
             .tag(AppTab.search)
-
+        }
+        .sheet(item: $activeUtilitySheet) { sheet in
             NavigationStack {
-                DownloadsView()
-                    .navigationDestination(for: MovieNavDestination.self) { dest in
-                        MovieDetailView(movieId: dest.id, movieTitle: dest.title)
+                Group {
+                    switch sheet {
+                    case .watchlist:
+                        WatchlistView()
+                    case .downloads:
+                        DownloadsView()
+                    case .settings:
+                        ProfileView()
                     }
-                    .navigationDestination(for: TvNavDestination.self) { dest in
-                        TvShowDetailView(tvId: dest.id, showTitle: dest.title)
-                    }
-                    .navigationDestination(for: RequestNavDestination.self) { dest in
-                        RequestDetailView(requestID: dest.requestID)
-                    }
-            }
-            .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
-            .badge(downloadMonitor.activeCount)
-            .tag(AppTab.downloads)
-
-            NavigationStack {
-                RequestListView()
-                    .navigationDestination(for: MovieNavDestination.self) { dest in
-                        MovieDetailView(movieId: dest.id, movieTitle: dest.title)
-                    }
-                    .navigationDestination(for: TvNavDestination.self) { dest in
-                        TvShowDetailView(tvId: dest.id, showTitle: dest.title)
-                    }
-                    .navigationDestination(for: CollectionNavDestination.self) { dest in
-                        CollectionDetailView(collectionId: dest.id, collectionName: dest.name)
-                    }
-            }
-            .tabItem { Label("Requests", systemImage: "tray.full") }
-            .tag(AppTab.requests)
-
-            if supportsWatchlistRead {
-                NavigationStack {
-                    WatchlistView()
-                        .navigationDestination(for: MovieNavDestination.self) { dest in
-                            MovieDetailView(movieId: dest.id, movieTitle: dest.title)
-                        }
-                        .navigationDestination(for: TvNavDestination.self) { dest in
-                            TvShowDetailView(tvId: dest.id, showTitle: dest.title)
-                        }
-                        .navigationDestination(for: CollectionNavDestination.self) { dest in
-                            CollectionDetailView(collectionId: dest.id, collectionName: dest.name)
-                        }
                 }
-                .tabItem { Label("Watchlist", systemImage: "bookmark") }
-                .tag(AppTab.watchlist)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { activeUtilitySheet = nil }
+                    }
+                }
+                .navigationDestination(for: MovieNavDestination.self) { dest in
+                    MovieDetailView(movieId: dest.id, movieTitle: dest.title)
+                }
+                .navigationDestination(for: TvNavDestination.self) { dest in
+                    TvShowDetailView(tvId: dest.id, showTitle: dest.title)
+                }
+                .navigationDestination(for: CollectionNavDestination.self) { dest in
+                    CollectionDetailView(collectionId: dest.id, collectionName: dest.name)
+                }
+                .navigationDestination(for: RequestNavDestination.self) { dest in
+                    RequestDetailView(requestID: dest.requestID)
+                }
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private func topUtilityToolbar(showWatchlist: Bool) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if showWatchlist {
+                Button {
+                    activeUtilitySheet = .watchlist
+                } label: {
+                    Image(systemName: "bookmark")
+                }
+                .accessibilityLabel("Watchlist")
             }
 
-            NavigationStack {
-                ProfileView()
+            Button {
+                activeUtilitySheet = .downloads
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: downloadMonitor.activeCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle")
+                        .foregroundStyle(downloadMonitor.activeCount > 0 ? .blue : .primary)
+                    if downloadMonitor.activeCount > 0 {
+                        Circle()
+                            .fill(.blue)
+                            .frame(width: 8, height: 8)
+                            .offset(x: 3, y: -2)
+                    }
+                }
             }
-            .tabItem { Label("Profile", systemImage: "person.circle") }
-            .tag(AppTab.profile)
+            .accessibilityLabel("Downloads")
+
+            Button {
+                activeUtilitySheet = .settings
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .accessibilityLabel("Settings")
         }
     }
 
