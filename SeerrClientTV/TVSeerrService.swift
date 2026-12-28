@@ -351,7 +351,8 @@ public final class TVSeerrService {
                                 backdropPath: nil,
                                 releaseDate: nil,
                                 firstAirDate: nil,
-                                voteAverage: nil
+                                voteAverage: nil,
+                                mediaInfo: nil
                             )
                         }
                         return TVMediaItem(
@@ -364,7 +365,8 @@ public final class TVSeerrService {
                             backdropPath: item.backdropPath,
                             releaseDate: item.releaseDate,
                             firstAirDate: item.firstAirDate,
-                            voteAverage: item.voteAverage
+                            voteAverage: item.voteAverage,
+                            mediaInfo: item.mediaInfo
                         )
                     }
                 }
