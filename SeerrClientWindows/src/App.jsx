@@ -65,6 +65,7 @@ export default function App() {
   const notifiedStuckRef = useRef(new Set());
   const libraryLoadedRef = useRef(false);
   const libraryRef = useRef({ movies: [], shows: [] });
+  const tmdbCacheRef = useRef(new Map());
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
 
@@ -142,8 +143,13 @@ export default function App() {
       const hydrated = await Promise.all(
         rows.map(async (row) => {
           const kind = row.mediaType === 'tv' ? 'tv' : 'movie';
+          const cacheKey = `${kind}-${row.tmdbId}`;
           try {
-            const det = await window.kunaAPI.seerr({ path: `/api/v1/${kind}/${row.tmdbId}` });
+            let det = tmdbCacheRef.current.get(cacheKey);
+            if (!det) {
+              det = await window.kunaAPI.seerr({ path: `/api/v1/${kind}/${row.tmdbId}` });
+              tmdbCacheRef.current.set(cacheKey, det);
+            }
             return { ...det, id: row.tmdbId, mediaType: kind };
           } catch (_) {
             return { id: row.tmdbId, mediaType: kind, title: kind === 'movie' ? row.title : undefined, name: kind === 'tv' ? row.title : undefined };
@@ -230,7 +236,12 @@ export default function App() {
           const tmdbId = r.media?.tmdbId;
           const ageSec = r.createdAt ? (Date.now() - Date.parse(r.createdAt)) / 1000 : 0;
           try {
-            const det = await window.kunaAPI.seerr({ path: `/api/v1/${kind}/${tmdbId}` });
+            const cacheKey = `${kind}-${tmdbId}`;
+            let det = tmdbCacheRef.current.get(cacheKey);
+            if (!det) {
+              det = await window.kunaAPI.seerr({ path: `/api/v1/${kind}/${tmdbId}` });
+              tmdbCacheRef.current.set(cacheKey, det);
+            }
             let noDigitalRelease = false;
             if (kind === 'movie') {
               const now = Date.now();
@@ -646,7 +657,7 @@ export default function App() {
                   {searchResults.map((item) => (
                     <div key={`${item.mediaType}-${item.id}`} className="poster-card" onClick={() => setSelectedSeerrItem(item)}>
                       <div className="poster-frame">
-                        {item.posterPath && <img src={`https://image.tmdb.org/t/p/w342${item.posterPath}`} alt={item.title || item.name} />}
+                        {item.posterPath && <img loading="lazy" decoding="async" src={`https://image.tmdb.org/t/p/w342${item.posterPath}`} alt={item.title || item.name} />}
                         <div className="poster-badges">
                           {item.mediaInfo?.status === 5 && <span className="badge green">Available</span>}
                         </div>
@@ -673,7 +684,7 @@ export default function App() {
                     {watchlist.map((item) => (
                       <div key={`wl-${item.mediaType}-${item.id}`} className="poster-card" style={{ width: 'auto' }} onClick={() => setSelectedSeerrItem(item)}>
                         <div className="poster-frame">
-                          {item.posterPath && <img src={`https://image.tmdb.org/t/p/w342${item.posterPath}`} alt={item.title || item.name} />}
+                          {item.posterPath && <img loading="lazy" decoding="async" src={`https://image.tmdb.org/t/p/w342${item.posterPath}`} alt={item.title || item.name} />}
                         </div>
                         <div className="poster-title">{item.title || item.name}</div>
                         <div className="poster-sub">{(item.releaseDate || item.firstAirDate || '').slice(0, 4)}</div>
@@ -1099,7 +1110,7 @@ function PosterShelf({ title, items, onSelect }) {
         {items.map((item) => (
           <div key={`${item.mediaType || 'm'}-${item.id}`} className="poster-card" onClick={() => onSelect(item)}>
             <div className="poster-frame">
-              {item.posterPath && <img src={`https://image.tmdb.org/t/p/w342${item.posterPath}`} alt={item.title || item.name} />}
+              {item.posterPath && <img loading="lazy" decoding="async" src={`https://image.tmdb.org/t/p/w342${item.posterPath}`} alt={item.title || item.name} />}
               <div className="poster-badges">
                 {item.mediaInfo?.status === 5 && <span className="badge green">Available</span>}
               </div>
