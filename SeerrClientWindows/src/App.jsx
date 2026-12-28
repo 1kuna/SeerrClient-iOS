@@ -144,7 +144,7 @@ export default function App() {
       );
       setWatchlist(hydrated);
     } catch (_) {}
-  }, []);
+  }, [libMovies, libShows]);
 
   const isInWatchlist = useCallback((item) => {
     const kind = item.mediaType === 'tv' || (!item.title && !!item.name) ? 'tv' : 'movie';
@@ -174,12 +174,20 @@ export default function App() {
         window.kunaAPI.playNowStatus().catch(() => ({ items: [] })),
       ]);
       const pnItems = pnRes?.items || [];
+      const knownInLibrary = new Set([
+        ...libMovies.map((m) => `movie-${m.ProviderIds?.Tmdb || m.ProviderIds?.tmdb || ''}`),
+        ...libShows.map((s) => `tv-${s.ProviderIds?.Tmdb || s.ProviderIds?.tmdb || ''}`),
+      ]);
       const seen = new Set();
       const items = [];
       const queued = [];
       for (const r of reqs.results || []) {
         const dls = [...(r.media?.downloadStatus || []), ...(r.media?.downloadStatus4k || [])];
+        const kind = r.type === 'tv' ? 'tv' : 'movie';
         if (dls.length === 0 && r.status === 2 && (r.media?.status === 2 || r.media?.status === 3)) {
+          if (knownInLibrary.has(`${kind}-${r.media?.tmdbId || ''}`)) {
+            continue;
+          }
           queued.push(r);
           continue;
         }
@@ -248,9 +256,20 @@ export default function App() {
           }
         })
       );
-      setQueuedRequests(hydratedQueued);
+      // Also skip any request whose title matches a completed (100%) torrent in qBittorrent
+      const finishedTorrentNames = torrents
+        .filter((t) => (t.progress ?? 0) >= 0.999 || /UP$/i.test(t.state || ''))
+        .map((t) => (t.name || '').toLowerCase());
 
-      for (const q of hydratedQueued) {
+      const trulyQueued = hydratedQueued.filter((q) => {
+        const normTitle = (q.title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        if (!normTitle) return true;
+        const alreadyDone = finishedTorrentNames.some((n) => n.replace(/[^a-z0-9]+/g, ' ').includes(normTitle));
+        return !alreadyDone;
+      });
+      setQueuedRequests(trulyQueued);
+
+      for (const q of trulyQueued) {
         if (q.isStuck && !notifiedStuckRef.current.has(q.id)) {
           notifiedStuckRef.current.add(q.id);
           const reason = q.noDigitalRelease
@@ -265,7 +284,7 @@ export default function App() {
         }
       }
     } catch (_) {}
-  }, []);
+  }, [libMovies, libShows]);
 
   useEffect(() => {
     if (!signedIn || !cfg) return;
