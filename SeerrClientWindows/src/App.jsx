@@ -288,6 +288,7 @@ export default function App() {
             }
             return {
               id: r.id,
+              mediaId: r.media?.id || null,
               tmdbId,
               mediaType: kind,
               title: det.title || det.name || `Request #${r.id}`,
@@ -868,6 +869,9 @@ export default function App() {
                                         body: { tmdbId: q.tmdbId, mediaType: q.mediaType, title: q.title },
                                       }).catch(() => {});
                                       await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
+                                      if (q.mediaId) {
+                                        await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/media/${q.mediaId}` }).catch(() => {});
+                                      }
                                       refreshWatchlist();
                                       refreshDownloads();
                                     }}
@@ -880,6 +884,9 @@ export default function App() {
                                   style={{ padding: '6px 12px', fontSize: 12, color: '#f87171', borderColor: 'rgba(248,113,113,0.35)' }}
                                   onClick={async () => {
                                     await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
+                                    if (q.mediaId) {
+                                      await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/media/${q.mediaId}` }).catch(() => {});
+                                    }
                                     refreshDownloads();
                                   }}
                                 >
@@ -1047,6 +1054,9 @@ export default function App() {
                     body: { tmdbId: q.tmdbId, mediaType: q.mediaType, title: q.title },
                   }).catch(() => {});
                   await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
+                  if (q.mediaId) {
+                    await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/media/${q.mediaId}` }).catch(() => {});
+                  }
                   setToast(null);
                   refreshWatchlist();
                   refreshDownloads();

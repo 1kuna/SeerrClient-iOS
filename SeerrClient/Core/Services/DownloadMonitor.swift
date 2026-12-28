@@ -238,13 +238,8 @@ public final class DownloadMonitor {
             let response = try await requestRepo.fetchRequests(filter: .all, skip: 0, take: 40)
             let requests = response.results ?? []
 
-            // Resolve missing metadata concurrently for requests that have active downloads,
-            // are processing, or are recently available.
-            let interesting = requests.filter { req in
-                let status = req.media?.status ?? 1
-                let hasDownloads = !(req.media?.activeDownloads.isEmpty ?? true)
-                return hasDownloads || status == 2 || status == 3 || status == 4 || status == 5
-            }
+            // Resolve missing metadata concurrently for ALL fetched requests (including Seerr v2 status 7)
+            let interesting = requests
 
             // Fetch live qBittorrent + PlayNow sequential telemetry in parallel
             async let qbitTask = QBittorrentService.shared.fetchTorrents()
@@ -267,7 +262,8 @@ public final class DownloadMonitor {
                 let mediaType = req.inferredMediaType ?? .movie
                 let tmdbID = req.media?.tmdbId
                 let meta = metadata(for: tmdbID, mediaType: mediaType)
-                let title = meta?.title ?? RequestPresentation.title(for: req, preferredTitle: nil, explicitType: mediaType)
+                let jellyfinItem = tmdbID.flatMap { JellyfinService.shared.findItem(tmdbId: $0, mediaType: mediaType) }
+                let title = meta?.title ?? jellyfinItem?.name ?? RequestPresentation.title(for: req, preferredTitle: nil, explicitType: mediaType)
                 let posterPath = meta?.posterPath
 
                 let stdDownloads = req.media?.downloadStatus ?? []
@@ -321,7 +317,7 @@ public final class DownloadMonitor {
                 }
 
                 let mediaStatus = req.media?.status ?? 1
-                let alreadyInJellyfin = tmdbID.flatMap { JellyfinService.shared.findItem(tmdbId: $0, mediaType: mediaType) } != nil
+                let alreadyInJellyfin = jellyfinItem != nil
 
                 if stdDownloads.isEmpty && fourKDownloads.isEmpty && req.status == 2 && (mediaStatus == 2 || mediaStatus == 3) && !alreadyInJellyfin {
                     // Promote immediately from qBittorrent before Seerr's 60s Download Sync catches up!

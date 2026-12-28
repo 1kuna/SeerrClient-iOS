@@ -319,7 +319,7 @@ public final class JellyfinService {
                         "VideoCodec": "hevc,h264",
                         "Context": "Streaming",
                         "Protocol": "hls",
-                        "MaxAudioChannels": "6",
+                        "MaxAudioChannels": "2",
                         "MinSegments": 1,
                         "BreakOnNonKeyFrames": false,
                         "CopyTimestamps": true
@@ -356,7 +356,7 @@ public final class JellyfinService {
                         "Type": "VideoAudio",
                         "Codec": "aac,ac3,eac3",
                         "Conditions": [
-                            ["Condition": "LessThanEqual", "Property": "AudioChannels", "Value": "8", "IsRequired": false]
+                            ["Condition": "LessThanEqual", "Property": "AudioChannels", "Value": "6", "IsRequired": false]
                         ]
                     ]
                 ]

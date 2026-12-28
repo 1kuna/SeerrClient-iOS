@@ -208,10 +208,15 @@ struct DownloadsView: View {
                     ForEach(monitor.recentCompleted) { entry in
                         let jellyfinMatch = entry.tmdbID.flatMap { jellyfin.findItem(tmdbId: $0, mediaType: entry.mediaType) }
                         HStack(spacing: 12) {
-                            posterImage(path: entry.posterPath, width: 48, height: 72)
+                            posterImage(
+                                path: entry.posterPath,
+                                fallbackURL: jellyfinMatch.flatMap { jellyfin.primaryImageURL(for: $0.id, maxWidth: 200) },
+                                width: 48,
+                                height: 72
+                            )
 
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(entry.title)
+                                Text(jellyfinMatch?.name ?? entry.title)
                                     .font(.subheadline.weight(.semibold))
                                     .lineLimit(2)
 
@@ -257,8 +262,8 @@ struct DownloadsView: View {
     }
 
     @ViewBuilder
-    private func posterImage(path: String?, width: CGFloat, height: CGFloat) -> some View {
-        AsyncImage(url: TMDBImageURL.poster(path: path, size: .w185)) { phase in
+    private func posterImage(path: String?, fallbackURL: URL? = nil, width: CGFloat, height: CGFloat) -> some View {
+        AsyncImage(url: TMDBImageURL.poster(path: path, size: .w185) ?? fallbackURL) { phase in
             switch phase {
             case .success(let image):
                 image.resizable().aspectRatio(contentMode: .fill)
