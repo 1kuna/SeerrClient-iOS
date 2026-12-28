@@ -181,7 +181,7 @@ public final class DownloadMonitor {
         pollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self else { break }
-                if self.appState?.showMainInterface == true {
+                if self.appState?.showMainInterface == true && !JellyfinService.shared.isFullscreenPlaybackActive {
                     await self.refreshNow()
                 }
                 let intervalSeconds: UInt64 = self.activeDownloads.isEmpty ? 20 : 3

@@ -5,8 +5,10 @@
 // native HLS video playback (with automatic HEVC/H.264 remux + QuickSync transcode),
 // and playback position sync.
 
+import AVFoundation
 import Foundation
 import Observation
+import VideoToolbox
 
 // MARK: - JellyfinService
 
@@ -35,6 +37,30 @@ public final class JellyfinService {
 
     public private(set) var accessToken: String? {
         didSet { UserDefaults.standard.set(accessToken, forKey: Keys.accessToken) }
+    }
+
+    public var ecoStreamingEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(ecoStreamingEnabled, forKey: Keys.ecoStreaming)
+            prewarmedPlayback.removeAll()
+        }
+    }
+
+    /// True while fullscreen video playback is active — pauses all background polling
+    /// (Handoff, Downloads, Library) so the radio sleeps and ProMotion drops to 24Hz.
+    @ObservationIgnored
+    public var isFullscreenPlaybackActive: Bool = false
+
+    public var shouldUseLowPowerProfile: Bool {
+#if os(iOS)
+        if ecoStreamingEnabled || ProcessInfo.processInfo.isLowPowerModeEnabled {
+            return true
+        }
+        let thermal = ProcessInfo.processInfo.thermalState
+        return thermal == .serious || thermal == .critical
+#else
+        return false
+#endif
     }
 
     // MARK: - Live Library State
@@ -68,12 +94,27 @@ public final class JellyfinService {
     @ObservationIgnored
     private let deviceId: String
 
+    public struct PrewarmedPlayback {
+        public let url: URL
+        public let playSessionId: String
+        public let authHeader: String
+        public let isDirectPlay: Bool
+        public let asset: AVURLAsset?
+        public let cachedAt: Date
+    }
+
+    @ObservationIgnored
+    private var prewarmedPlayback: [String: PrewarmedPlayback] = [:]
+    @ObservationIgnored
+    private var prewarmInFlight: Set<String> = []
+
     private enum Keys {
         static let serverURL = "SeerrClient.jellyfin.serverURL"
         static let username = "SeerrClient.jellyfin.username"
         static let userId = "SeerrClient.jellyfin.userId"
         static let accessToken = "SeerrClient.jellyfin.accessToken"
         static let deviceId = "SeerrClient.jellyfin.deviceId"
+        static let ecoStreaming = "SeerrClient.jellyfin.ecoStreaming"
     }
 
     public init(session: URLSession = .shared) {
@@ -83,6 +124,7 @@ public final class JellyfinService {
         self.username = defaults.string(forKey: Keys.username)
         self.userId = defaults.string(forKey: Keys.userId)
         self.accessToken = defaults.string(forKey: Keys.accessToken)
+        self.ecoStreamingEnabled = defaults.bool(forKey: Keys.ecoStreaming)
         if let savedDevice = defaults.string(forKey: Keys.deviceId), !savedDevice.isEmpty {
             self.deviceId = savedDevice
         } else {
@@ -207,6 +249,10 @@ public final class JellyfinService {
             tvShows = showItems
             lastSyncedAt = Date()
             lastError = nil
+            // Silently pre-warm the #1 Continue Watching movie so tapping it starts in <500ms
+            if !isFullscreenPlaybackActive, let top = resumeItems.first, !top.isSeries {
+                prewarmPlayback(for: top)
+            }
         } catch {
             lastError = error.localizedDescription
             AppLogger.warning("JellyfinService: refreshLibrary failed — \(error)")
@@ -294,7 +340,15 @@ public final class JellyfinService {
         }
 
         let isRemote = base.contains(".ts.net")
-        let maxBitrate = isRemote ? 35_000_000 : 120_000_000
+        let eco = shouldUseLowPowerProfile
+        let maxBitrate = eco ? 12_000_000 : (isRemote ? 35_000_000 : 120_000_000)
+
+        // Only advertise AV1 Direct Play on chips with hardware AV1 decode (A17 Pro / M3+)
+        // so older devices never melt their CPU running software AV1 decoding.
+        var directVideoCodecs = "hevc,h264"
+        if VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) {
+            directVideoCodecs += ",av1"
+        }
 
         var body: [String: Any] = [
             "MaxStreamingBitrate": maxBitrate,
@@ -307,7 +361,7 @@ public final class JellyfinService {
                     [
                         "Container": "mp4,m4v,mov",
                         "Type": "Video",
-                        "VideoCodec": "hevc,h264,av1",
+                        "VideoCodec": directVideoCodecs,
                         "AudioCodec": "aac,ac3,eac3,alac,flac"
                     ]
                 ],
@@ -409,6 +463,52 @@ public final class JellyfinService {
             throw JellyfinError.invalidURL
         }
         return (fallback, playSessionId, auth)
+    }
+
+    /// Pre-resolves `PlaybackInfo` and pre-loads the MP4 `moov` header into an `AVURLAsset`
+    /// in the background so tapping Play or Switch starts in <500ms.
+    public func prewarmPlayback(for item: JellyfinItem) {
+        guard !item.isSeries else { return }
+        prewarmPlayback(itemId: item.id, mediaSourceId: item.primaryMediaSourceId)
+    }
+
+    public func prewarmPlayback(itemId: String, mediaSourceId: String) {
+        guard isConnected, !isFullscreenPlaybackActive else { return }
+        if let existing = prewarmedPlayback[itemId], Date().timeIntervalSince(existing.cachedAt) < 180 {
+            return
+        }
+        guard prewarmInFlight.insert(itemId).inserted else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.prewarmInFlight.remove(itemId) }
+            do {
+                let resolved = try await self.resolvePlayback(itemId: itemId, mediaSourceId: mediaSourceId)
+                let isDirect = resolved.url.absoluteString.contains("Static=true")
+                var warmAsset: AVURLAsset? = nil
+                if isDirect {
+                    let asset = AVURLAsset(url: resolved.url)
+                    // Pre-fetch only the faststart MP4 moov atom (tiny ~200KB header, 0 transcode)
+                    _ = try? await asset.load(.duration, .isPlayable)
+                    warmAsset = asset
+                }
+                self.prewarmedPlayback[itemId] = PrewarmedPlayback(
+                    url: resolved.url,
+                    playSessionId: resolved.playSessionId,
+                    authHeader: resolved.authHeader,
+                    isDirectPlay: isDirect,
+                    asset: warmAsset,
+                    cachedAt: Date()
+                )
+            } catch {}
+        }
+    }
+
+    public func consumePrewarmedPlayback(itemId: String) -> PrewarmedPlayback? {
+        guard let cached = prewarmedPlayback.removeValue(forKey: itemId),
+              Date().timeIntervalSince(cached.cachedAt) < 180 else {
+            return nil
+        }
+        return cached
     }
 
     public struct ExternalSubtitleTrack: Identifiable, Hashable, Sendable {

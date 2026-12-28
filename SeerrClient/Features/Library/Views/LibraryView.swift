@@ -78,7 +78,7 @@ struct LibraryView: View {
             }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(20))
-                if !Task.isCancelled, jellyfin.isConnected {
+                if !Task.isCancelled, jellyfin.isConnected, !jellyfin.isFullscreenPlaybackActive {
                     await jellyfin.refreshLibrary()
                 }
             }
@@ -614,7 +614,10 @@ struct LibraryItemDetailSheet: View {
             }
         }
         .task {
-            guard item.isSeries else { return }
+            if !item.isSeries {
+                jellyfin.prewarmPlayback(for: item)
+                return
+            }
             isLoadingEpisodes = true
             defer { isLoadingEpisodes = false }
             episodes = (try? await jellyfin.fetchEpisodes(seriesId: item.id)) ?? []

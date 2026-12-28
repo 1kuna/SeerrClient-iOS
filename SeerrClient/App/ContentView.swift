@@ -215,8 +215,16 @@ struct ContentView: View {
         .task(id: jellyfinService.isConnected) {
             guard jellyfinService.isConnected else { return }
             while !Task.isCancelled {
-                await HandoffManager.shared.refresh(jellyfin: jellyfinService)
-                try? await Task.sleep(for: .seconds(2.5))
+                if !jellyfinService.isFullscreenPlaybackActive {
+                    await HandoffManager.shared.refresh(jellyfin: jellyfinService)
+                    if let remote = HandoffManager.shared.remoteSession {
+                        jellyfinService.prewarmPlayback(
+                            itemId: remote.itemId,
+                            mediaSourceId: remote.mediaSourceId ?? remote.itemId
+                        )
+                    }
+                }
+                try? await Task.sleep(for: .seconds(3.5))
             }
         }
         .fullScreenCover(isPresented: Binding(

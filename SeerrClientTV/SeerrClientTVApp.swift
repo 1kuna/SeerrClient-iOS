@@ -79,8 +79,16 @@ struct TVRootView: View {
         .task(id: jellyfin.isConnected) {
             guard jellyfin.isConnected else { return }
             while !Task.isCancelled {
-                await HandoffManager.shared.refresh(jellyfin: jellyfin)
-                try? await Task.sleep(for: .seconds(2.5))
+                if !jellyfin.isFullscreenPlaybackActive {
+                    await HandoffManager.shared.refresh(jellyfin: jellyfin)
+                    if let remote = HandoffManager.shared.remoteSession {
+                        jellyfin.prewarmPlayback(
+                            itemId: remote.itemId,
+                            mediaSourceId: remote.mediaSourceId ?? remote.itemId
+                        )
+                    }
+                }
+                try? await Task.sleep(for: .seconds(3.5))
             }
         }
         .fullScreenCover(item: Binding(
@@ -413,8 +421,10 @@ private struct TVLibraryTab: View {
         .scrollClipDisabled()
         .task {
             while !Task.isCancelled {
-                await jellyfin.refreshLibrary()
-                await seerr.refreshWatchlist()
+                if !jellyfin.isFullscreenPlaybackActive {
+                    await jellyfin.refreshLibrary()
+                    await seerr.refreshWatchlist()
+                }
                 try? await Task.sleep(for: .seconds(20))
             }
         }
