@@ -45,8 +45,36 @@ public struct PlayNowItem: Codable, Sendable, Identifiable, Hashable {
     }
 }
 
+public struct PlayNowSavedProgress: Codable, Sendable, Hashable {
+    public let hash: String?
+    public let tmdbId: String?
+    public let title: String?
+    public let positionSeconds: Double
+    public let durationSeconds: Double?
+    public let updatedAt: Double?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hash = try c.decodeIfPresent(String.self, forKey: .hash)
+        if let s = try? c.decodeIfPresent(String.self, forKey: .tmdbId) {
+            tmdbId = s
+        } else if let n = try? c.decodeIfPresent(Int.self, forKey: .tmdbId) {
+            tmdbId = String(n)
+        } else {
+            tmdbId = nil
+        }
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        positionSeconds = (try? c.decode(Double.self, forKey: .positionSeconds)) ?? 0
+        durationSeconds = try? c.decodeIfPresent(Double.self, forKey: .durationSeconds)
+        updatedAt = try? c.decodeIfPresent(Double.self, forKey: .updatedAt)
+    }
+}
+
 private struct PlayNowStatusResponse: Codable, Sendable {
     let items: [PlayNowItem]
+    let completedNames: [String]?
+    let completedTmdbIds: [String]?
+    let playNowProgress: [String: PlayNowSavedProgress]?
 }
 
 // MARK: - PlayNowService
@@ -58,6 +86,9 @@ public final class PlayNowService {
     public static let shared = PlayNowService()
 
     public private(set) var items: [PlayNowItem] = []
+    public private(set) var completedNames: [String] = []
+    public private(set) var completedTmdbIds: Set<String> = []
+    public private(set) var savedProgress: [String: PlayNowSavedProgress] = [:]
 
     @ObservationIgnored
     private let session: URLSession
@@ -96,8 +127,84 @@ public final class PlayNowService {
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
             let decoded = try JSONDecoder().decode(PlayNowStatusResponse.self, from: data)
             items = decoded.items
+            completedNames = decoded.completedNames ?? []
+            completedTmdbIds = Set(decoded.completedTmdbIds ?? [])
+            savedProgress = decoded.playNowProgress ?? [:]
         } catch {
             // Non-fatal: PlayNow is an enhancement on top of normal downloads
+        }
+    }
+
+    public func savedProgressFor(hash: String? = nil, tmdbId: Int? = nil, title: String? = nil) -> PlayNowSavedProgress? {
+        if let hash, !hash.isEmpty, let hit = savedProgress[hash] { return hit }
+        let tmdbStr = tmdbId.map(String.init)
+        let titleLower = title?.lowercased()
+        for v in savedProgress.values {
+            if let tmdbStr, let vt = v.tmdbId, vt == tmdbStr { return v }
+            if let titleLower, !titleLower.isEmpty, v.title?.lowercased() == titleLower { return v }
+        }
+        return nil
+    }
+
+    public func savePlayNowProgress(
+        hash: String,
+        tmdbId: Int? = nil,
+        title: String,
+        positionSeconds: Double,
+        durationSeconds: Double? = nil,
+        jellyfin: JellyfinService = .shared,
+        routeManager: NetworkRouteManager = .shared
+    ) async {
+        guard positionSeconds > 5, let token = jellyfin.accessToken, !token.isEmpty else { return }
+        let base = activeBaseURL(routeManager: routeManager)
+        guard let url = URL(string: "\(base)/api/playnow/progress?api_key=\(token)") else { return }
+        var body: [String: Any] = [
+            "hash": hash,
+            "title": title,
+            "positionSeconds": positionSeconds
+        ]
+        if let tmdbId { body["tmdbId"] = tmdbId }
+        if let durationSeconds, durationSeconds.isFinite, durationSeconds > 0 {
+            body["durationSeconds"] = durationSeconds
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 5
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        _ = try? await session.data(for: req)
+    }
+
+    public func downloadEpisodes(
+        tmdbId: Int,
+        tvdbId: Int? = nil,
+        title: String,
+        episodes: [(seasonNumber: Int, episodeNumber: Int)],
+        jellyfin: JellyfinService = .shared,
+        routeManager: NetworkRouteManager = .shared
+    ) async throws {
+        guard let token = jellyfin.accessToken, !token.isEmpty else {
+            throw URLError(.userAuthenticationRequired)
+        }
+        let base = activeBaseURL(routeManager: routeManager)
+        guard let url = URL(string: "\(base)/api/tv/download-episodes?api_key=\(token)") else {
+            throw URLError(.badURL)
+        }
+        var body: [String: Any] = [
+            "tmdbId": tmdbId,
+            "title": title,
+            "episodes": episodes.map { ["seasonNumber": $0.seasonNumber, "episodeNumber": $0.episodeNumber] }
+        ]
+        if let tvdbId { body["tvdbId"] = tvdbId }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 20
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let msg = String(data: data, encoding: .utf8) ?? "Episode download failed"
+            throw NSError(domain: "Cinera", code: (resp as? HTTPURLResponse)?.statusCode ?? 500, userInfo: [NSLocalizedDescriptionKey: msg])
         }
     }
 

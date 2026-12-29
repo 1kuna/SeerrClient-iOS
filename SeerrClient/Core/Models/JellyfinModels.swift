@@ -44,6 +44,25 @@ public struct JellyfinItemsResponse: Codable, Sendable {
 
 // MARK: - JellyfinItem
 
+public struct JellyfinChapter: Codable, Sendable, Hashable {
+    public let startPositionTicks: Int64?
+    public let name: String?
+
+    enum CodingKeys: String, CodingKey {
+        case startPositionTicks = "StartPositionTicks"
+        case name = "Name"
+    }
+
+    public init(startPositionTicks: Int64? = nil, name: String? = nil) {
+        self.startPositionTicks = startPositionTicks
+        self.name = name
+    }
+
+    public var startSeconds: Double {
+        Double(startPositionTicks ?? 0) / 10_000_000.0
+    }
+}
+
 public struct JellyfinItem: Codable, Sendable, Identifiable, Hashable {
     public let id: String
     public let name: String
@@ -61,6 +80,7 @@ public struct JellyfinItem: Codable, Sendable, Identifiable, Hashable {
     public let providerIds: [String: String]?
     public let userData: JellyfinUserData?
     public let mediaSources: [JellyfinMediaSource]?
+    public let chapters: [JellyfinChapter]?
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
@@ -79,6 +99,7 @@ public struct JellyfinItem: Codable, Sendable, Identifiable, Hashable {
         case providerIds = "ProviderIds"
         case userData = "UserData"
         case mediaSources = "MediaSources"
+        case chapters = "Chapters"
     }
 
     public init(
@@ -97,7 +118,8 @@ public struct JellyfinItem: Codable, Sendable, Identifiable, Hashable {
         indexNumber: Int? = nil,
         providerIds: [String: String]? = nil,
         userData: JellyfinUserData? = nil,
-        mediaSources: [JellyfinMediaSource]? = nil
+        mediaSources: [JellyfinMediaSource]? = nil,
+        chapters: [JellyfinChapter]? = nil
     ) {
         self.id = id
         self.name = name
@@ -115,6 +137,7 @@ public struct JellyfinItem: Codable, Sendable, Identifiable, Hashable {
         self.providerIds = providerIds
         self.userData = userData
         self.mediaSources = mediaSources
+        self.chapters = chapters
     }
 
     // MARK: - Computed Metadata

@@ -472,22 +472,59 @@ function activePlayNowBase() {
   }
 }
 
-// PlayNow Sequential Streamer Status
+// PlayNow Sequential Streamer Status + Completed Hints + Saved PlayNow Progress
 ipcMain.handle('playnow:status', async () => {
-  if (!state.jellyfinToken) return { items: [], baseURL: '' };
+  if (!state.jellyfinToken) return { items: [], completedNames: [], completedTmdbIds: [], playNowProgress: {}, baseURL: '' };
   const base = activePlayNowBase();
   try {
     const r = await fetch(`${base}/api/status?api_key=${encodeURIComponent(state.jellyfinToken)}`);
-    if (!r.ok) return { items: [], baseURL: base };
+    if (!r.ok) return { items: [], completedNames: [], completedTmdbIds: [], playNowProgress: {}, baseURL: base };
     const data = await r.json();
     const items = (data.items || []).map((it) => ({
       ...it,
       streamURL: it.streamPath ? `${base}${it.streamPath}?api_key=${encodeURIComponent(state.jellyfinToken)}` : null,
     }));
-    return { items, baseURL: base };
+    return {
+      items,
+      completedNames: data.completedNames || [],
+      completedTmdbIds: data.completedTmdbIds || [],
+      playNowProgress: data.playNowProgress || {},
+      baseURL: base,
+    };
   } catch (_) {
-    return { items: [], baseURL: base };
+    return { items: [], completedNames: [], completedTmdbIds: [], playNowProgress: {}, baseURL: base };
   }
+});
+
+ipcMain.handle('playnow:saveProgress', async (_, payload) => {
+  if (!state.jellyfinToken) return { ok: false };
+  const base = activePlayNowBase();
+  try {
+    await fetch(`${base}/api/playnow/progress?api_key=${encodeURIComponent(state.jellyfinToken)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {}),
+    });
+    return { ok: true };
+  } catch (_) {
+    return { ok: false };
+  }
+});
+
+// Download specific TV episodes via Sonarr EpisodeSearch
+ipcMain.handle('tv:downloadEpisodes', async (_, payload) => {
+  if (!state.jellyfinToken) throw new Error('Not signed in');
+  const base = activePlayNowBase();
+  const r = await fetch(`${base}/api/tv/download-episodes?api_key=${encodeURIComponent(state.jellyfinToken)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || data.ok === false) {
+    throw new Error(data.error || `Episode download failed (HTTP ${r.status})`);
+  }
+  return data;
 });
 
 // Cross-Device Live Handoff

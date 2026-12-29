@@ -333,7 +333,13 @@ struct TvShowDetailView: View {
             .padding(.horizontal)
 
             if let loadedSeason = vm.season {
-                EpisodeListView(season: loadedSeason, loadState: vm.seasonState)
+                EpisodeListView(
+                    season: loadedSeason,
+                    loadState: vm.seasonState,
+                    tmdbId: tvId,
+                    tvdbId: vm.tvShow?.externalIds?.tvdbId,
+                    showTitle: vm.tvShow?.name ?? showTitle
+                )
             } else {
                 switch vm.seasonState {
                 case .loading:

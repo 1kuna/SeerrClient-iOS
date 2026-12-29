@@ -22,10 +22,17 @@ struct JellyfinPlayerSheet: View {
     var overrideDirectHLSURL: URL? = nil
     var initialResumeSeconds: Double? = nil
     var overrideHotStreamURL: URL? = nil
+    var playNowHash: String? = nil
+    var playNowTmdbId: Int? = nil
     var isGuestPlayback: Bool = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
+    @State private var activeItem: JellyfinItem?
+    @State private var nextEpisode: JellyfinItem?
+    @State private var upNextCountdown: Int? = nil
+    @State private var upNextDismissed = false
+    @State private var upNextTask: Task<Void, Never>?
     @State private var player: AVPlayer?
     @State private var playSessionId = UUID().uuidString
     @State private var syncTask: Task<Void, Never>?
@@ -72,6 +79,49 @@ struct JellyfinPlayerSheet: View {
                     }
                     .allowsHitTesting(false)
                 }
+
+                if let nextEp = nextEpisode, let countdown = upNextCountdown, !upNextDismissed {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("UP NEXT · \(countdown)s")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.blue)
+                                let epPrefix: String = {
+                                    if let s = nextEp.parentIndexNumber, let e = nextEp.indexNumber {
+                                        return String(format: "S%02dE%02d · ", s, e)
+                                    }
+                                    return ""
+                                }()
+                                Text("\(epPrefix)\(nextEp.name)")
+                                    .font(.headline)
+                                    .foregroundStyle(.white)
+                                    .lineLimit(2)
+                                HStack(spacing: 10) {
+                                    Button {
+                                        playNextEpisode(nextEp)
+                                    } label: {
+                                        Label("Play Next", systemImage: "play.fill")
+                                            .font(.subheadline.weight(.bold))
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    Button("Cancel") {
+                                        upNextDismissed = true
+                                        upNextCountdown = nil
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                            .padding(16)
+                            .frame(maxWidth: 320, alignment: .leading)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .padding(.trailing, 24)
+                            .padding(.bottom, 76)
+                        }
+                    }
+                }
             } else if let errorMessage {
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -110,7 +160,50 @@ struct JellyfinPlayerSheet: View {
         }
     }
 
+    private var currentPlayingItem: JellyfinItem {
+        activeItem ?? item
+    }
+
     private func startPlayback() async {
+        await startPlayback(for: currentPlayingItem, isNextTransition: false)
+    }
+
+    private func playNextEpisode(_ nextEp: JellyfinItem) {
+        upNextTask?.cancel()
+        upNextTask = nil
+        syncTask?.cancel()
+        syncTask = nil
+        bufferUpgradeTask?.cancel()
+        bufferUpgradeTask = nil
+        captionTask?.cancel()
+        captionTask = nil
+        let prev = currentPlayingItem
+        let prevSecs = player?.currentTime().seconds ?? lastValidPositionSeconds
+        let prevSession = playSessionId
+        player?.pause()
+        player?.replaceCurrentItem(with: nil)
+        player = nil
+        upNextCountdown = nil
+        upNextDismissed = false
+        nextEpisode = nil
+        activeItem = nextEp
+        lastValidPositionSeconds = 0
+        Task {
+            if !isGuestPlayback, jellyfin.isConnected, prevSecs.isFinite, prevSecs > 0 {
+                await jellyfin.reportPlaybackStopped(
+                    itemId: prev.id,
+                    mediaSourceId: prev.primaryMediaSourceId,
+                    playSessionId: prevSession,
+                    positionSeconds: prevSecs,
+                    preserveEncoding: false
+                )
+            }
+            await startPlayback(for: nextEp, isNextTransition: true)
+        }
+    }
+
+    private func startPlayback(for targetItem: JellyfinItem, isNextTransition: Bool) async {
+        let item = targetItem
         jellyfin.isFullscreenPlaybackActive = true
 
         // Activate audio session off the critical startup path so it never adds ~100ms before fetching video
@@ -193,9 +286,16 @@ struct JellyfinPlayerSheet: View {
             let freshestItem = jellyfin.continueWatching.first(where: { $0.id == item.id })
                 ?? jellyfin.movies.first(where: { $0.id == item.id })
                 ?? item
+            let savedPlayNowPos: Double? = {
+                guard overrideDirectHLSURL == nil && !freshestItem.hasResumePosition else { return nil }
+                let tmdbInt = freshestItem.tmdbId
+                let saved = PlayNowService.shared.savedProgressFor(tmdbId: tmdbInt, title: freshestItem.name)
+                return (saved?.positionSeconds ?? 0) > 15 ? saved?.positionSeconds : nil
+            }()
             let startSeconds: Double? = {
-                if let explicit = initialResumeSeconds, explicit > 1 { return explicit }
+                if !isNextTransition, let explicit = initialResumeSeconds, explicit > 1 { return explicit }
                 if overrideDirectHLSURL == nil && freshestItem.hasResumePosition { return freshestItem.resumeSeconds }
+                if let savedPlayNowPos { return savedPlayNowPos }
                 return nil
             }()
 
@@ -251,7 +351,78 @@ struct JellyfinPlayerSheet: View {
                 }
             }
 
-            guard overrideDirectHLSURL == nil, !isGuestPlayback, jellyfin.isConnected else { return }
+            if overrideDirectHLSURL != nil {
+                // Save Play Now progress every 10s so closing mid-download preserves Continue Watching spot!
+                let pnHash = playNowHash ?? ""
+                let pnTmdb = playNowTmdbId
+                let pnTitle = item.name
+                let knownDur = item.runTimeTicks.map { Double($0) / 10_000_000.0 }
+                syncTask = Task { @MainActor in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(10))
+                        guard let currentPlayer = self.player else { break }
+                        let secs = currentPlayer.currentTime().seconds
+                        if secs.isFinite, secs > 5 {
+                            lastValidPositionSeconds = secs
+                            let dur = currentPlayer.currentItem?.duration.seconds
+                            await PlayNowService.shared.savePlayNowProgress(
+                                hash: pnHash,
+                                tmdbId: pnTmdb,
+                                title: pnTitle,
+                                positionSeconds: secs,
+                                durationSeconds: knownDur ?? ((dur?.isFinite == true) ? dur : nil),
+                                jellyfin: jellyfin
+                            )
+                        }
+                    }
+                }
+                return
+            }
+
+            guard !isGuestPlayback, jellyfin.isConnected else { return }
+
+            // Resolve Next Episode + Credits chapter marker for Netflix-style Up Next auto-play
+            if item.type == "Episode", let sid = item.seriesId {
+                upNextTask?.cancel()
+                upNextTask = Task { @MainActor in
+                    let eps = (try? await jellyfin.fetchEpisodes(seriesId: sid)) ?? []
+                    guard !Task.isCancelled, let idx = eps.firstIndex(where: { $0.id == item.id }) else { return }
+                    let fullCurrent = eps[idx]
+                    guard idx + 1 < eps.count else { return }
+                    let nxt = eps[idx + 1]
+                    self.nextEpisode = nxt
+                    jellyfin.prewarmPlayback(for: nxt)
+
+                    while !Task.isCancelled, !self.upNextDismissed {
+                        try? await Task.sleep(for: .seconds(1))
+                        guard let p = self.player else { break }
+                        let dur = p.currentItem?.duration.seconds ?? (fullCurrent.runTimeTicks.map { Double($0) / 10_000_000.0 } ?? 0)
+                        let cur = p.currentTime().seconds
+                        guard dur.isFinite, dur > 120, cur.isFinite else { continue }
+                        let creditsStart: Double = {
+                            if let ch = (fullCurrent.chapters ?? item.chapters)?.first(where: { c in
+                                let n = (c.name ?? "").lowercased()
+                                return c.startSeconds > dur * 0.7 && (n.contains("credit") || n.contains("outro") || n == "end")
+                            }) {
+                                return ch.startSeconds
+                            }
+                            return max(dur - 45.0, dur * 0.85)
+                        }()
+                        if cur >= creditsStart || cur >= dur - 1.5 {
+                            if self.upNextCountdown == nil {
+                                self.upNextCountdown = 10
+                            } else if let c = self.upNextCountdown {
+                                if c <= 1 || cur >= dur - 1.0 {
+                                    self.playNextEpisode(nxt)
+                                    break
+                                } else if p.timeControlStatus == .playing {
+                                    self.upNextCountdown = c - 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             let sessionId = resolvedSessionId
             let itemId = item.id
@@ -372,15 +543,34 @@ struct JellyfinPlayerSheet: View {
     }
 
     private func flushProgressInBackground(isPaused: Bool) {
-        guard !didStop, overrideDirectHLSURL == nil, !isGuestPlayback, jellyfin.isConnected else { return }
+        guard !didStop, jellyfin.isConnected else { return }
         let liveSecs = player?.currentTime().seconds ?? 0
         let pos = (liveSecs.isFinite && liveSecs > 0) ? liveSecs : lastValidPositionSeconds
         guard pos > 0 else { return }
         lastValidPositionSeconds = pos
 
+        if overrideDirectHLSURL != nil {
+            let pnHash = playNowHash ?? ""
+            let pnTmdb = playNowTmdbId
+            let pnTitle = currentPlayingItem.name
+            let knownDur = currentPlayingItem.runTimeTicks.map { Double($0) / 10_000_000.0 }
+            Task {
+                await PlayNowService.shared.savePlayNowProgress(
+                    hash: pnHash,
+                    tmdbId: pnTmdb,
+                    title: pnTitle,
+                    positionSeconds: pos,
+                    durationSeconds: knownDur,
+                    jellyfin: jellyfin
+                )
+            }
+            return
+        }
+        guard !isGuestPlayback else { return }
+
         let sessionId = playSessionId
-        let itemId = item.id
-        let sourceId = item.primaryMediaSourceId
+        let itemId = currentPlayingItem.id
+        let sourceId = currentPlayingItem.primaryMediaSourceId
 
         var bgTask: UIBackgroundTaskIdentifier = .invalid
         bgTask = UIApplication.shared.beginBackgroundTask(withName: "SavePlaybackProgress") {
@@ -411,6 +601,8 @@ struct JellyfinPlayerSheet: View {
         jellyfin.isFullscreenPlaybackActive = false
         syncTask?.cancel()
         syncTask = nil
+        upNextTask?.cancel()
+        upNextTask = nil
         bufferUpgradeTask?.cancel()
         bufferUpgradeTask = nil
         captionTask?.cancel()
@@ -422,10 +614,29 @@ struct JellyfinPlayerSheet: View {
         player?.replaceCurrentItem(with: nil)
         player = nil
 
+        if overrideDirectHLSURL != nil, seconds.isFinite, seconds > 5 {
+            let pnHash = playNowHash ?? ""
+            let pnTmdb = playNowTmdbId
+            let pnTitle = currentPlayingItem.name
+            let knownDur = currentPlayingItem.runTimeTicks.map { Double($0) / 10_000_000.0 }
+            Task {
+                await PlayNowService.shared.savePlayNowProgress(
+                    hash: pnHash,
+                    tmdbId: pnTmdb,
+                    title: pnTitle,
+                    positionSeconds: seconds,
+                    durationSeconds: knownDur,
+                    jellyfin: jellyfin
+                )
+                await PlayNowService.shared.refresh(jellyfin: jellyfin)
+            }
+            return
+        }
+
         guard !isGuestPlayback, jellyfin.isConnected else { return }
         let sessionId = playSessionId
-        let itemId = item.id
-        let sourceId = item.primaryMediaSourceId
+        let itemId = currentPlayingItem.id
+        let sourceId = currentPlayingItem.primaryMediaSourceId
         let preserve = handedOffPreserveEncoding
 
         var bgTask: UIBackgroundTaskIdentifier = .invalid

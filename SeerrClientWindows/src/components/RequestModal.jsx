@@ -37,8 +37,12 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
   const isTV = item.mediaType === 'tv' || (!item.title && !!item.name);
   const [preset, setPreset] = useState('4k_compact');
   const [details, setDetails] = useState(null);
-  const [allSeasons, setAllSeasons] = useState(true);
+  const [tvMode, setTvMode] = useState('all'); // 'all' | 'seasons' | 'episodes'
   const [selectedSeasons, setSelectedSeasons] = useState([]);
+  const [activeEpSeason, setActiveEpSeason] = useState(1);
+  const [seasonEpisodesMap, setSeasonEpisodesMap] = useState({});
+  const [loadingEpisodes, setLoadingEpisodes] = useState(false);
+  const [selectedEpisodes, setSelectedEpisodes] = useState(() => new Set()); // 'S:E'
   const [submitting, setSubmitting] = useState(false);
   const [wlBusy, setWlBusy] = useState(false);
   const [error, setError] = useState('');
@@ -51,10 +55,23 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
         if (isTV && d.seasons) {
           const nums = d.seasons.map((s) => s.seasonNumber).filter((n) => n > 0);
           setSelectedSeasons(nums);
+          if (nums.length > 0) setActiveEpSeason(nums[0]);
         }
       })
       .catch(() => {});
   }, [item.id, isTV]);
+
+  useEffect(() => {
+    if (!isTV || tvMode !== 'episodes' || !activeEpSeason) return;
+    if (seasonEpisodesMap[activeEpSeason]) return;
+    setLoadingEpisodes(true);
+    window.kunaAPI.seerr({ path: `/api/v1/tv/${item.id}/season/${activeEpSeason}` })
+      .then((d) => {
+        setSeasonEpisodesMap((prev) => ({ ...prev, [activeEpSeason]: d.episodes || [] }));
+      })
+      .catch(() => {})
+      .finally(() => setLoadingEpisodes(false));
+  }, [isTV, tvMode, activeEpSeason, item.id, seasonEpisodesMap]);
 
   function resolveProfileId() {
     if (!profiles?.length) return undefined;
@@ -69,22 +86,38 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
     setSubmitting(true);
     setError('');
     try {
+      const pid = resolveProfileId();
+      if (isTV && tvMode === 'episodes') {
+        const episodes = Array.from(selectedEpisodes).map((k) => {
+          const [s, e] = k.split(':').map(Number);
+          return { seasonNumber: s, episodeNumber: e };
+        });
+        await window.kunaAPI.downloadEpisodes({
+          tmdbId: item.id,
+          tvdbId: details?.externalIds?.tvdbId || null,
+          title: item.title || item.name || '',
+          profileId: pid,
+          episodes,
+        });
+        setSuccess(true);
+        onRequested?.();
+        return;
+      }
       const body = {
         mediaType: isTV ? 'tv' : 'movie',
         mediaId: item.id,
         is4k: false,
       };
-      const pid = resolveProfileId();
       if (pid != null) body.profileId = pid;
       if (isTV) {
-        body.seasons = allSeasons ? 'all' : selectedSeasons;
+        body.seasons = tvMode === 'all' ? 'all' : selectedSeasons;
         if (details?.externalIds?.tvdbId) body.tvdbId = details.externalIds.tvdbId;
       }
       await window.kunaAPI.seerr({ method: 'POST', path: '/api/v1/request', body });
       setSuccess(true);
       onRequested?.();
     } catch (err) {
-      setError(err.message || 'Request failed');
+      setError(err.message || 'Download request failed');
     } finally {
       setSubmitting(false);
     }
@@ -203,14 +236,17 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
               {isTV && seasonList.length > 0 && (
                 <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button className={allSeasons ? 'btn-primary' : 'btn-secondary'} style={{ flex: 1, padding: '7px 12px' }} onClick={() => setAllSeasons(true)}>
+                    <button className={tvMode === 'all' ? 'btn-primary' : 'btn-secondary'} style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }} onClick={() => setTvMode('all')}>
                       All Seasons ({seasonList.length})
                     </button>
-                    <button className={!allSeasons ? 'btn-primary' : 'btn-secondary'} style={{ flex: 1, padding: '7px 12px' }} onClick={() => setAllSeasons(false)}>
+                    <button className={tvMode === 'seasons' ? 'btn-primary' : 'btn-secondary'} style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }} onClick={() => setTvMode('seasons')}>
                       Pick Seasons
                     </button>
+                    <button className={tvMode === 'episodes' ? 'btn-primary' : 'btn-secondary'} style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }} onClick={() => setTvMode('episodes')}>
+                      Pick Episodes
+                    </button>
                   </div>
-                  {!allSeasons && (
+                  {tvMode === 'seasons' && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                       {seasonList.map((s) => {
                         const active = selectedSeasons.includes(s.seasonNumber);
@@ -231,14 +267,81 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
                       })}
                     </div>
                   )}
+                  {tvMode === 'episodes' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {seasonList.map((s) => (
+                          <button
+                            key={s.seasonNumber}
+                            className={activeEpSeason === s.seasonNumber ? 'btn-primary' : 'btn-secondary'}
+                            style={{ padding: '4px 10px', fontSize: 12 }}
+                            onClick={() => setActiveEpSeason(s.seasonNumber)}
+                          >
+                            Season {s.seasonNumber}
+                          </button>
+                        ))}
+                      </div>
+                      <div style={{ maxHeight: 210, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, paddingRight: 4 }}>
+                        {loadingEpisodes ? (
+                          <div style={{ fontSize: 12.5, color: 'var(--muted)', padding: '12px 0' }}>Loading Season {activeEpSeason} episodes…</div>
+                        ) : (seasonEpisodesMap[activeEpSeason] || []).map((ep) => {
+                          const epKey = `${activeEpSeason}:${ep.episodeNumber}`;
+                          const checked = selectedEpisodes.has(epKey);
+                          return (
+                            <label
+                              key={epKey}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 10,
+                                padding: '7px 10px',
+                                borderRadius: 10,
+                                background: checked ? 'rgba(59, 130, 246, 0.16)' : 'rgba(255,255,255,0.04)',
+                                border: `1px solid ${checked ? 'rgba(96, 165, 250, 0.45)' : 'rgba(255,255,255,0.08)'}`,
+                                cursor: 'pointer',
+                                fontSize: 12.5,
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  setSelectedEpisodes((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(epKey)) next.delete(epKey);
+                                    else next.add(epKey);
+                                    return next;
+                                  });
+                                }}
+                              />
+                              <span style={{ fontWeight: 700, color: '#93c5fd', minWidth: 34 }}>E{String(ep.episodeNumber).padStart(2, '0')}</span>
+                              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ep.name || `Episode ${ep.episodeNumber}`}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
               {error && <div style={{ color: '#f87171', fontSize: 13 }}>{error}</div>}
 
-              <button className="btn-primary" disabled={submitting || (isTV && !allSeasons && selectedSeasons.length === 0)} onClick={handleRequest}>
+              <button
+                className="btn-primary"
+                disabled={
+                  submitting ||
+                  (isTV && tvMode === 'seasons' && selectedSeasons.length === 0) ||
+                  (isTV && tvMode === 'episodes' && selectedEpisodes.size === 0)
+                }
+                onClick={handleRequest}
+              >
                 {submitting ? <Loader2 size={16} /> : <Download size={16} />}
-                {submitting ? 'Adding…' : `Add to Library · ${PRESETS.find((p) => p.id === preset)?.title}`}
+                {submitting
+                  ? 'Adding…'
+                  : isTV && tvMode === 'episodes'
+                    ? `Download ${selectedEpisodes.size} Episode${selectedEpisodes.size === 1 ? '' : 's'} · ${PRESETS.find((p) => p.id === preset)?.title}`
+                    : `Add to Library · ${PRESETS.find((p) => p.id === preset)?.title}`}
               </button>
             </div>
           ) : (

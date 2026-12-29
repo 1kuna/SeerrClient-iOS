@@ -15,6 +15,13 @@ struct EpisodeListView: View {
     let season: Season
     /// Current loading state for the season.
     let loadState: SeasonLoadState
+    var tmdbId: Int? = nil
+    var tvdbId: Int? = nil
+    var showTitle: String = ""
+
+    @State private var selectedEpisodeNumbers: Set<Int> = []
+    @State private var isDownloading = false
+    @State private var downloadMessage: String?
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -24,6 +31,54 @@ struct EpisodeListView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeader
+            if !selectedEpisodeNumbers.isEmpty, let tmdbId, let seasonNum = season.seasonNumber {
+                HStack(spacing: 10) {
+                    Button {
+                        Task {
+                            isDownloading = true
+                            downloadMessage = nil
+                            let eps = selectedEpisodeNumbers.sorted().map { (seasonNumber: seasonNum, episodeNumber: $0) }
+                            do {
+                                try await PlayNowService.shared.downloadEpisodes(
+                                    tmdbId: tmdbId,
+                                    tvdbId: tvdbId,
+                                    title: showTitle,
+                                    episodes: eps
+                                )
+                                downloadMessage = "Downloading \(eps.count) episode\(eps.count == 1 ? "" : "s")…"
+                                selectedEpisodeNumbers.removeAll()
+                            } catch {
+                                downloadMessage = error.localizedDescription
+                            }
+                            isDownloading = false
+                        }
+                    } label: {
+                        if isDownloading {
+                            ProgressView().frame(maxWidth: .infinity)
+                        } else {
+                            Label(
+                                "Download \(selectedEpisodeNumbers.count) Episode\(selectedEpisodeNumbers.count == 1 ? "" : "s")",
+                                systemImage: "arrow.down.circle.fill"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isDownloading)
+
+                    Button("Clear") {
+                        selectedEpisodeNumbers.removeAll()
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(.horizontal)
+            }
+            if let downloadMessage {
+                Text(downloadMessage)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+            }
             contentForState
         }
     }
@@ -59,7 +114,28 @@ struct EpisodeListView: View {
             if let episodes = season.episodes, !episodes.isEmpty {
                 LazyVGrid(columns: columns, spacing: 16) {
                     ForEach(episodes, id: \.id) { episode in
-                        EpisodeCardView(episode: episode)
+                        let epNum = episode.episodeNumber ?? 0
+                        let isSelected = selectedEpisodeNumbers.contains(epNum)
+                        ZStack(alignment: .topTrailing) {
+                            EpisodeCardView(episode: episode)
+                            if tmdbId != nil, epNum > 0 {
+                                Button {
+                                    if isSelected {
+                                        selectedEpisodeNumbers.remove(epNum)
+                                    } else {
+                                        selectedEpisodeNumbers.insert(epNum)
+                                    }
+                                } label: {
+                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "plus.circle.fill")
+                                        .font(.title3)
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, isSelected ? Color.blue : Color.black.opacity(0.65))
+                                        .padding(6)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(isSelected ? "Deselect Episode \(epNum)" : "Select Episode \(epNum) to Download")
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal)

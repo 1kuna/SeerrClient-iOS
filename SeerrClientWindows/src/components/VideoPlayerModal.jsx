@@ -19,7 +19,7 @@ function fmtTime(sec) {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
-export default function VideoPlayerModal({ item, onClose }) {
+export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext = null, onClose }) {
   const containerRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
@@ -54,6 +54,52 @@ export default function VideoPlayerModal({ item, onClose }) {
   const [scrubHoverPct, setScrubHoverPct] = useState(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const scrubBarRef = useRef(null);
+  const [upNextDismissed, setUpNextDismissed] = useState(false);
+  const [upNextCountdown, setUpNextCountdown] = useState(null);
+  const upNextTriggeredRef = useRef(false);
+
+  // Reset Up Next state when switching episodes
+  useEffect(() => {
+    setUpNextDismissed(false);
+    setUpNextCountdown(null);
+    upNextTriggeredRef.current = false;
+    stoppedRef.current = false;
+    lastTimeRef.current = 0;
+  }, [item.Id]);
+
+  // Determine Netflix-style Up Next trigger time: Credits/Outro chapter marker, or last 45s
+  const upNextTriggerSec = (() => {
+    if (!nextEpisode || !onPlayNext || !duration || duration < 120) return null;
+    const chapters = item.Chapters || [];
+    for (const ch of chapters) {
+      const name = (ch.Name || '').toLowerCase();
+      const startSec = (ch.StartPositionTicks || 0) / 10_000_000;
+      if (startSec > duration * 0.7 && /credit|outro|end\b/i.test(name)) {
+        return startSec;
+      }
+    }
+    return Math.max(duration - 45, duration * 0.85);
+  })();
+
+  useEffect(() => {
+    if (!nextEpisode || !onPlayNext || upNextDismissed || upNextTriggerSec == null || status !== 'ready') return;
+    if (currentTime >= upNextTriggerSec && upNextCountdown == null && !upNextTriggeredRef.current) {
+      setUpNextCountdown(10);
+    }
+  }, [currentTime, upNextTriggerSec, nextEpisode, onPlayNext, upNextDismissed, upNextCountdown, status]);
+
+  useEffect(() => {
+    if (upNextCountdown == null || upNextDismissed || paused) return;
+    if (upNextCountdown <= 0) {
+      if (!upNextTriggeredRef.current && nextEpisode && onPlayNext) {
+        upNextTriggeredRef.current = true;
+        reportStopped().finally(() => onPlayNext(nextEpisode));
+      }
+      return;
+    }
+    const t = setTimeout(() => setUpNextCountdown((c) => (c != null ? c - 1 : null)), 1000);
+    return () => clearTimeout(t);
+  }, [upNextCountdown, upNextDismissed, paused, nextEpisode, onPlayNext]);
 
   const bumpControls = () => {
     setControlsVisible(true);
@@ -220,7 +266,19 @@ export default function VideoPlayerModal({ item, onClose }) {
           }
         }
 
-        if (item.directHLSURL) return;
+        if (item.directHLSURL) {
+          progressTimer = setInterval(() => {
+            if (!video || !Number.isFinite(video.currentTime) || video.currentTime <= 5) return;
+            window.kunaAPI.savePlayNowProgress?.({
+              hash: item.playNowHash || '',
+              tmdbId: item.tmdbId || null,
+              title: item.Name || '',
+              positionSeconds: video.currentTime,
+              durationSeconds: item.durationSeconds || video.duration || 0,
+            }).catch(() => {});
+          }, 10000);
+          return;
+        }
 
         window.kunaAPI.jellyfin({
           method: 'POST',
@@ -372,7 +430,23 @@ export default function VideoPlayerModal({ item, onClose }) {
   async function reportStopped(preserveEncoding = false) {
     if (stoppedRef.current) return;
     const sess = sessionRef.current;
-    if (!sess || item.directHLSURL) return;
+    if (item.directHLSURL) {
+      stoppedRef.current = true;
+      const video = videoRef.current;
+      const liveSecs = video && Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : 0;
+      const secs = liveSecs || lastTimeRef.current || 0;
+      if (secs > 5) {
+        await window.kunaAPI.savePlayNowProgress?.({
+          hash: item.playNowHash || '',
+          tmdbId: item.tmdbId || null,
+          title: item.Name || '',
+          positionSeconds: secs,
+          durationSeconds: item.durationSeconds || (video && Number.isFinite(video.duration) ? video.duration : 0),
+        }).catch(() => {});
+      }
+      return;
+    }
+    if (!sess) return;
     stoppedRef.current = true;
     const video = videoRef.current;
     const liveSecs = video && Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : 0;
@@ -570,6 +644,12 @@ export default function VideoPlayerModal({ item, onClose }) {
         onDoubleClick={toggleFullscreen}
         onPlay={() => { setPaused(false); setBuffering(false); }}
         onPause={() => { setPaused(true); setControlsVisible(true); }}
+        onEnded={() => {
+          if (nextEpisode && onPlayNext && !upNextDismissed && !upNextTriggeredRef.current) {
+            upNextTriggeredRef.current = true;
+            reportStopped().finally(() => onPlayNext(nextEpisode));
+          }
+        }}
         onWaiting={() => setBuffering(true)}
         onPlaying={() => setBuffering(false)}
         onCanPlay={() => setBuffering(false)}
@@ -715,6 +795,56 @@ export default function VideoPlayerModal({ item, onClose }) {
           <div style={{ fontWeight: 700 }}>Playback Error</div>
           <div style={{ fontSize: 13, color: 'var(--muted)' }}>{errorMsg}</div>
           <button className="btn-secondary" onClick={handleClose}>Close</button>
+        </div>
+      )}
+
+      {/* Netflix-style Up Next Auto-Play Card */}
+      {nextEpisode && onPlayNext && upNextCountdown != null && !upNextDismissed && (
+        <div
+          className="glass-card"
+          style={{
+            position: 'absolute',
+            right: 28,
+            bottom: controlsVisible ? 124 : 32,
+            zIndex: 20,
+            width: 320,
+            padding: 16,
+            background: 'rgba(10, 14, 24, 0.92)',
+            borderColor: 'rgba(255, 255, 255, 0.18)',
+            boxShadow: '0 16px 40px rgba(0,0,0,0.65)',
+            transition: 'bottom 0.22s ease',
+          }}
+        >
+          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#93c5fd', marginBottom: 4 }}>
+            Up Next · {upNextCountdown}s
+          </div>
+          <div style={{ fontSize: 15, fontWeight: 700, color: '#ffffff', lineHeight: 1.25 }}>
+            {nextEpisode.ParentIndexNumber != null && nextEpisode.IndexNumber != null
+              ? `S${String(nextEpisode.ParentIndexNumber).padStart(2, '0')}E${String(nextEpisode.IndexNumber).padStart(2, '0')} · `
+              : ''}
+            {nextEpisode.Name}
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button
+              className="btn-hero-primary"
+              style={{ flex: 1, justifyContent: 'center', padding: '8px 14px', fontSize: 13 }}
+              onClick={() => {
+                if (!upNextTriggeredRef.current) {
+                  upNextTriggeredRef.current = true;
+                  reportStopped().finally(() => onPlayNext(nextEpisode));
+                }
+              }}
+            >
+              <Play size={14} fill="currentColor" /> Play Next
+            </button>
+            <button
+              className="btn-secondary"
+              style={{ padding: '8px 12px', fontSize: 13 }}
+              onClick={() => { setUpNextDismissed(true); setUpNextCountdown(null); }}
+            >
+              Cancel
+            </button>
+          </div>
         </div>
       )}
 

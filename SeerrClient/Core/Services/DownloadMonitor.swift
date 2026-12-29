@@ -166,6 +166,8 @@ public final class DownloadMonitor {
     private let notifiedDownloadStartsKey = "SeerrClient.notifiedDownloadStarts"
     @ObservationIgnored
     private var byteSamples: [String: (downloaded: Double, date: Date, smoothedSpeed: Double)] = [:]
+    @ObservationIgnored
+    private var seenDownloadingKeys: Set<String> = []
 
     public init() {}
 
@@ -318,8 +320,17 @@ public final class DownloadMonitor {
 
                 let mediaStatus = req.media?.status ?? 1
                 let alreadyInJellyfin = jellyfinItem != nil
+                let tmdbCompositeKey = "\(mediaType.rawValue)-\(tmdbID ?? -1)"
+                if !stdDownloads.isEmpty || !fourKDownloads.isEmpty {
+                    seenDownloadingKeys.insert("req-\(req.id)")
+                    if tmdbID != nil { seenDownloadingKeys.insert(tmdbCompositeKey) }
+                }
+                let alreadyDownloadedOrImporting = alreadyInJellyfin
+                    || PlayNowService.shared.completedTmdbIds.contains(tmdbCompositeKey)
+                    || seenDownloadingKeys.contains("req-\(req.id)")
+                    || (tmdbID != nil && seenDownloadingKeys.contains(tmdbCompositeKey))
 
-                if stdDownloads.isEmpty && fourKDownloads.isEmpty && req.status == 2 && (mediaStatus == 2 || mediaStatus == 3) && !alreadyInJellyfin {
+                if stdDownloads.isEmpty && fourKDownloads.isEmpty && req.status == 2 && (mediaStatus == 2 || mediaStatus == 3) && !alreadyDownloadedOrImporting {
                     // Promote immediately from qBittorrent before Seerr's 60s Download Sync catches up!
                     if let liveTorrent = matchActiveQbitTorrent(forTitle: title, torrents: qbitTorrents, excluding: matchedTorrentHashes) {
                         if let h = liveTorrent.hash { matchedTorrentHashes.insert(h) }

@@ -79,6 +79,10 @@ export default function App() {
   const [watchlist, setWatchlist] = useState([]);
   const [toast, setToast] = useState(null);
   const notifiedStuckRef = useRef(new Set());
+  const seenDownloadingRef = useRef(new Set());
+  const [playNowProgress, setPlayNowProgress] = useState({});
+  const playNowProgressRef = useRef({});
+  const [nextEpisode, setNextEpisode] = useState(null);
   const libraryLoadedRef = useRef(false);
   const libraryRef = useRef({ movies: [], shows: [] });
   const tmdbCacheRef = useRef(new Map());
@@ -257,6 +261,11 @@ export default function App() {
         window.kunaAPI.playNowStatus().catch(() => ({ items: [] })),
       ]);
       const pnItems = pnRes?.items || [];
+      const completedNames = pnRes?.completedNames || [];
+      const completedTmdbSet = new Set(pnRes?.completedTmdbIds || []);
+      const pnProg = pnRes?.playNowProgress || {};
+      playNowProgressRef.current = pnProg;
+      setPlayNowProgress(pnProg);
       const knownInLibrary = new Set([
         ...libraryRef.current.movies.map((m) => `movie-${m.ProviderIds?.Tmdb || m.ProviderIds?.tmdb || ''}`),
         ...libraryRef.current.shows.map((s) => `tv-${s.ProviderIds?.Tmdb || s.ProviderIds?.tmdb || ''}`),
@@ -267,8 +276,18 @@ export default function App() {
       for (const r of reqs.results || []) {
         const dls = [...(r.media?.downloadStatus || []), ...(r.media?.downloadStatus4k || [])];
         const kind = r.type === 'tv' ? 'tv' : 'movie';
+        const tmdbKey = `${kind}-${r.media?.tmdbId || ''}`;
+        if (dls.length > 0) {
+          seenDownloadingRef.current.add(r.id);
+          if (r.media?.tmdbId) seenDownloadingRef.current.add(tmdbKey);
+        }
         if (dls.length === 0 && r.status === 2 && (r.media?.status === 2 || r.media?.status === 3)) {
-          if (knownInLibrary.has(`${kind}-${r.media?.tmdbId || ''}`)) {
+          if (
+            knownInLibrary.has(tmdbKey) ||
+            completedTmdbSet.has(tmdbKey) ||
+            seenDownloadingRef.current.has(r.id) ||
+            seenDownloadingRef.current.has(tmdbKey)
+          ) {
             continue;
           }
           queued.push(r);
@@ -284,9 +303,20 @@ export default function App() {
           const size = pnMatch?.size || qMatch?.size || d.size || 0;
           const progress = pnMatch?.progress ?? qMatch?.progress ?? (size > 0 ? Math.max(0, (size - (d.sizeLeft ?? size)) / size) : 0);
           const isSeedingOrDone = progress >= 0.999 || /UP$/i.test(qMatch?.state || pnMatch?.state || '');
+          const tmdbId = r.media?.tmdbId || null;
+          let det = tmdbId ? tmdbCacheRef.current.get(`${kind}-${tmdbId}`) : null;
+          if (!det && tmdbId) {
+            det = await window.kunaAPI.seerr({ path: `/api/v1/${kind}/${tmdbId}` }).catch(() => null);
+            if (det) tmdbCacheRef.current.set(`${kind}-${tmdbId}`, det);
+          }
           items.push({
             id: key,
-            title: pnMatch?.displayTitle || cleanDownloadTitle(d.title),
+            tmdbId,
+            mediaType: kind,
+            title: det?.title || det?.name || pnMatch?.displayTitle || cleanDownloadTitle(d.title),
+            posterPath: det?.posterPath || null,
+            backdropPath: det?.backdropPath || null,
+            year: (det?.releaseDate || det?.firstAirDate || '').slice(0, 4),
             progress,
             size,
             downloaded: size * progress,
@@ -357,6 +387,7 @@ export default function App() {
         ...items.map((it) => normWords(it.title).join(' ')),
         ...torrents.map((t) => normWords(t.name).join(' ')),
         ...pnItems.map((p) => normWords(p.name).join(' ')),
+        ...completedNames.map((n) => normWords(n).join(' ')),
       ].filter(Boolean);
 
       const trulyQueued = hydratedQueued.filter((q) => {
@@ -541,10 +572,23 @@ export default function App() {
     setSeriesEpisodes([]);
     try {
       const res = await window.kunaAPI.jellyfin({
-        path: `/Shows/${series.Id}/Episodes?UserId=${cfg.jellyfinUserId}&Fields=Overview,MediaSources,UserData`,
+        path: `/Shows/${series.Id}/Episodes?UserId=${cfg.jellyfinUserId}&Fields=Overview,MediaSources,UserData,Chapters`,
       });
       setSeriesEpisodes(res.Items || []);
     } catch (_) {}
+  }
+
+  function findSavedPlayNowProgress(itemOrDl) {
+    const map = playNowProgressRef.current || {};
+    const hash = itemOrDl?.playNow?.hash || itemOrDl?.playNowHash;
+    if (hash && map[hash]) return map[hash];
+    const tmdb = String(itemOrDl?.tmdbId || itemOrDl?.ProviderIds?.Tmdb || itemOrDl?.ProviderIds?.tmdb || '');
+    const titleLower = (itemOrDl?.title || itemOrDl?.Name || '').toLowerCase();
+    for (const v of Object.values(map)) {
+      if (tmdb && v.tmdbId && String(v.tmdbId) === tmdb) return v;
+      if (titleLower && (v.title || '').toLowerCase() === titleLower) return v;
+    }
+    return null;
   }
 
   function jellyfinPoster(id, width = 400) {
@@ -560,7 +604,39 @@ export default function App() {
   function startPlayback(item) {
     const cached = item?.Id ? prewarmMapRef.current.get(item.Id) : null;
     const pre = item.prewarmedPlayback || (cached && Date.now() - cached.ts < 90000 ? cached.resolved : null);
-    setPlayingItem(pre ? { ...item, prewarmedPlayback: pre } : item);
+    let nextItem = pre ? { ...item, prewarmedPlayback: pre } : { ...item };
+
+    // Carry over saved Play Now progress when resuming mid-download or after fresh Library import
+    if (nextItem.handoffResumeSeconds == null) {
+      const hasJfProgress = (nextItem.UserData?.PlaybackPositionTicks || 0) > 150000000;
+      if (!hasJfProgress) {
+        const savedPn = findSavedPlayNowProgress(nextItem);
+        if (savedPn?.positionSeconds > 15) {
+          nextItem.handoffResumeSeconds = savedPn.positionSeconds;
+        }
+      }
+    }
+
+    setPlayingItem(nextItem);
+    setNextEpisode(null);
+
+    // Resolve Next Episode + Chapters for TV episodes to power Netflix-style Up Next auto-play
+    if (nextItem.Type === 'Episode' && nextItem.SeriesId && cfg?.jellyfinUserId) {
+      window.kunaAPI.jellyfin({
+        path: `/Shows/${nextItem.SeriesId}/Episodes?UserId=${cfg.jellyfinUserId}&Fields=Overview,MediaSources,UserData,Chapters`,
+      }).then((res) => {
+        const eps = res?.Items || [];
+        const idx = eps.findIndex((e) => e.Id === nextItem.Id);
+        if (idx >= 0) {
+          if (eps[idx].Chapters && !nextItem.Chapters) {
+            setPlayingItem((cur) => (cur && cur.Id === nextItem.Id ? { ...cur, Chapters: eps[idx].Chapters } : cur));
+          }
+          const nxt = eps[idx + 1] || null;
+          setNextEpisode(nxt);
+          if (nxt) scheduleHoverPrewarm(nxt);
+        }
+      }).catch(() => {});
+    }
   }
 
   function findJellyfinMatch(seerrItem) {
@@ -806,32 +882,75 @@ export default function App() {
                   );
                 })()}
 
-                {continueWatching.length > 0 && (
-                  <div style={{ marginBottom: 28 }}>
-                    <div className="section-header">
-                      <div className="section-title">Continue Watching</div>
-                    </div>
-                    <div className="poster-row">
-                      {continueWatching.map((item) => {
-                        const pct = item.UserData?.PlayedPercentage || 0;
-                        return (
-                          <div key={item.Id} className="cw-card" onMouseEnter={() => scheduleHoverPrewarm(item)} onClick={() => startPlayback(item)}>
+                {(() => {
+                  const activePnContinue = activeDownloads
+                    .map((dl) => {
+                      const saved = findSavedPlayNowProgress(dl);
+                      if (!saved || !(saved.positionSeconds > 15) || !dl.playNow?.readyToStart || !dl.playNow?.streamURL) return null;
+                      const dur = saved.durationSeconds || dl.playNow?.durationSeconds || 7200;
+                      const pct = Math.min(99, Math.round((saved.positionSeconds / dur) * 100));
+                      return { dl, saved, pct };
+                    })
+                    .filter(Boolean);
+                  if (continueWatching.length === 0 && activePnContinue.length === 0) return null;
+                  return (
+                    <div style={{ marginBottom: 28 }}>
+                      <div className="section-header">
+                        <div className="section-title">Continue Watching</div>
+                      </div>
+                      <div className="poster-row">
+                        {activePnContinue.map(({ dl, saved, pct }) => (
+                          <div
+                            key={`pn-cw-${dl.id}`}
+                            className="cw-card"
+                            onClick={() => startPlayback({
+                              Id: 'playnow',
+                              Name: dl.title,
+                              tmdbId: dl.tmdbId,
+                              playNowHash: dl.playNow?.hash,
+                              directHLSURL: dl.playNow.streamURL,
+                              durationSeconds: dl.playNow?.durationSeconds,
+                              handoffResumeSeconds: saved.positionSeconds,
+                            })}
+                          >
                             <div className="cw-thumb">
-                              <img src={jellyfinBackdrop(item.SeriesId || item.Id)} alt={item.Name} onError={(e) => { e.currentTarget.src = jellyfinPoster(item.Id); }} />
+                              {dl.backdropPath || dl.posterPath ? (
+                                <img src={`https://image.tmdb.org/t/p/w780${dl.backdropPath || dl.posterPath}`} alt={dl.title} />
+                              ) : null}
+                              <div className="poster-badges">
+                                <span className="badge green">Downloading {Math.round(dl.progress * 100)}%</span>
+                              </div>
                               <div style={{ position: 'absolute', bottom: 8, left: 10, right: 10 }}>
                                 <div className="progress-track">
-                                  <div className="progress-fill" style={{ width: `${Math.min(100, Math.round(pct))}%` }} />
+                                  <div className="progress-fill" style={{ width: `${pct}%` }} />
                                 </div>
                               </div>
                             </div>
-                            <div className="poster-title">{item.SeriesName || item.Name}</div>
-                            <div className="poster-sub">{item.SeriesName ? item.Name : `${Math.round(pct)}% watched`}</div>
+                            <div className="poster-title">{dl.title}</div>
+                            <div className="poster-sub">{pct}% watched · Play Now</div>
                           </div>
-                        );
-                      })}
+                        ))}
+                        {continueWatching.map((item) => {
+                          const pct = item.UserData?.PlayedPercentage || 0;
+                          return (
+                            <div key={item.Id} className="cw-card" onMouseEnter={() => scheduleHoverPrewarm(item)} onClick={() => startPlayback(item)}>
+                              <div className="cw-thumb">
+                                <img src={jellyfinBackdrop(item.SeriesId || item.Id)} alt={item.Name} onError={(e) => { e.currentTarget.src = jellyfinPoster(item.Id); }} />
+                                <div style={{ position: 'absolute', bottom: 8, left: 10, right: 10 }}>
+                                  <div className="progress-track">
+                                    <div className="progress-fill" style={{ width: `${Math.min(100, Math.round(pct))}%` }} />
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="poster-title">{item.SeriesName || item.Name}</div>
+                              <div className="poster-sub">{item.SeriesName ? item.Name : `${Math.round(pct)}% watched`}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 <div className="section-header">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -847,6 +966,71 @@ export default function App() {
                 </div>
 
                 <div className="poster-grid">
+                  {activeDownloads
+                    .filter((dl) => {
+                      if (libFilter === 'movies' && dl.mediaType === 'tv') return false;
+                      if (libFilter === 'tv' && dl.mediaType !== 'tv') return false;
+                      const dlTmdb = dl.tmdbId ? String(dl.tmdbId) : '';
+                      return !displayedLibrary.some((m) => dlTmdb && String(m.ProviderIds?.Tmdb || m.ProviderIds?.tmdb || '') === dlTmdb);
+                    })
+                    .map((dl) => {
+                      const pn = dl.playNow;
+                      const canPlay = !!(pn?.readyToStart && pn.streamURL);
+                      const saved = findSavedPlayNowProgress(dl);
+                      return (
+                        <div
+                          key={`lib-dl-${dl.id}`}
+                          className="poster-card"
+                          onClick={() => {
+                            if (canPlay) {
+                              startPlayback({
+                                Id: 'playnow',
+                                Name: dl.title,
+                                tmdbId: dl.tmdbId,
+                                playNowHash: pn.hash,
+                                directHLSURL: pn.streamURL,
+                                durationSeconds: pn.durationSeconds,
+                                handoffResumeSeconds: saved?.positionSeconds > 15 ? saved.positionSeconds : undefined,
+                              });
+                            } else {
+                              setTab('downloads');
+                            }
+                          }}
+                        >
+                          <div className="poster-frame">
+                            {dl.posterPath ? (
+                              <img src={`https://image.tmdb.org/t/p/w342${dl.posterPath}`} alt={dl.title} style={{ opacity: canPlay ? 0.92 : 0.65 }} />
+                            ) : (
+                              <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}>
+                                <ArrowDownCircle size={32} />
+                              </div>
+                            )}
+                            <div className="poster-badges">
+                              <span className={`badge ${canPlay ? 'green' : 'blue'}`}>
+                                {canPlay ? 'Play Now' : `${Math.round(dl.progress * 100)}%`}
+                              </span>
+                            </div>
+                            <div style={{ position: 'absolute', bottom: 8, left: 8, right: 8 }}>
+                              <div className="progress-track">
+                                <div
+                                  className="progress-fill"
+                                  style={{
+                                    width: `${Math.max(4, Math.round(dl.progress * 100))}%`,
+                                    background: canPlay ? 'linear-gradient(90deg, #16a34a, #4ade80)' : undefined,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                          <div className="poster-title">{dl.title}</div>
+                          <div className="poster-sub">
+                            {canPlay
+                              ? (saved?.positionSeconds > 15 ? `Downloading ${Math.round(dl.progress * 100)}% · Resume` : `Downloading ${Math.round(dl.progress * 100)}% · Ready`)
+                              : `Downloading ${Math.round(dl.progress * 100)}%`}
+                          </div>
+                        </div>
+                      );
+                    })}
                   {displayedLibrary.map((item) => {
                     const video = item.MediaSources?.[0]?.MediaStreams?.find((s) => s.Type === 'Video');
                     const is4K = (video?.Width || 0) >= 3800;
@@ -959,7 +1143,18 @@ export default function App() {
                               <button
                                 className="btn-primary"
                                 style={{ padding: '6px 14px', fontSize: 12, background: 'linear-gradient(135deg, #16a34a, #22c55e)', borderColor: 'rgba(74,222,128,0.5)' }}
-                                onClick={() => startPlayback({ Id: 'playnow', Name: dl.title, directHLSURL: pn.streamURL, durationSeconds: pn.durationSeconds })}
+                                onClick={() => {
+                                  const saved = findSavedPlayNowProgress(dl);
+                                  startPlayback({
+                                    Id: 'playnow',
+                                    Name: dl.title,
+                                    tmdbId: dl.tmdbId,
+                                    playNowHash: pn.hash,
+                                    directHLSURL: pn.streamURL,
+                                    durationSeconds: pn.durationSeconds,
+                                    handoffResumeSeconds: saved?.positionSeconds > 15 ? saved.positionSeconds : undefined,
+                                  });
+                                }}
                               >
                                 <Play size={13} fill="white" /> Play Now
                               </button>
@@ -1403,9 +1598,13 @@ export default function App() {
       {playingItem && (
         <VideoPlayerModal
           item={playingItem}
+          nextEpisode={nextEpisode}
+          onPlayNext={(ep) => startPlayback(ep)}
           onClose={() => {
             setPlayingItem(null);
+            setNextEpisode(null);
             refreshLibrary();
+            refreshDownloads();
           }}
         />
       )}

@@ -22,11 +22,13 @@ struct LibraryView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(JellyfinService.self) private var jellyfin
+    @Environment(DownloadMonitor.self) private var monitor
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var selectedFilter: LibraryFilter = .all
     @State private var searchText = ""
     @State private var playingItem: JellyfinItem?
+    @State private var playNowTarget: (title: String, url: URL, hash: String, tmdbId: Int?, durationSeconds: Double?, resumeSeconds: Double?)?
     @State private var selectedItemForDetail: JellyfinItem?
 
     // Sign-in form state
@@ -51,6 +53,24 @@ struct LibraryView: View {
         .navigationTitle("Library")
         .fullScreenCover(item: $playingItem) { item in
             JellyfinPlayerSheet(item: item, jellyfin: jellyfin)
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { playNowTarget != nil },
+            set: { if !$0 { playNowTarget = nil } }
+        )) {
+            if let target = playNowTarget {
+                let ticks = target.durationSeconds.map { Int64($0 * 10_000_000) }
+                let synthetic = JellyfinItem(id: "playnow", name: target.title, type: "Movie", runTimeTicks: ticks)
+                JellyfinPlayerSheet(
+                    item: synthetic,
+                    jellyfin: jellyfin,
+                    overrideDirectHLSURL: target.url,
+                    initialResumeSeconds: target.resumeSeconds,
+                    playNowHash: target.hash,
+                    playNowTmdbId: target.tmdbId,
+                    isGuestPlayback: true
+                )
+            }
         }
         .sheet(item: $selectedItemForDetail) { item in
             LibraryItemDetailSheet(item: item, jellyfin: jellyfin) { playable in
@@ -180,6 +200,16 @@ struct LibraryView: View {
 
     // MARK: - Connected Library
 
+    private var downloadingLibraryEntries: [ActiveDownloadEntry] {
+        let existingTmdb = Set((jellyfin.movies + jellyfin.tvShows).compactMap { $0.tmdbId })
+        return monitor.activeDownloads.filter { entry in
+            if selectedFilter == .movies && entry.mediaType == .tv { return false }
+            if selectedFilter == .tvShows && entry.mediaType == .movie { return false }
+            if let t = entry.tmdbID, existingTmdb.contains(t) { return false }
+            return true
+        }
+    }
+
     private var filteredItems: [JellyfinItem] {
         let base: [JellyfinItem]
         switch selectedFilter {
@@ -207,10 +237,74 @@ struct LibraryView: View {
                 }
                 .pickerStyle(.segmented)
 
-                if filteredItems.isEmpty {
+                if filteredItems.isEmpty && downloadingLibraryEntries.isEmpty {
                     emptyLibraryCard
                 } else {
                     LazyVGrid(columns: gridColumns, spacing: 16) {
+                        ForEach(downloadingLibraryEntries) { entry in
+                            let pn = PlayNowService.shared.match(
+                                releaseTitle: entry.item.title,
+                                mediaTitle: entry.title,
+                                size: entry.item.size
+                            )
+                            let canPlay = pn?.readyToStart == true && pn?.streamPath != nil
+                            let saved = PlayNowService.shared.savedProgressFor(hash: pn?.hash, tmdbId: entry.tmdbID, title: entry.title)
+                            Button {
+                                if canPlay, let pn, let url = PlayNowService.shared.streamURL(for: pn, jellyfin: jellyfin) {
+                                    playNowTarget = (
+                                        title: entry.title,
+                                        url: url,
+                                        hash: pn.hash,
+                                        tmdbId: entry.tmdbID,
+                                        durationSeconds: pn.durationSeconds,
+                                        resumeSeconds: (saved?.positionSeconds ?? 0) > 15 ? saved?.positionSeconds : nil
+                                    )
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ZStack(alignment: .bottom) {
+                                        AsyncImage(url: TMDBImageURL.poster(path: entry.posterPath, size: .w342)) { phase in
+                                            if case .success(let img) = phase {
+                                                img.resizable().scaledToFill()
+                                            } else {
+                                                Color(.systemGray5)
+                                            }
+                                        }
+                                        .aspectRatio(2 / 3, contentMode: .fill)
+                                        .opacity(canPlay ? 0.92 : 0.65)
+                                        .clipped()
+
+                                        VStack(spacing: 4) {
+                                            HStack {
+                                                Spacer()
+                                                Text(canPlay ? "Play Now" : "\(Int((entry.effectiveProgress * 100).rounded()))%")
+                                                    .font(.caption2.weight(.bold))
+                                                    .foregroundStyle(.white)
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 3)
+                                                    .background(canPlay ? Color.green.opacity(0.9) : Color.blue.opacity(0.85), in: Capsule())
+                                            }
+                                            Spacer()
+                                            ProgressView(value: min(max(entry.effectiveProgress, 0), 1))
+                                                .tint(canPlay ? .green : .blue)
+                                                .padding(.horizontal, 8)
+                                                .padding(.bottom, 8)
+                                        }
+                                        .padding(8)
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                                    Text(entry.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(1)
+                                    Text(canPlay ? ((saved?.positionSeconds ?? 0) > 15 ? "Downloading · Resume" : "Downloading · Ready") : "Downloading \(entry.exactPercentageText)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
                         ForEach(filteredItems) { item in
                             LibraryPosterCard(item: item, jellyfin: jellyfin) {
                                 if item.isMovie {

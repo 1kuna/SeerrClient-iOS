@@ -267,7 +267,7 @@ public final class JellyfinService {
         guard let uid = userId else { return [] }
         var query = [
             URLQueryItem(name: "UserId", value: uid),
-            URLQueryItem(name: "Fields", value: "Overview,MediaSources,UserData")
+            URLQueryItem(name: "Fields", value: "Overview,MediaSources,UserData,Chapters")
         ]
         if let seasonId {
             query.append(URLQueryItem(name: "SeasonId", value: seasonId))

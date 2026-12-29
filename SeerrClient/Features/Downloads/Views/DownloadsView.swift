@@ -15,7 +15,7 @@ struct DownloadsView: View {
     @Environment(JellyfinService.self) private var jellyfin
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var playingItem: JellyfinItem?
-    @State private var playNowTarget: (title: String, url: URL)?
+    @State private var playNowTarget: (title: String, url: URL, hash: String, tmdbId: Int?, durationSeconds: Double?, resumeSeconds: Double?)?
 
     private var gridColumns: [GridItem] {
         if horizontalSizeClass == .regular {
@@ -58,11 +58,15 @@ struct DownloadsView: View {
             set: { if !$0 { playNowTarget = nil } }
         )) {
             if let target = playNowTarget {
-                let synthetic = JellyfinItem(id: "playnow", name: target.title, type: "Movie")
+                let ticks = target.durationSeconds.map { Int64($0 * 10_000_000) }
+                let synthetic = JellyfinItem(id: "playnow", name: target.title, type: "Movie", runTimeTicks: ticks)
                 JellyfinPlayerSheet(
                     item: synthetic,
                     jellyfin: jellyfin,
                     overrideDirectHLSURL: target.url,
+                    initialResumeSeconds: target.resumeSeconds,
+                    playNowHash: target.hash,
+                    playNowTmdbId: target.tmdbId,
                     isGuestPlayback: true
                 )
             }
@@ -110,7 +114,15 @@ struct DownloadsView: View {
                             playNow: pn,
                             onPlayNow: {
                                 if let pn, let url = PlayNowService.shared.streamURL(for: pn, jellyfin: jellyfin) {
-                                    playNowTarget = (entry.title, url)
+                                    let saved = PlayNowService.shared.savedProgressFor(hash: pn.hash, tmdbId: entry.tmdbID, title: entry.title)
+                                    playNowTarget = (
+                                        title: entry.title,
+                                        url: url,
+                                        hash: pn.hash,
+                                        tmdbId: entry.tmdbID,
+                                        durationSeconds: pn.durationSeconds,
+                                        resumeSeconds: (saved?.positionSeconds ?? 0) > 15 ? saved?.positionSeconds : nil
+                                    )
                                 }
                             }
                         )
