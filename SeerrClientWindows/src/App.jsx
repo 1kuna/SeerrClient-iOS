@@ -331,6 +331,30 @@ export default function App() {
           });
         }
       }
+      // Surface brand-new PlayNow downloads immediately before Seerr's 60s Radarr/Sonarr sync catches up
+      const matchedHashes = new Set(items.map((it) => it.playNow?.hash).filter(Boolean));
+      for (const pn of pnItems) {
+        if (!pn.hash || matchedHashes.has(pn.hash)) continue;
+        const size = pn.size || 0;
+        const progress = pn.progress || 0;
+        const isDone = progress >= 0.999 || /UP$/i.test(pn.state || '');
+        items.push({
+          id: `pn-${pn.hash}`,
+          tmdbId: null,
+          mediaType: 'movie',
+          title: pn.displayTitle || cleanDownloadTitle(pn.name),
+          posterPath: null,
+          backdropPath: null,
+          year: '',
+          progress,
+          size,
+          downloaded: size * progress,
+          speed: isDone ? null : (pn.dlspeed || null),
+          eta: isDone ? null : (pn.eta || null),
+          timeLeft: isDone ? 'Finishing up…' : null,
+          playNow: pn,
+        });
+      }
       setActiveDownloads(items);
       const hydratedQueued = await Promise.all(
         queued.map(async (r) => {

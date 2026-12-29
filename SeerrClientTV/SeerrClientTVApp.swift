@@ -685,51 +685,125 @@ private struct TVSearchTab: View {
 private struct TVDownloadsTab: View {
     @Environment(TVSeerrService.self) private var seerr
     @Environment(JellyfinService.self) private var jellyfin
-    @State private var playNowTarget: (title: String, url: URL)?
+    @State private var playNowTarget: (title: String, url: URL, hash: String, durationSeconds: Double?, resumeSeconds: Double?)?
+
+    private struct UnifiedTVDownload: Identifiable {
+        let id: String
+        let title: String
+        let progress: Double
+        let speedBytesPerSec: Double?
+        let etaSeconds: Int?
+        let playNow: PlayNowItem?
+    }
+
+    private var unifiedDownloads: [UnifiedTVDownload] {
+        var result: [UnifiedTVDownload] = []
+        var matchedHashes = Set<String>()
+
+        for dl in seerr.activeDownloads {
+            let cleanTitle = PlayNowService.cleanDisplayTitle(dl.title)
+            let pn = PlayNowService.shared.match(releaseTitle: dl.title, mediaTitle: cleanTitle, size: dl.size)
+            if let pn { matchedHashes.insert(pn.hash) }
+            result.append(UnifiedTVDownload(
+                id: dl.id,
+                title: cleanTitle,
+                progress: pn?.progress ?? dl.progress,
+                speedBytesPerSec: pn?.dlspeed,
+                etaSeconds: pn?.eta,
+                playNow: pn
+            ))
+        }
+
+        // Also surface brand-new downloads from PlayNow immediately before Seerr's 60s sync catches up
+        for pn in PlayNowService.shared.items where !matchedHashes.contains(pn.hash) {
+            result.append(UnifiedTVDownload(
+                id: "pn-\(pn.hash)",
+                title: PlayNowService.cleanDisplayTitle(pn.name),
+                progress: pn.progress,
+                speedBytesPerSec: pn.dlspeed,
+                etaSeconds: pn.eta,
+                playNow: pn
+            ))
+        }
+        return result
+    }
+
+    private func formatSpeed(_ bps: Double?) -> String? {
+        guard let bps, bps > 1024 else { return nil }
+        let mb = bps / 1_048_576.0
+        return mb >= 1 ? String(format: "%.1f MB/s", mb) : String(format: "%.0f KB/s", bps / 1024.0)
+    }
+
+    private func formatETA(_ secs: Int?) -> String? {
+        guard let secs, secs > 0, secs < 86400 else { return nil }
+        if secs < 60 { return "\(secs)s left" }
+        let m = secs / 60
+        let r = secs % 60
+        return m < 10 && r > 0 ? "\(m)m \(r)s left" : "\(m)m left"
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                HStack {
-                    Text("Active Downloads")
-                        .font(.title2.bold())
-                    Spacer()
-                }
+                Text("Downloads")
+                    .font(.title2.bold())
 
-                if seerr.activeDownloads.isEmpty {
+                let items = unifiedDownloads
+                if items.isEmpty {
                     Text("No active downloads")
                         .foregroundStyle(.secondary)
                         .padding(.top, 60)
                 } else {
-                    ForEach(seerr.activeDownloads) { dl in
-                        let cleanTitle = PlayNowService.cleanDisplayTitle(dl.title)
-                        let pn = PlayNowService.shared.match(releaseTitle: dl.title, mediaTitle: cleanTitle, size: dl.size)
+                    ForEach(items) { dl in
+                        let pct = min(max(dl.progress, 0), 1)
+                        let pn = dl.playNow
                         VStack(alignment: .leading, spacing: 14) {
                             HStack {
-                                Text(cleanTitle)
+                                Text(dl.title)
                                     .font(.headline)
                                     .lineLimit(1)
                                 Spacer()
-                                Text(dl.percentageText)
+                                Text(String(format: "%.1f%%", pct * 100))
                                     .font(.headline.monospacedDigit())
                                     .foregroundStyle(pn?.readyToStart == true ? .green : .blue)
                             }
-                            ProgressView(value: dl.progress)
+                            ProgressView(value: pct)
                                 .tint(pn?.readyToStart == true ? .green : .blue)
+                                .animation(.easeInOut(duration: 0.35), value: pct)
 
-                            if let pn {
-                                if pn.readyToStart, let url = PlayNowService.shared.streamURL(for: pn, jellyfin: jellyfin) {
-                                    Button {
-                                        playNowTarget = (cleanTitle, url)
-                                    } label: {
-                                        Label("Play Now", systemImage: "play.fill")
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                } else if pn.readyThreshold < 0.96 {
-                                    let contigPct = String(format: "%.1f", pn.contiguousProgress * 100)
-                                    Text("Start buffer \(contigPct)% / \(pn.thresholdPercentText)\(pn.readyCountdownText.map { " (\($0))" } ?? "")")
-                                        .font(.callout)
+                            HStack(spacing: 16) {
+                                if let sp = formatSpeed(dl.speedBytesPerSec) {
+                                    Text(sp)
+                                        .font(.callout.monospacedDigit())
                                         .foregroundStyle(.secondary)
+                                }
+                                if let eta = formatETA(dl.etaSeconds) {
+                                    Text(eta)
+                                        .font(.callout.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if let pn {
+                                    if pn.readyToStart, let url = PlayNowService.shared.streamURL(for: pn, jellyfin: jellyfin) {
+                                        Button {
+                                            let saved = PlayNowService.shared.savedProgressFor(hash: pn.hash, title: dl.title)
+                                            playNowTarget = (
+                                                title: dl.title,
+                                                url: url,
+                                                hash: pn.hash,
+                                                durationSeconds: pn.durationSeconds,
+                                                resumeSeconds: (saved?.positionSeconds ?? 0) > 15 ? saved?.positionSeconds : nil
+                                            )
+                                        } label: {
+                                            Label("Play Now", systemImage: "play.fill")
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                    } else if pn.readyThreshold < 0.96 {
+                                        let contigPct = String(format: "%.1f", pn.contiguousProgress * 100)
+                                        Text("Start buffer \(contigPct)% / \(pn.thresholdPercentText)\(pn.readyCountdownText.map { " (\($0))" } ?? "")")
+                                            .font(.callout)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                         }
@@ -745,20 +819,27 @@ private struct TVDownloadsTab: View {
             set: { if !$0 { playNowTarget = nil } }
         )) {
             if let target = playNowTarget {
-                let synthetic = JellyfinItem(id: "playnow", name: target.title, type: "Movie")
+                let ticks = target.durationSeconds.map { Int64($0 * 10_000_000) }
+                let synthetic = JellyfinItem(id: "playnow", name: target.title, type: "Movie", runTimeTicks: ticks)
                 JellyfinPlayerSheet(
                     item: synthetic,
                     jellyfin: jellyfin,
                     overrideDirectHLSURL: target.url,
+                    initialResumeSeconds: target.resumeSeconds,
+                    playNowHash: target.hash,
                     isGuestPlayback: true
                 )
             }
         }
         .task {
+            var tick = 0
             while !Task.isCancelled {
-                await seerr.refreshDownloadsOnly()
                 await PlayNowService.shared.refresh(jellyfin: jellyfin)
-                try? await Task.sleep(for: .seconds(5))
+                if tick % 3 == 0 {
+                    await seerr.refreshDownloadsOnly()
+                }
+                tick += 1
+                try? await Task.sleep(for: .seconds(2))
             }
         }
     }
