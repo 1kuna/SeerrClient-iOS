@@ -46,3 +46,24 @@ export function formatPlayNowBuffer(pn) {
   const eta = pn.secondsUntilReady ? ` (~${Math.max(1, Math.round(pn.secondsUntilReady / 60))}m)` : '';
   return { threshPct, bufferLabel: ` · Start buffer ${progress}% / ${threshPct}%${eta}` };
 }
+
+export function formatBytes(b) {
+  if (!b || b <= 0) return '0 MB';
+  const gb = b / 1e9;
+  return gb >= 1 ? `${gb.toFixed(2)} GB` : `${(b / 1e6).toFixed(0)} MB`;
+}
+
+export function formatSpeed(bps) {
+  if (!bps || bps < 1024) return null;
+  const mb = bps / 1048576;
+  return mb >= 1 ? `${mb.toFixed(1)} MB/s` : `${Math.round(bps / 1024)} KB/s`;
+}
+
+export function formatETA(sec) {
+  if (!sec || !Number.isFinite(sec) || sec <= 0 || sec > 8640000) return null;
+  const total = Math.round(sec);
+  if (total < 60) return `${total}s left`;
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  return h > 0 ? `${h}h ${m}m left` : `${m}m left`;
+}

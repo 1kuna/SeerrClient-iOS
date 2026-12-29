@@ -3,7 +3,7 @@
 // Handles frameless Windows 11 Mica glass window, persistent Seerr/Jellyfin/qBit
 // credentials, CORS-free API proxying, and automatic LAN <-> Tailscale Funnel routing.
 
-const { app, BrowserWindow, ipcMain, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -30,7 +30,6 @@ const DEFAULT_STATE = {
   qbitUsername: 'admin',
   qbitPassword: '',
   qbitCookie: '',
-  defaultPreset: '4k_compact',
   deviceId: 'kuna-seerr-win-' + Math.random().toString(36).slice(2, 10),
 };
 
@@ -193,7 +192,6 @@ ipcMain.handle('win:maximize', () => {
   mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize();
 });
 ipcMain.handle('win:close', () => mainWindow?.close());
-ipcMain.handle('win:isMaximized', () => mainWindow?.isMaximized() ?? false);
 ipcMain.handle('win:setFullScreen', (_, flag) => {
   if (!mainWindow) return false;
   const next = !!flag;
@@ -208,7 +206,6 @@ ipcMain.handle('win:setFullScreen', (_, flag) => {
   return mainWindow.isFullScreen();
 });
 ipcMain.handle('win:isFullScreen', () => mainWindow?.isFullScreen() ?? false);
-ipcMain.handle('shell:openExternal', (_, url) => shell.openExternal(url));
 
 // State & Route
 ipcMain.handle('state:get', () => ({
@@ -222,7 +219,6 @@ ipcMain.handle('state:update', async (_, patch) => {
   const r = await resolveBestRoute();
   return { ...state, activeRoute: r.route, activeSeerrURL: r.seerrURL, activeJellyfinURL: r.jellyfinURL };
 });
-ipcMain.handle('route:resolve', async () => resolveBestRoute());
 
 // Unified Sign-In (Seerr + Jellyfin in 1 click)
 ipcMain.handle('auth:signIn', async (_, { localSeerrURL, remoteSeerrURL, localJellyfinURL, remoteJellyfinURL, username, password }) => {
@@ -615,7 +611,7 @@ ipcMain.handle('library:delete', async (_, payload) => {
   return r.json();
 });
 
-// Optional qBittorrent Live Telemetry
+// Optional LAN telemetry for installs with qBittorrent settings saved by earlier versions.
 ipcMain.handle('qbit:torrents', async () => {
   if (!state.qbitEnabled || !state.qbitURL || !state.qbitPassword || activeRoute !== 'lan') {
     return [];

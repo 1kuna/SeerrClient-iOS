@@ -6,7 +6,6 @@ contextBridge.exposeInMainWorld('kunaAPI', {
     minimize: () => ipcRenderer.invoke('win:minimize'),
     maximize: () => ipcRenderer.invoke('win:maximize'),
     close: () => ipcRenderer.invoke('win:close'),
-    isMaximized: () => ipcRenderer.invoke('win:isMaximized'),
     setFullScreen: (flag) => ipcRenderer.invoke('win:setFullScreen', !!flag),
     isFullScreen: () => ipcRenderer.invoke('win:isFullScreen'),
     onFullscreenChange: (cb) => {
@@ -23,7 +22,6 @@ contextBridge.exposeInMainWorld('kunaAPI', {
   state: {
     get: () => ipcRenderer.invoke('state:get'),
     update: (patch) => ipcRenderer.invoke('state:update', patch),
-    resolveRoute: () => ipcRenderer.invoke('route:resolve'),
   },
   auth: {
     signIn: (creds) => ipcRenderer.invoke('auth:signIn', creds),
@@ -44,5 +42,4 @@ contextBridge.exposeInMainWorld('kunaAPI', {
     clear: () => ipcRenderer.invoke('handoff:clear'),
   },
   qbitTorrents: () => ipcRenderer.invoke('qbit:torrents'),
-  openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
 });

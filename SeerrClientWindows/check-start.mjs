@@ -15,8 +15,7 @@ Object.assign(globalThis, { window, document, self: window });
 for (const field of ['location', 'MutationObserver', 'localStorage', 'HTMLElement']) {
   globalThis[field] = window[field];
 }
-window.kunaAPI = { mpv: { isAvailable: async () => true, onClosed: () => () => {} },
-  state: { get: async () => ({}) } };
+window.kunaAPI = { state: { get: async () => ({}) } };
 // An inconclusive run needs inspection, not a claim about the product.
 const watchdog = setTimeout(() => {
   console.log(JSON.stringify({ outcome: 'inconclusive', reason: 'startup timed out' }));
