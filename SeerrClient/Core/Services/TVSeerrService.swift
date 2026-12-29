@@ -1,9 +1,6 @@
 // TVSeerrService.swift
-// SeerrClientTV
-//
-// Lightweight, tvOS-native Seerr API service powering Discover, Search,
-// Requesting (Movies & Full-Season TV with quality profiles), and live Downloads
-// on Apple TV.
+// Shared Seerr API service for Discover, Search, requests, and live downloads
+// on Apple TV and Mac.
 
 import Foundation
 import Observation

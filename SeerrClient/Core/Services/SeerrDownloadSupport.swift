@@ -1,0 +1,92 @@
+import Foundation
+
+enum QualityPreset: CaseIterable {
+    case fourKCompact
+    case hd1080p
+    case fourKMax
+
+    var label: String {
+        switch self {
+        case .fourKCompact: return "4K"
+        case .hd1080p: return "1080p"
+        case .fourKMax: return "4K Max"
+        }
+    }
+
+    var next: QualityPreset {
+        switch self {
+        case .fourKCompact: return .hd1080p
+        case .hd1080p: return .fourKMax
+        case .fourKMax: return .fourKCompact
+        }
+    }
+
+    func resolveProfileId(from profiles: [TVQualityProfile]) -> Int? {
+        switch self {
+        case .fourKCompact:
+            return profiles.first(where: { $0.name.lowercased().contains("compact") })?.id
+        case .hd1080p:
+            return profiles.first(where: { $0.name.lowercased() == "hd-1080p" })?.id
+                ?? profiles.first(where: { $0.name.lowercased().contains("1080") })?.id
+        case .fourKMax:
+            return profiles.first(where: { $0.name.lowercased() == "ultra-hd" })?.id
+                ?? profiles.first(where: { $0.name.lowercased().contains("ultra") })?.id
+        }
+    }
+}
+
+struct UnifiedDownload: Identifiable {
+    let id: String
+    let title: String
+    let progress: Double
+    let speedBytesPerSec: Double?
+    let etaSeconds: Int?
+    let playNow: PlayNowItem?
+
+    var formattedSpeed: String? {
+        guard let bps = speedBytesPerSec, bps > 1024 else { return nil }
+        let mb = bps / 1_048_576.0
+        return mb >= 1 ? String(format: "%.1f MB/s", mb) : String(format: "%.0f KB/s", bps / 1024.0)
+    }
+
+    var formattedETA: String? {
+        guard let secs = etaSeconds, secs > 0, secs < 86400 else { return nil }
+        if secs < 60 { return "\(secs)s left" }
+        let m = secs / 60
+        let r = secs % 60
+        return m < 10 && r > 0 ? "\(m)m \(r)s left" : "\(m)m left"
+    }
+
+    @MainActor
+    static func merge(_ activeDownloads: [TVDownloadItem]) -> [UnifiedDownload] {
+        var result: [UnifiedDownload] = []
+        var matchedHashes = Set<String>()
+
+        for dl in activeDownloads {
+            let cleanTitle = PlayNowService.cleanDisplayTitle(dl.title)
+            let pn = PlayNowService.shared.match(releaseTitle: dl.title, mediaTitle: cleanTitle, size: dl.size)
+            if let pn { matchedHashes.insert(pn.hash) }
+            result.append(UnifiedDownload(
+                id: dl.id,
+                title: cleanTitle,
+                progress: pn?.progress ?? dl.progress,
+                speedBytesPerSec: pn?.dlspeed,
+                etaSeconds: pn?.eta,
+                playNow: pn
+            ))
+        }
+
+        // Show new Play Now downloads before Seerr’s next poll.
+        for pn in PlayNowService.shared.items where !matchedHashes.contains(pn.hash) {
+            result.append(UnifiedDownload(
+                id: "pn-\(pn.hash)",
+                title: PlayNowService.cleanDisplayTitle(pn.name),
+                progress: pn.progress,
+                speedBytesPerSec: pn.dlspeed,
+                etaSeconds: pn.eta,
+                playNow: pn
+            ))
+        }
+        return result
+    }
+}

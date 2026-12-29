@@ -808,68 +808,13 @@ private struct TVDownloadsTab: View {
     @Environment(JellyfinService.self) private var jellyfin
     @State private var playNowTarget: (title: String, url: URL, hash: String, durationSeconds: Double?, resumeSeconds: Double?)?
 
-    private struct UnifiedTVDownload: Identifiable {
-        let id: String
-        let title: String
-        let progress: Double
-        let speedBytesPerSec: Double?
-        let etaSeconds: Int?
-        let playNow: PlayNowItem?
-    }
-
-    private var unifiedDownloads: [UnifiedTVDownload] {
-        var result: [UnifiedTVDownload] = []
-        var matchedHashes = Set<String>()
-
-        for dl in seerr.activeDownloads {
-            let cleanTitle = PlayNowService.cleanDisplayTitle(dl.title)
-            let pn = PlayNowService.shared.match(releaseTitle: dl.title, mediaTitle: cleanTitle, size: dl.size)
-            if let pn { matchedHashes.insert(pn.hash) }
-            result.append(UnifiedTVDownload(
-                id: dl.id,
-                title: cleanTitle,
-                progress: pn?.progress ?? dl.progress,
-                speedBytesPerSec: pn?.dlspeed,
-                etaSeconds: pn?.eta,
-                playNow: pn
-            ))
-        }
-
-        // Also surface brand-new downloads from PlayNow immediately before Seerr's 60s sync catches up
-        for pn in PlayNowService.shared.items where !matchedHashes.contains(pn.hash) {
-            result.append(UnifiedTVDownload(
-                id: "pn-\(pn.hash)",
-                title: PlayNowService.cleanDisplayTitle(pn.name),
-                progress: pn.progress,
-                speedBytesPerSec: pn.dlspeed,
-                etaSeconds: pn.eta,
-                playNow: pn
-            ))
-        }
-        return result
-    }
-
-    private func formatSpeed(_ bps: Double?) -> String? {
-        guard let bps, bps > 1024 else { return nil }
-        let mb = bps / 1_048_576.0
-        return mb >= 1 ? String(format: "%.1f MB/s", mb) : String(format: "%.0f KB/s", bps / 1024.0)
-    }
-
-    private func formatETA(_ secs: Int?) -> String? {
-        guard let secs, secs > 0, secs < 86400 else { return nil }
-        if secs < 60 { return "\(secs)s left" }
-        let m = secs / 60
-        let r = secs % 60
-        return m < 10 && r > 0 ? "\(m)m \(r)s left" : "\(m)m left"
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 Text("Downloads")
                     .font(.title2.bold())
 
-                let items = unifiedDownloads
+                let items = UnifiedDownload.merge(seerr.activeDownloads)
                 if items.isEmpty {
                     Text("No active downloads")
                         .foregroundStyle(.secondary)
@@ -893,12 +838,12 @@ private struct TVDownloadsTab: View {
                                 .animation(.easeInOut(duration: 0.35), value: pct)
 
                             HStack(spacing: 16) {
-                                if let sp = formatSpeed(dl.speedBytesPerSec) {
+                                if let sp = dl.formattedSpeed {
                                     Text(sp)
                                         .font(.callout.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                 }
-                                if let eta = formatETA(dl.etaSeconds) {
+                                if let eta = dl.formattedETA {
                                     Text(eta)
                                         .font(.callout.monospacedDigit())
                                         .foregroundStyle(.secondary)
@@ -1021,41 +966,6 @@ private struct TVSettingsTab: View {
 
 // MARK: - Full-Screen Cinema Detail View (Discover / Search / Watchlist)
 
-private enum TVQualityPreset: CaseIterable {
-    case fourKCompact
-    case hd1080p
-    case fourKMax
-
-    var label: String {
-        switch self {
-        case .fourKCompact: return "4K"
-        case .hd1080p: return "1080p"
-        case .fourKMax: return "4K Max"
-        }
-    }
-
-    var next: TVQualityPreset {
-        switch self {
-        case .fourKCompact: return .hd1080p
-        case .hd1080p: return .fourKMax
-        case .fourKMax: return .fourKCompact
-        }
-    }
-
-    func resolveProfileId(from profiles: [TVQualityProfile]) -> Int? {
-        switch self {
-        case .fourKCompact:
-            return profiles.first(where: { $0.name.lowercased().contains("4k compact") || $0.name.lowercased().contains("compact") })?.id
-        case .hd1080p:
-            return profiles.first(where: { $0.name.lowercased() == "hd-1080p" })?.id
-                ?? profiles.first(where: { $0.name.lowercased().contains("1080") })?.id
-        case .fourKMax:
-            return profiles.first(where: { $0.name.lowercased() == "ultra-hd" })?.id
-                ?? profiles.first(where: { $0.name.lowercased().contains("ultra") })?.id
-        }
-    }
-}
-
 private struct TVSeerrDetailSheet: View {
     @Environment(TVSeerrService.self) private var seerr
     @Environment(JellyfinService.self) private var jellyfin
@@ -1064,7 +974,7 @@ private struct TVSeerrDetailSheet: View {
     let item: TVMediaItem
     let onPlay: (JellyfinItem) -> Void
 
-    @State private var preset: TVQualityPreset = .fourKCompact
+    @State private var preset: QualityPreset = .fourKCompact
     @State private var isSubmitting = false
     @State private var statusMessage: String?
 

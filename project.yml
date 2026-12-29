@@ -26,6 +26,8 @@ targets:
       - path: SeerrClient
         excludes:
           - "**/.DS_Store"
+          - Core/Services/SeerrDownloadSupport.swift
+          - Core/Services/TVSeerrService.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kuna.SeerrClient
@@ -48,8 +50,13 @@ targets:
       - path: SeerrClient/Core/Services/NetworkRouteManager.swift
       - path: SeerrClient/Core/Services/SharePlayManager.swift
       - path: SeerrClient/Core/Services/PlayNowService.swift
+      - path: SeerrClient/Core/Services/HandoffManager.swift
+      - path: SeerrClient/Core/Services/TVSeerrService.swift
+      - path: SeerrClient/Core/Services/SeerrDownloadSupport.swift
       - path: SeerrClient/Core/Utilities/Logger.swift
       - path: SeerrClient/Features/Library/Views/JellyfinPlayerView.swift
+      - path: SeerrClient/Features/Library/Views/NativeVideoPlayerController.swift
+      - path: SeerrClient/Features/Library/Views/VTTSubtitleParser.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kuna.SeerrClient
@@ -67,14 +74,18 @@ targets:
     deploymentTarget: "14.0"
     sources:
       - path: SeerrClientMac
-      - path: SeerrClientTV/TVSeerrService.swift
       - path: SeerrClient/Core/Models/JellyfinModels.swift
       - path: SeerrClient/Core/Services/JellyfinService.swift
       - path: SeerrClient/Core/Services/NetworkRouteManager.swift
       - path: SeerrClient/Core/Services/SharePlayManager.swift
       - path: SeerrClient/Core/Services/PlayNowService.swift
+      - path: SeerrClient/Core/Services/HandoffManager.swift
+      - path: SeerrClient/Core/Services/TVSeerrService.swift
+      - path: SeerrClient/Core/Services/SeerrDownloadSupport.swift
       - path: SeerrClient/Core/Utilities/Logger.swift
       - path: SeerrClient/Features/Library/Views/JellyfinPlayerView.swift
+      - path: SeerrClient/Features/Library/Views/NativeVideoPlayerController.swift
+      - path: SeerrClient/Features/Library/Views/VTTSubtitleParser.swift
     settings:
       base:
         PRODUCT_NAME: Cinera
