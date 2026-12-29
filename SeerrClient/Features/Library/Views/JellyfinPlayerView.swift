@@ -24,6 +24,7 @@ struct JellyfinPlayerSheet: View {
     var overrideHotStreamURL: URL? = nil
     var isGuestPlayback: Bool = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var player: AVPlayer?
     @State private var playSessionId = UUID().uuidString
@@ -32,6 +33,7 @@ struct JellyfinPlayerSheet: View {
     @State private var activeStreamURLString: String?
     @State private var handedOffPreserveEncoding = false
     @State private var didStop = false
+    @State private var lastValidPositionSeconds: Double = 0
     @State private var errorMessage: String?
     @State private var fallbackSubTracks: [JellyfinService.ExternalSubtitleTrack] = []
     @State private var selectedFallbackSubId: Int? = nil
@@ -94,6 +96,14 @@ struct JellyfinPlayerSheet: View {
         }
         .task {
             await startPlayback()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .inactive || newPhase == .background {
+                flushProgressInBackground(isPaused: player?.timeControlStatus != .playing)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+            flushProgressInBackground(isPaused: true)
         }
         .onDisappear {
             stopPlayback()
@@ -180,9 +190,12 @@ struct JellyfinPlayerSheet: View {
             }
 #endif
 
+            let freshestItem = jellyfin.continueWatching.first(where: { $0.id == item.id })
+                ?? jellyfin.movies.first(where: { $0.id == item.id })
+                ?? item
             let startSeconds: Double? = {
                 if let explicit = initialResumeSeconds, explicit > 1 { return explicit }
-                if overrideDirectHLSURL == nil && item.hasResumePosition { return item.resumeSeconds }
+                if overrideDirectHLSURL == nil && freshestItem.hasResumePosition { return freshestItem.resumeSeconds }
                 return nil
             }()
 
@@ -248,15 +261,18 @@ struct JellyfinPlayerSheet: View {
                 playSessionId: sessionId
             )
 
-            // Single coalesced 12s radio burst for BOTH Handoff heartbeat + Jellyfin progress sync.
-            // Cuts iPhone Wi-Fi/5G modem wakeups by ~85% compared to separate 2s + 10s timers!
+            // 3s Handoff heartbeat so switching to another device pauses this device within ~1-3s,
+            // while coalescing Jellyfin progress sync to every 3rd beat (~9s) to keep radio overhead low.
             let handoffStreamURL = activeStreamURLString
             syncTask = Task { @MainActor in
-                var firstBeat = true
+                var beatCount = 0
                 while !Task.isCancelled {
                     guard let currentPlayer = self.player else { break }
                     let secs = currentPlayer.currentTime().seconds
-                    let pos = (secs.isFinite && secs > 0) ? secs : (startSeconds ?? 0)
+                    if secs.isFinite, secs > 0 {
+                        lastValidPositionSeconds = secs
+                    }
+                    let pos = (secs.isFinite && secs > 0) ? secs : (lastValidPositionSeconds > 0 ? lastValidPositionSeconds : (startSeconds ?? 0))
                     let dur = currentPlayer.currentItem?.duration.seconds
                     let isPlaying = currentPlayer.timeControlStatus == .playing
 
@@ -271,26 +287,27 @@ struct JellyfinPlayerSheet: View {
                         isPlaying: isPlaying,
                         streamURL: handoffStreamURL,
                         streamCodec: "hevc",
-                        force: firstBeat
+                        force: beatCount == 0
                     )
-                    if !firstBeat, secs.isFinite, secs > 0 {
+                    if beatCount > 0, beatCount % 3 == 0, pos > 0 {
                         await jellyfin.reportPlaybackProgress(
                             itemId: itemId,
                             mediaSourceId: sourceId,
                             playSessionId: sessionId,
-                            positionSeconds: secs,
+                            positionSeconds: pos,
                             isPaused: !isPlaying
                         )
                     }
                     let res = await handoffReq
-                    firstBeat = false
+                    beatCount += 1
                     if res.shouldPause {
                         handedOffPreserveEncoding = res.preserveEncoding
                         currentPlayer.pause()
+                        currentPlayer.replaceCurrentItem(with: nil)
                         dismiss()
                         break
                     }
-                    try? await Task.sleep(for: .seconds(12))
+                    try? await Task.sleep(for: .seconds(3))
                 }
             }
         } catch {
@@ -352,6 +369,40 @@ struct JellyfinPlayerSheet: View {
         }
     }
 
+    private func flushProgressInBackground(isPaused: Bool) {
+        guard !didStop, overrideDirectHLSURL == nil, !isGuestPlayback, jellyfin.isConnected else { return }
+        let liveSecs = player?.currentTime().seconds ?? 0
+        let pos = (liveSecs.isFinite && liveSecs > 0) ? liveSecs : lastValidPositionSeconds
+        guard pos > 0 else { return }
+        lastValidPositionSeconds = pos
+
+        let sessionId = playSessionId
+        let itemId = item.id
+        let sourceId = item.primaryMediaSourceId
+
+        var bgTask: UIBackgroundTaskIdentifier = .invalid
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "SavePlaybackProgress") {
+            if bgTask != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTask)
+                bgTask = .invalid
+            }
+        }
+        Task {
+            await jellyfin.reportPlaybackProgress(
+                itemId: itemId,
+                mediaSourceId: sourceId,
+                playSessionId: sessionId,
+                positionSeconds: pos,
+                isPaused: isPaused
+            )
+            await jellyfin.refreshLibrary()
+            if bgTask != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTask)
+                bgTask = .invalid
+            }
+        }
+    }
+
     private func stopPlayback() {
         guard !didStop else { return }
         didStop = true
@@ -363,8 +414,10 @@ struct JellyfinPlayerSheet: View {
         captionTask?.cancel()
         captionTask = nil
         activeCaptionText = ""
-        let seconds = player?.currentTime().seconds ?? 0
+        let liveSecs = player?.currentTime().seconds ?? 0
+        let seconds = (liveSecs.isFinite && liveSecs > 0) ? liveSecs : lastValidPositionSeconds
         player?.pause()
+        player?.replaceCurrentItem(with: nil)
         player = nil
 
         guard !isGuestPlayback, jellyfin.isConnected else { return }
@@ -373,6 +426,13 @@ struct JellyfinPlayerSheet: View {
         let sourceId = item.primaryMediaSourceId
         let preserve = handedOffPreserveEncoding
 
+        var bgTask: UIBackgroundTaskIdentifier = .invalid
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "StopPlaybackSync") {
+            if bgTask != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTask)
+                bgTask = .invalid
+            }
+        }
         Task {
             if !preserve {
                 await HandoffManager.shared.clear(jellyfin: jellyfin)
@@ -396,6 +456,10 @@ struct JellyfinPlayerSheet: View {
                 )
             }
             await jellyfin.refreshLibrary()
+            if bgTask != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTask)
+                bgTask = .invalid
+            }
         }
     }
 }
