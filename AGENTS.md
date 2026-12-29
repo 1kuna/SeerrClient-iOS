@@ -16,19 +16,21 @@ Jellyfin, Seerr, and the NAS `playnow` gateway. Apple bundle ID
 
 ## Build and test
 
-XcodeGen reads `project.yml`. After changing target membership or project
-settings, run `xcodegen generate` from the repo root and review the generated
-`SeerrClient.xcodeproj` diff.
+XcodeGen reads `project.yml`. After changing target membership, shared Swift
+file lists (`SeerrClientTV`/`SeerrClientMac`), or `CURRENT_PROJECT_VERSION`,
+run `xcodegen generate` from the repo root and review the generated
+`SeerrClient.xcodeproj` diff. To run any Apple app locally, open
+`SeerrClient.xcodeproj` in Xcode and pick its scheme.
 
 Run heavy builds and suites through Mycelium (`myce run`). Use a macOS worker
 with Xcode and the needed SDKs for Apple builds. Use `--wait` to return the
 command's exit status. The iOS test example uses an iPhone 17 Pro. If the worker
 has a different simulator model, use its name or run the iOS job in CI.
 
-- iOS build: `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClient -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`
+- iOS build (Release): `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClient -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`
 - iOS tests: `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClient -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=latest' -only-testing:SeerrClientTests CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES test`
-- tvOS build: `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClientTV -destination 'generic/platform=tvOS Simulator' CODE_SIGNING_ALLOWED=NO build`
-- macOS build: `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClientMac -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build`
+- tvOS build (Release): `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClientTV -configuration Release -destination 'generic/platform=tvOS Simulator' CODE_SIGNING_ALLOWED=NO build`
+- macOS build (Release): `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClientMac -configuration Release -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build`
 - tvOS and macOS have no XCTest targets. After building, smoke-test sign-in,
   Library, and playback on a test simulator or Mac.
 - Windows install, test, build, and check startup: `myce run --wait -- bash -c 'cd SeerrClientWindows && npm install --no-audit --no-fund && npm test && npm run build && npm run check:start'`
@@ -39,10 +41,11 @@ uses `npm run dist:win` from `SeerrClientWindows/`.
 
 ## TestFlight
 
-Use an authorized signing Mac with App Store Connect access. Set `SCHEME`
-to `SeerrClient`, `SeerrClientTV`, or `SeerrClientMac` and `DESTINATION`
-to `generic/platform=iOS`, `generic/platform=tvOS`, or `generic/platform=macOS`
-respectively. Use a fresh build number and set `ARCHIVE`, `EXPORT_DIR`, and
+Use an authorized signing Mac with App Store Connect access. Bump
+`CURRENT_PROJECT_VERSION` in `project.yml` and run `xcodegen generate` first.
+Set `SCHEME` to `SeerrClient`, `SeerrClientTV`, or `SeerrClientMac` and
+`DESTINATION` to `generic/platform=iOS`, `generic/platform=tvOS`, or
+`generic/platform=macOS` respectively, and set `ARCHIVE`, `EXPORT_DIR`, and
 `EXPORT_OPTIONS` to local paths outside the repo.
 
 - Archive: `xcodebuild -project SeerrClient.xcodeproj -scheme "$SCHEME" -configuration Release -destination "$DESTINATION" -archivePath "$ARCHIVE" DEVELOPMENT_TEAM=A74G8926JQ CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates archive`
