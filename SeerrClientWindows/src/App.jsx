@@ -33,12 +33,16 @@ function formatETA(sec) {
 
 function cleanDownloadTitle(raw) {
   if (!raw) return 'Downloading…';
-  return raw
+  const cleaned = raw
     .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/\b(2160p|1080p|720p|4K|UHD|WEB[-.]?DL|WEBRip|BluRay|BDRip|HDR10?\+?|DV|DoVi|HEVC|x265|x264|H\.?265|H\.?264|10bit|AAC|DDP5\.?1|DD5\.?1|Atmos|TrueHD|YTS(\.MX)?|YIFY|RARBG|EXTENDED|REMASTERED|PROPER|REPACK)\b.*/gi, '')
-    .replace(/\./g, ' ')
+    .replace(/[._]+/g, ' ')
+    .replace(/\b((19|20)\d{2}\b.*|director'?s?\s*cut\b.*|extended(\s+edition|\s+cut)?\b.*|unrated\b.*|theatrical\b.*|special\s+edition\b.*|remastered\b.*|repack\b.*|proper\b.*|2160p\b.*|1080p\b.*|720p\b.*|480p\b.*|4K\b.*|UHD\b.*|WEB[- ]?DL\b.*|WEBRip\b.*|Blu[- ]?Ray\b.*|BDRip\b.*|REMUX\b.*|HDR10?\+?\b.*|DV\b.*|DoVi\b.*|HEVC\b.*|x265\b.*|x264\b.*|H\s?265\b.*|H\s?264\b.*|10bit\b.*|AAC\b.*|DDP?\s?5\s?1\b.*|5\s+1\b.*|Atmos\b.*|TrueHD\b.*|YTS\b.*|YIFY\b.*|RARBG\b.*)/gi, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/-\s*[A-Za-z0-9]+$/g, '')
     .replace(/\s+/g, ' ')
-    .trim() || raw;
+    .replace(/[-–—:(]+$/, '')
+    .trim();
+  return cleaned || raw;
 }
 
 function seerrHttpStatus(err) {

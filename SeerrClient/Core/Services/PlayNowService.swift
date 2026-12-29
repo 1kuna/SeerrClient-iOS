@@ -275,6 +275,23 @@ public final class PlayNowService {
             .filter { !$0.isEmpty }
             .joined(separator: " ")
     }
+
+    /// Strips scene/torrent release tags (e.g. `The.Iron.Giant.1999.Directors.Cut.REPACK.1080p.BluRay.5.1-LAMA`) into a clean title.
+    public static func cleanDisplayTitle(_ raw: String?) -> String {
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "Downloading…"
+        }
+        var s = raw
+        s = s.replacingOccurrences(of: "\\[[^\\]]*\\]", with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression)
+        let cutPattern = #"(?i)\b((19|20)\d{2}\b.*|director'?s?\s*cut\b.*|extended(\s+edition|\s+cut)?\b.*|unrated\b.*|theatrical\b.*|special\s+edition\b.*|remastered\b.*|repack\b.*|proper\b.*|2160p\b.*|1080p\b.*|720p\b.*|480p\b.*|4k\b.*|uhd\b.*|web[- ]?dl\b.*|webrip\b.*|bluray\b.*|blu[- ]?ray\b.*|bdrip\b.*|remux\b.*|hdr10?\+?\b.*|dovi\b.*|hevc\b.*|x265\b.*|x264\b.*|h\s?265\b.*|h\s?264\b.*|10bit\b.*|aac\b.*|ddp?\s?5\s?1\b.*|5\s+1\b.*|atmos\b.*|truehd\b.*|yts\b.*|yify\b.*|rarbg\b.*)"#
+        s = s.replacingOccurrences(of: cutPattern, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\(\s*\)"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"-\s*[A-Za-z0-9]+$"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—:(")))
+        return s.isEmpty ? raw : s
+    }
 }
 
 // MARK: - Cross-Device Live Handoff
