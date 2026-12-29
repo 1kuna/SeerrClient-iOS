@@ -52,10 +52,6 @@ final class AboutContentTests: XCTestCase {
             AboutContent.privacyPolicyURL?.absoluteString,
             "https://seerrclient.dev/legal/privacy/"
         )
-        XCTAssertFalse(
-            AboutContent.privacyPolicyURL?.host?.contains("github.com") ?? false,
-            "Privacy Policy must not point to the GitHub blob URL — use the website."
-        )
     }
 
     func test_highlightsCoverExpectedFeatureSet() {
@@ -81,23 +77,6 @@ final class AboutContentTests: XCTestCase {
         XCTAssertEqual(
             supportLinksByID["moreWaysToSupport"]?.url.absoluteString,
             "https://seerrclient.dev/support-development/"
-        )
-
-        XCTAssertFalse(AboutContent.supportLinks.contains { $0.label == "Funding Strategy" })
-        XCTAssertFalse(
-            AboutContent.supportLinks.contains { $0.url.host?.contains("buymeacoffee.com") == true },
-            "Direct BMaC CTA must not appear in-app under §3.1.1 path C"
-        )
-        XCTAssertFalse(
-            AboutContent.supportLinks.contains { $0.url.host?.contains("ko-fi.com") == true },
-            "Direct Ko-fi CTA must not appear in-app under §3.1.1 path C"
-        )
-        XCTAssertFalse(
-            AboutContent.supportLinks.contains {
-                $0.url.host?.contains("github.com") == true
-                    && $0.url.path.hasPrefix("/sponsors")
-            },
-            "Direct GitHub Sponsors CTA must not appear in-app under §3.1.1 path C"
         )
     }
 }

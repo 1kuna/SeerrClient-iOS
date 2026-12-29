@@ -181,14 +181,20 @@ public final class TVSeerrService {
         let req = authorizedRequest(url: url, timeout: 8)
         do {
             let (_, resp) = try await session.data(for: req)
-            if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+            guard let http = resp as? HTTPURLResponse else {
+                lastError = "Unexpected response from Seerr."
+                return
+            }
+            if (200..<300).contains(http.statusCode) {
                 isConnected = true
                 lastError = nil
                 await refreshAll()
-            } else {
+            } else if http.statusCode == 401 || http.statusCode == 403 {
                 isConnected = false
                 sessionCookieHeader = nil
                 lastError = "Sign in to Seerr to load Discover."
+            } else {
+                lastError = "Seerr returned HTTP \(http.statusCode)."
             }
         } catch {
             lastError = "Couldn't reach Seerr (\(baseURL)): \(error.localizedDescription)"
@@ -317,22 +323,42 @@ public final class TVSeerrService {
     }
 
     public func refreshWatchlist() async {
-        guard let url = URL(string: "\(baseURL)/api/v1/discover/watchlist?page=1") else { return }
         struct WLRow: Decodable {
             let tmdbId: Int
             let mediaType: String
             let title: String?
         }
         struct WLResp: Decodable {
+            let totalPages: Int?
             let results: [WLRow]?
         }
         do {
-            let (data, resp) = try await session.data(for: authorizedRequest(url: url, timeout: 10))
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            let rows = (try? JSONDecoder().decode(WLResp.self, from: data).results) ?? []
+            var allRows: [WLRow] = []
+            var seenKeys = Set<String>()
+            var page = 1
+            var totalPages = 1
+
+            while page <= totalPages {
+                guard let url = URL(string: "\(baseURL)/api/v1/discover/watchlist?page=\(page)") else { return }
+                let (data, resp) = try await session.data(for: authorizedRequest(url: url, timeout: 10))
+                guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+                let decoded = try JSONDecoder().decode(WLResp.self, from: data)
+                if page == 1 {
+                    totalPages = max(1, decoded.totalPages ?? 1)
+                }
+                for row in decoded.results ?? [] {
+                    let kind = row.mediaType.lowercased() == "tv" ? "tv" : "movie"
+                    let key = "\(kind)-\(row.tmdbId)"
+                    if seenKeys.insert(key).inserted {
+                        allRows.append(row)
+                    }
+                }
+                page += 1
+            }
+
             var hydrated: [TVMediaItem] = []
             await withTaskGroup(of: TVMediaItem?.self) { group in
-                for row in rows {
+                for row in allRows {
                     group.addTask { [weak self] in
                         guard let self else { return nil }
                         let kind = row.mediaType.lowercased() == "tv" ? "tv" : "movie"
@@ -356,7 +382,7 @@ public final class TVSeerrService {
                             )
                         }
                         return TVMediaItem(
-                            id: item.id,
+                            id: row.tmdbId,
                             mediaType: kind,
                             title: item.title,
                             name: item.name,
@@ -375,8 +401,11 @@ public final class TVSeerrService {
                 }
             }
             // Preserve server ordering
-            let byKey = Dictionary(uniqueKeysWithValues: hydrated.map { ("\($0.isTV ? "tv" : "movie")-\($0.id)", $0) })
-            self.watchlist = rows.compactMap { byKey["\($0.mediaType.lowercased() == "tv" ? "tv" : "movie")-\($0.tmdbId)"] }
+            let byKey = Dictionary(
+                hydrated.map { ("\($0.isTV ? "tv" : "movie")-\($0.id)", $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            self.watchlist = allRows.compactMap { byKey["\($0.mediaType.lowercased() == "tv" ? "tv" : "movie")-\($0.tmdbId)"] }
         } catch {}
     }
 
@@ -385,7 +414,11 @@ public final class TVSeerrService {
         if isInWatchlist(item) {
             guard let url = URL(string: "\(baseURL)/api/v1/watchlist/\(item.id)?mediaType=\(kind)") else { return }
             let req = authorizedRequest(url: url, method: "DELETE", timeout: 10)
-            _ = try? await session.data(for: req)
+            guard let (_, resp) = try? await session.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode) || http.statusCode == 404 else {
+                return
+            }
             watchlist.removeAll { $0.id == item.id && $0.isTV == item.isTV }
         } else {
             guard let url = URL(string: "\(baseURL)/api/v1/watchlist") else { return }
@@ -396,7 +429,11 @@ public final class TVSeerrService {
                 "mediaType": kind,
                 "title": item.displayTitle
             ])
-            _ = try? await session.data(for: req)
+            guard let (_, resp) = try? await session.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode) || http.statusCode == 409 else {
+                return
+            }
             if !isInWatchlist(item) {
                 watchlist.insert(item, at: 0)
             }
@@ -424,10 +461,14 @@ public final class TVSeerrService {
     }
 
     private func fetchActiveDownloads() async -> [TVDownloadItem] {
-        guard let url = URL(string: "\(baseURL)/api/v1/request?take=30&skip=0&filter=all") else { return [] }
+        guard let url = URL(string: "\(baseURL)/api/v1/request?take=200&skip=0&filter=all") else { return activeDownloads }
         do {
-            let (data, _) = try await session.data(for: authorizedRequest(url: url, timeout: 10))
-            let reqs = (try? JSONDecoder().decode(TVRequestsResponse.self, from: data).results) ?? []
+            let (data, resp) = try await session.data(for: authorizedRequest(url: url, timeout: 10))
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return activeDownloads
+            }
+            let decoded = try JSONDecoder().decode(TVRequestsResponse.self, from: data)
+            let reqs = decoded.results ?? []
             var seen = Set<String>()
             var result: [TVDownloadItem] = []
             for r in reqs {
@@ -438,22 +479,29 @@ public final class TVSeerrService {
             }
             return result
         } catch {
-            return []
+            return activeDownloads
         }
     }
 
     private func fetchProfiles(service: String) async -> [TVQualityProfile] {
-        guard let listURL = URL(string: "\(baseURL)/api/v1/service/\(service)") else { return [] }
+        let existing = service == "radarr" ? movieProfiles : tvProfiles
+        guard let listURL = URL(string: "\(baseURL)/api/v1/service/\(service)") else { return existing }
         do {
-            let (listData, _) = try await session.data(for: authorizedRequest(url: listURL, timeout: 10))
-            let servers = (try? JSONDecoder().decode([TVServiceServer].self, from: listData)) ?? []
+            let (listData, listResp) = try await session.data(for: authorizedRequest(url: listURL, timeout: 10))
+            guard let listHTTP = listResp as? HTTPURLResponse, (200..<300).contains(listHTTP.statusCode) else {
+                return existing
+            }
+            let servers = try JSONDecoder().decode([TVServiceServer].self, from: listData)
             guard let def = servers.first(where: { $0.isDefault == true }) ?? servers.first,
                   let sid = def.id,
-                  let detURL = URL(string: "\(baseURL)/api/v1/service/\(service)/\(sid)") else { return [] }
-            let (detData, _) = try await session.data(for: authorizedRequest(url: detURL, timeout: 10))
-            return (try? JSONDecoder().decode(TVServiceDetail.self, from: detData).profiles) ?? []
+                  let detURL = URL(string: "\(baseURL)/api/v1/service/\(service)/\(sid)") else { return existing }
+            let (detData, detResp) = try await session.data(for: authorizedRequest(url: detURL, timeout: 10))
+            guard let detHTTP = detResp as? HTTPURLResponse, (200..<300).contains(detHTTP.statusCode) else {
+                return existing
+            }
+            return try JSONDecoder().decode(TVServiceDetail.self, from: detData).profiles ?? existing
         } catch {
-            return []
+            return existing
         }
     }
 }

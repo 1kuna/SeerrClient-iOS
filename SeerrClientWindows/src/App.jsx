@@ -31,6 +31,11 @@ function formatETA(sec) {
   return h > 0 ? `${h}h ${m}m left` : `${m}m left`;
 }
 
+function seerrHttpStatus(err) {
+  const m = (err?.message || '').match(/(?:^|: Error: )Seerr HTTP (\d+):/);
+  return m ? Number(m[1]) : null;
+}
+
 export default function App() {
   const [cfg, setCfg] = useState(null);
   const [tab, setTab] = useState('discover');
@@ -60,6 +65,7 @@ export default function App() {
   const [libFilter, setLibFilter] = useState('all');
   const [activeDownloads, setActiveDownloads] = useState([]);
   const [queuedRequests, setQueuedRequests] = useState([]);
+  const [movingRequestIds, setMovingRequestIds] = useState(() => new Set());
   const [watchlist, setWatchlist] = useState([]);
   const [toast, setToast] = useState(null);
   const notifiedStuckRef = useRef(new Set());
@@ -165,8 +171,21 @@ export default function App() {
 
   const refreshWatchlist = useCallback(async () => {
     try {
-      const res = await window.kunaAPI.seerr({ path: '/api/v1/discover/watchlist?page=1' });
-      const rows = res?.results || [];
+      const first = await window.kunaAPI.seerr({ path: '/api/v1/discover/watchlist?page=1' });
+      const totalPages = Math.max(1, first?.totalPages || 1);
+      const rawRows = [...(first?.results || [])];
+      for (let page = 2; page <= totalPages; page++) {
+        const next = await window.kunaAPI.seerr({ path: `/api/v1/discover/watchlist?page=${page}` });
+        rawRows.push(...(next?.results || []));
+      }
+      const seen = new Set();
+      const rows = rawRows.filter((row) => {
+        const kind = row.mediaType === 'tv' ? 'tv' : 'movie';
+        const key = `${kind}-${row.tmdbId}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
       const hydrated = await Promise.all(
         rows.map(async (row) => {
           const kind = row.mediaType === 'tv' ? 'tv' : 'movie';
@@ -195,22 +214,30 @@ export default function App() {
   const toggleWatchlist = useCallback(async (item) => {
     const kind = item.mediaType === 'tv' || (!item.title && !!item.name) ? 'tv' : 'movie';
     if (isInWatchlist(item)) {
-      await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/watchlist/${item.id}?mediaType=${kind}` }).catch(() => {});
+      try {
+        await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/watchlist/${item.id}?mediaType=${kind}` });
+      } catch (err) {
+        if (seerrHttpStatus(err) !== 404) return;
+      }
       setWatchlist((prev) => prev.filter((w) => !(w.id === item.id && (w.mediaType === 'tv' || (!w.title && !!w.name)) === (kind === 'tv'))));
     } else {
-      await window.kunaAPI.seerr({
-        method: 'POST',
-        path: '/api/v1/watchlist',
-        body: { tmdbId: item.id, mediaType: kind, title: item.title || item.name || '' },
-      }).catch(() => {});
-      setWatchlist((prev) => [{ ...item, mediaType: kind }, ...prev.filter((w) => w.id !== item.id)]);
+      try {
+        await window.kunaAPI.seerr({
+          method: 'POST',
+          path: '/api/v1/watchlist',
+          body: { tmdbId: item.id, mediaType: kind, title: item.title || item.name || '' },
+        });
+      } catch (err) {
+        if (seerrHttpStatus(err) !== 409) return;
+      }
+      setWatchlist((prev) => [{ ...item, mediaType: kind }, ...prev.filter((w) => !(w.id === item.id && (w.mediaType === 'tv' || (!w.title && !!w.name)) === (kind === 'tv')))]);
     }
   }, [isInWatchlist]);
 
   const refreshDownloads = useCallback(async () => {
     try {
       const [reqs, torrents, pnRes] = await Promise.all([
-        window.kunaAPI.seerr({ path: '/api/v1/request?take=30&skip=0&filter=all' }).catch(() => ({ results: [] })),
+        window.kunaAPI.seerr({ path: '/api/v1/request?take=200&skip=0&filter=all' }).catch(() => ({ results: [] })),
         window.kunaAPI.qbitTorrents().catch(() => []),
         window.kunaAPI.playNowStatus().catch(() => ({ items: [] })),
       ]);
@@ -341,6 +368,37 @@ export default function App() {
       }
     } catch (_) {}
   }, []);
+
+  const moveQueuedToWatchlist = useCallback(async (q) => {
+    if (!q?.tmdbId || movingRequestIds.has(q.id)) return false;
+    setMovingRequestIds((prev) => new Set(prev).add(q.id));
+    try {
+      try {
+        await window.kunaAPI.seerr({
+          method: 'POST',
+          path: '/api/v1/watchlist',
+          body: { tmdbId: q.tmdbId, mediaType: q.mediaType, title: q.title },
+        });
+      } catch (err) {
+        if (seerrHttpStatus(err) !== 409) {
+          return false;
+        }
+      }
+      await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
+      if (q.mediaId) {
+        await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/media/${q.mediaId}` }).catch(() => {});
+      }
+      refreshWatchlist();
+      refreshDownloads();
+      return true;
+    } finally {
+      setMovingRequestIds((prev) => {
+        const next = new Set(prev);
+        next.delete(q.id);
+        return next;
+      });
+    }
+  }, [movingRequestIds, refreshWatchlist, refreshDownloads]);
 
   useEffect(() => {
     if (!signedIn || !cfg) return;
@@ -862,26 +920,16 @@ export default function App() {
                                   <button
                                     className="btn-secondary"
                                     style={{ padding: '6px 12px', fontSize: 12, color: '#93c5fd', borderColor: 'rgba(96,165,250,0.4)' }}
-                                    onClick={async () => {
-                                      await window.kunaAPI.seerr({
-                                        method: 'POST',
-                                        path: '/api/v1/watchlist',
-                                        body: { tmdbId: q.tmdbId, mediaType: q.mediaType, title: q.title },
-                                      }).catch(() => {});
-                                      await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
-                                      if (q.mediaId) {
-                                        await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/media/${q.mediaId}` }).catch(() => {});
-                                      }
-                                      refreshWatchlist();
-                                      refreshDownloads();
-                                    }}
+                                    disabled={movingRequestIds.has(q.id)}
+                                    onClick={() => moveQueuedToWatchlist(q)}
                                   >
-                                    <Bookmark size={13} /> Move to Watchlist
+                                    <Bookmark size={13} /> {movingRequestIds.has(q.id) ? 'Moving…' : 'Move to Watchlist'}
                                   </button>
                                 )}
                                 <button
                                   className="btn-secondary"
                                   style={{ padding: '6px 12px', fontSize: 12, color: '#f87171', borderColor: 'rgba(248,113,113,0.35)' }}
+                                  disabled={movingRequestIds.has(q.id)}
                                   onClick={async () => {
                                     await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
                                     if (q.mediaId) {
@@ -1046,23 +1094,13 @@ export default function App() {
               <button
                 className="btn-primary"
                 style={{ flex: 1, padding: '7px 12px', fontSize: 12 }}
+                disabled={movingRequestIds.has(toast.request.id)}
                 onClick={async () => {
-                  const q = toast.request;
-                  await window.kunaAPI.seerr({
-                    method: 'POST',
-                    path: '/api/v1/watchlist',
-                    body: { tmdbId: q.tmdbId, mediaType: q.mediaType, title: q.title },
-                  }).catch(() => {});
-                  await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
-                  if (q.mediaId) {
-                    await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/media/${q.mediaId}` }).catch(() => {});
-                  }
-                  setToast(null);
-                  refreshWatchlist();
-                  refreshDownloads();
+                  const moved = await moveQueuedToWatchlist(toast.request);
+                  if (moved) setToast(null);
                 }}
               >
-                <Bookmark size={13} /> Move to Watchlist
+                <Bookmark size={13} /> {movingRequestIds.has(toast.request.id) ? 'Moving…' : 'Move to Watchlist'}
               </button>
             )}
             <button

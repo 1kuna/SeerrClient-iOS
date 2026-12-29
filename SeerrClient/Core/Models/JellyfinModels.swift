@@ -255,6 +255,34 @@ public struct JellyfinMediaStream: Codable, Sendable, Hashable {
     public let isExternal: Bool?
     public let isTextSubtitleStream: Bool?
 
+    public init(
+        index: Int? = nil,
+        type: String? = nil,
+        codec: String? = nil,
+        width: Int? = nil,
+        height: Int? = nil,
+        videoRange: String? = nil,
+        videoRangeType: String? = nil,
+        channels: Int? = nil,
+        language: String? = nil,
+        displayTitle: String? = nil,
+        isExternal: Bool? = nil,
+        isTextSubtitleStream: Bool? = nil
+    ) {
+        self.index = index
+        self.type = type
+        self.codec = codec
+        self.width = width
+        self.height = height
+        self.videoRange = videoRange
+        self.videoRangeType = videoRangeType
+        self.channels = channels
+        self.language = language
+        self.displayTitle = displayTitle
+        self.isExternal = isExternal
+        self.isTextSubtitleStream = isTextSubtitleStream
+    }
+
     enum CodingKeys: String, CodingKey {
         case index = "Index"
         case type = "Type"
