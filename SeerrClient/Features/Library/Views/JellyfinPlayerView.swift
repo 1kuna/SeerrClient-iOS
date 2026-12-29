@@ -224,12 +224,14 @@ struct JellyfinPlayerSheet: View {
                 avPlayer.playImmediately(atRate: 1.0)
             }
 
-            // Once playback starts flowing (~2s), switch to 60s burst-and-sleep buffering so Wi-Fi/5G radio sleeps ~85% of the time!
+            // Once playback starts flowing (~2s), expand forward buffer to 3 min on home LAN or 5 min when remote/cellular
+            // so brief Wi-Fi drops, band switches, or cellular dead zones can't cause stutters.
             bufferUpgradeTask = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2.0))
                 guard !Task.isCancelled, self.player === avPlayer else { return }
+                let isRemote = NetworkRouteManager.shared.activeRoute == .remote
                 avPlayer.automaticallyWaitsToMinimizeStalling = true
-                playerItem.preferredForwardBufferDuration = 60
+                playerItem.preferredForwardBufferDuration = isRemote ? 300 : 180
             }
 
             // Check if the asset already provides native AVFoundation legible subtitles (embedded tx3g or HLS VTT).
