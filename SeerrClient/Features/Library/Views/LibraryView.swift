@@ -444,7 +444,7 @@ private struct LibraryPosterCard: View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .topTrailing) {
                 Button(action: onTap) {
-                    AsyncImage(url: jellyfin.primaryImageURL(for: item.id, maxWidth: 420)) { phase in
+                    AsyncImage(url: jellyfin.primaryImageURL(for: item.id, maxWidth: 420, tag: item.primaryImageTag)) { phase in
                         switch phase {
                         case .success(let image):
                             image.resizable().aspectRatio(2/3, contentMode: .fill)
@@ -459,6 +459,7 @@ private struct LibraryPosterCard: View {
                                 }
                         }
                     }
+                    .id("\(item.id)-\(item.primaryImageTag ?? "pending")")
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(alignment: .bottomLeading) {
                         if item.hasResumePosition {
@@ -543,7 +544,10 @@ struct LibraryItemDetailSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    AsyncImage(url: jellyfin.backdropImageURL(for: item.id) ?? jellyfin.primaryImageURL(for: item.id, maxWidth: 800)) { phase in
+                    let heroURL = item.hasBackdropImage
+                        ? jellyfin.backdropImageURL(for: item.id, tag: item.backdropImageTags?.first)
+                        : jellyfin.primaryImageURL(for: item.id, maxWidth: 800, tag: item.primaryImageTag)
+                    AsyncImage(url: heroURL) { phase in
                         switch phase {
                         case .success(let image):
                             image.resizable().aspectRatio(16/9, contentMode: .fill)
@@ -557,7 +561,7 @@ struct LibraryItemDetailSheet: View {
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(item.name)
+                        Text(item.cleanDisplayName)
                             .font(.title2.bold())
 
                         HStack(spacing: 8) {

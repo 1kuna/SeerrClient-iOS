@@ -39,6 +39,8 @@ struct SeerrClientTVApp: App {
     }
 }
 
+private let tvObsidianBackground = Color(red: 0.03, green: 0.04, blue: 0.06)
+
 // MARK: - TVRootView
 
 struct TVRootView: View {
@@ -53,13 +55,15 @@ struct TVRootView: View {
     @State private var selectedLibraryItem: JellyfinItem?
 
     var body: some View {
-        Group {
+        ZStack {
+            tvObsidianBackground.ignoresSafeArea()
             if seerr.isConnected || jellyfin.isConnected {
                 mainTabs
             } else {
                 TVSignInView()
             }
         }
+        .preferredColorScheme(.dark)
         .fullScreenCover(item: $playingItem) { item in
             JellyfinPlayerSheet(item: item, jellyfin: jellyfin)
         }
@@ -322,6 +326,7 @@ private struct TVDiscoverTab: View {
                 .padding(.vertical, 48)
             }
             .scrollClipDisabled()
+            .background(tvObsidianBackground.ignoresSafeArea())
         .sheet(isPresented: $showSignIn) {
             TVSignInView()
         }
@@ -466,6 +471,8 @@ private struct TVLibraryTab: View {
     let onSelect: (JellyfinItem) -> Void
     let onSelectSeerr: (TVMediaItem) -> Void
     let onHandoffTakeover: () -> Void
+    @State private var playNowTarget: (title: String, url: URL, hash: String, durationSeconds: Double?, resumeSeconds: Double?)?
+    @State private var lastActiveDownloadCount = 0
 
     var body: some View {
         ScrollView {
@@ -475,6 +482,9 @@ private struct TVLibraryTab: View {
                         .padding(.horizontal, 80)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .focusSection()
+                }
+                if !PlayNowService.shared.items.isEmpty {
+                    downloadingShelf(items: PlayNowService.shared.items)
                 }
                 if !jellyfin.continueWatching.isEmpty {
                     libraryShelf(title: "Continue Watching", items: jellyfin.continueWatching, quickPlay: true)
@@ -488,7 +498,7 @@ private struct TVLibraryTab: View {
                 if !jellyfin.tvShows.isEmpty {
                     libraryShelf(title: "TV Shows", items: jellyfin.tvShows, quickPlay: false)
                 }
-                if jellyfin.movies.isEmpty && jellyfin.tvShows.isEmpty && seerr.watchlist.isEmpty {
+                if jellyfin.movies.isEmpty && jellyfin.tvShows.isEmpty && seerr.watchlist.isEmpty && PlayNowService.shared.items.isEmpty {
                     VStack(spacing: 18) {
                         Image(systemName: "film.stack")
                             .font(.system(size: 56))
@@ -505,15 +515,107 @@ private struct TVLibraryTab: View {
             .padding(.vertical, 48)
         }
         .scrollClipDisabled()
-        .task {
-            while !Task.isCancelled {
-                if !jellyfin.isFullscreenPlaybackActive {
-                    await jellyfin.refreshLibrary()
-                    await seerr.refreshWatchlist()
-                }
-                try? await Task.sleep(for: .seconds(20))
+        .background(tvObsidianBackground.ignoresSafeArea())
+        .fullScreenCover(isPresented: Binding(
+            get: { playNowTarget != nil },
+            set: { if !$0 { playNowTarget = nil } }
+        )) {
+            if let target = playNowTarget {
+                let ticks = target.durationSeconds.map { Int64($0 * 10_000_000) }
+                let synthetic = JellyfinItem(id: "playnow", name: target.title, type: "Movie", runTimeTicks: ticks)
+                JellyfinPlayerSheet(
+                    item: synthetic,
+                    jellyfin: jellyfin,
+                    overrideDirectHLSURL: target.url,
+                    initialResumeSeconds: target.resumeSeconds,
+                    playNowHash: target.hash,
+                    isGuestPlayback: true
+                )
             }
         }
+        .task {
+            var tick = 0
+            while !Task.isCancelled {
+                if !jellyfin.isFullscreenPlaybackActive {
+                    await PlayNowService.shared.refresh(jellyfin: jellyfin)
+                    let currentCount = PlayNowService.shared.items.count
+                    let finishedJustNow = lastActiveDownloadCount > currentCount
+                    lastActiveDownloadCount = currentCount
+                    if tick % 4 == 0 || finishedJustNow {
+                        await jellyfin.refreshLibrary()
+                        await seerr.refreshWatchlist()
+                    }
+                    tick += 1
+                }
+                try? await Task.sleep(for: .seconds(4))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func downloadingShelf(items: [PlayNowItem]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Downloading")
+                .font(.title2.bold())
+                .padding(.horizontal, 80)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 36) {
+                    ForEach(items) { pn in
+                        let title = PlayNowService.cleanDisplayTitle(pn.name)
+                        let pct = min(max(pn.progress, 0), 1)
+                        let saved = PlayNowService.shared.savedProgressFor(hash: pn.hash, title: title)
+                        Button {
+                            if pn.readyToStart, let url = PlayNowService.shared.streamURL(for: pn, jellyfin: jellyfin) {
+                                playNowTarget = (
+                                    title: title,
+                                    url: url,
+                                    hash: pn.hash,
+                                    durationSeconds: pn.durationSeconds,
+                                    resumeSeconds: (saved?.positionSeconds ?? 0) > 15 ? saved?.positionSeconds : nil
+                                )
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 14) {
+                                HStack {
+                                    Text(pn.readyToStart ? ((saved?.positionSeconds ?? 0) > 15 ? "RESUME NOW" : "PLAY NOW") : "DOWNLOADING")
+                                        .font(.caption.weight(.bold))
+                                        .tracking(1.2)
+                                        .foregroundStyle(pn.readyToStart ? .green : .blue)
+                                    Spacer()
+                                    Text(String(format: "%.1f%%", pct * 100))
+                                        .font(.callout.monospacedDigit().weight(.semibold))
+                                        .foregroundStyle(.white.opacity(0.85))
+                                }
+
+                                Text(title)
+                                    .font(.headline)
+                                    .foregroundStyle(.white)
+                                    .lineLimit(2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                Spacer()
+
+                                ProgressView(value: pct)
+                                    .tint(pn.readyToStart ? .green : .blue)
+                                    .animation(.easeInOut(duration: 0.35), value: pct)
+                            }
+                            .padding(24)
+                            .frame(width: 420, height: 180)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        }
+                        .buttonStyle(.card)
+                        .buttonBorderShape(.roundedRectangle(radius: 20))
+                        .disabled(!pn.readyToStart)
+                    }
+                }
+                .padding(.horizontal, 80)
+                .padding(.vertical, 28)
+            }
+            .scrollClipDisabled()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
     }
 
     @ViewBuilder
@@ -583,19 +685,21 @@ private struct TVLibraryTab: View {
                                     onSelect(item)
                                 }
                             } label: {
-                                AsyncImage(url: jellyfin.primaryImageURL(for: item.seriesId ?? item.id, maxWidth: 480)) { phase in
+                                AsyncImage(url: jellyfin.primaryImageURL(for: item.seriesId ?? item.id, maxWidth: 480, tag: item.primaryImageTag)) { phase in
                                     switch phase {
                                     case .success(let image):
                                         image.resizable().aspectRatio(2/3, contentMode: .fill)
                                     default:
                                         Rectangle()
-                                            .fill(.gray.opacity(0.25))
+                                            .fill(Color.white.opacity(0.08))
                                             .overlay {
                                                 Image(systemName: item.isSeries ? "tv" : "film")
                                                     .font(.largeTitle)
+                                                    .foregroundStyle(.white.opacity(0.4))
                                             }
                                     }
                                 }
+                                .id("\(item.id)-\(item.primaryImageTag ?? "pending")")
                                 .frame(width: 240, height: 360)
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                                 .overlay(alignment: .bottom) {
@@ -609,7 +713,7 @@ private struct TVLibraryTab: View {
                             .buttonStyle(.card)
                             .buttonBorderShape(.roundedRectangle(radius: 18))
 
-                            Text(item.seriesName ?? item.name)
+                            Text(item.cleanDisplayName)
                                 .font(.headline)
                                 .lineLimit(1)
                                 .frame(width: 240, alignment: .leading)
@@ -672,6 +776,7 @@ private struct TVSearchTab: View {
                 }
             }
             .scrollClipDisabled()
+            .background(tvObsidianBackground.ignoresSafeArea())
             .searchable(text: $query, prompt: "Movies, TV shows…")
             .onChange(of: query) { _, newValue in
                 Task { await seerr.search(query: newValue) }
@@ -814,6 +919,7 @@ private struct TVDownloadsTab: View {
             }
             .padding(60)
         }
+        .background(tvObsidianBackground.ignoresSafeArea())
         .fullScreenCover(isPresented: Binding(
             get: { playNowTarget != nil },
             set: { if !$0 { playNowTarget = nil } }
@@ -893,6 +999,7 @@ private struct TVSettingsTab: View {
             }
         }
         .padding(40)
+        .background(tvObsidianBackground.ignoresSafeArea())
     }
 }
 
@@ -1112,8 +1219,11 @@ private struct TVLibraryDetailSheet: View {
             Color(red: 0.03, green: 0.04, blue: 0.06)
                 .ignoresSafeArea()
 
-            // Full-bleed backdrop
-            AsyncImage(url: jellyfin.backdropImageURL(for: item.id, maxWidth: 1920) ?? jellyfin.primaryImageURL(for: item.id, maxWidth: 1200)) { phase in
+            // Full-bleed backdrop (falls back cleanly to primary poster if backdrop isn't tagged yet)
+            let heroURL = item.hasBackdropImage
+                ? jellyfin.backdropImageURL(for: item.id, maxWidth: 1920, tag: item.backdropImageTags?.first)
+                : jellyfin.primaryImageURL(for: item.id, maxWidth: 1200, tag: item.primaryImageTag)
+            AsyncImage(url: heroURL) { phase in
                 if case .success(let image) = phase {
                     image
                         .resizable()
@@ -1162,7 +1272,7 @@ private struct TVLibraryDetailSheet: View {
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.75))
 
-                        Text(item.name)
+                        Text(item.cleanDisplayName)
                             .font(.system(size: 58, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(2)

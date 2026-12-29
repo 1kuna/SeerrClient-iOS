@@ -81,6 +81,8 @@ public struct JellyfinItem: Codable, Sendable, Identifiable, Hashable {
     public let userData: JellyfinUserData?
     public let mediaSources: [JellyfinMediaSource]?
     public let chapters: [JellyfinChapter]?
+    public let imageTags: [String: String]?
+    public let backdropImageTags: [String]?
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
@@ -100,6 +102,8 @@ public struct JellyfinItem: Codable, Sendable, Identifiable, Hashable {
         case userData = "UserData"
         case mediaSources = "MediaSources"
         case chapters = "Chapters"
+        case imageTags = "ImageTags"
+        case backdropImageTags = "BackdropImageTags"
     }
 
     public init(
@@ -119,7 +123,9 @@ public struct JellyfinItem: Codable, Sendable, Identifiable, Hashable {
         providerIds: [String: String]? = nil,
         userData: JellyfinUserData? = nil,
         mediaSources: [JellyfinMediaSource]? = nil,
-        chapters: [JellyfinChapter]? = nil
+        chapters: [JellyfinChapter]? = nil,
+        imageTags: [String: String]? = nil,
+        backdropImageTags: [String]? = nil
     ) {
         self.id = id
         self.name = name
@@ -138,9 +144,26 @@ public struct JellyfinItem: Codable, Sendable, Identifiable, Hashable {
         self.userData = userData
         self.mediaSources = mediaSources
         self.chapters = chapters
+        self.imageTags = imageTags
+        self.backdropImageTags = backdropImageTags
     }
 
     // MARK: - Computed Metadata
+
+    /// Display title with redundant trailing `(YYYY)` stripped when it matches `productionYear`.
+    public var cleanDisplayName: String {
+        let base = seriesName ?? name
+        if let yr = productionYear {
+            let suffix = " (\(yr))"
+            if base.hasSuffix(suffix) {
+                return String(base.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return base
+    }
+
+    public var primaryImageTag: String? { imageTags?["Primary"] }
+    public var hasBackdropImage: Bool { !(backdropImageTags ?? []).isEmpty }
 
     public var isMovie: Bool { type == "Movie" }
     public var isSeries: Bool { type == "Series" }

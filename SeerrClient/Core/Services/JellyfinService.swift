@@ -300,14 +300,16 @@ public final class JellyfinService {
 
     // MARK: - Image & Stream URL Builders
 
-    public func primaryImageURL(for itemId: String, maxWidth: Int = 400) -> URL? {
+    public func primaryImageURL(for itemId: String, maxWidth: Int = 400, tag: String? = nil) -> URL? {
         guard !normalizedBaseURL.isEmpty else { return nil }
-        return URL(string: "\(normalizedBaseURL)/Items/\(itemId)/Images/Primary?maxWidth=\(maxWidth)&quality=90")
+        let tagParam = tag.map { "&tag=\($0)" } ?? ""
+        return URL(string: "\(normalizedBaseURL)/Items/\(itemId)/Images/Primary?maxWidth=\(maxWidth)&quality=90\(tagParam)")
     }
 
-    public func backdropImageURL(for itemId: String, maxWidth: Int = 1200) -> URL? {
+    public func backdropImageURL(for itemId: String, maxWidth: Int = 1200, tag: String? = nil) -> URL? {
         guard !normalizedBaseURL.isEmpty else { return nil }
-        return URL(string: "\(normalizedBaseURL)/Items/\(itemId)/Images/Backdrop?maxWidth=\(maxWidth)&quality=85")
+        let tagParam = tag.map { "&tag=\($0)" } ?? ""
+        return URL(string: "\(normalizedBaseURL)/Items/\(itemId)/Images/Backdrop?maxWidth=\(maxWidth)&quality=85\(tagParam)")
     }
 
     /// Calls Jellyfin's official `POST /Items/{id}/PlaybackInfo` endpoint with an iOS/tvOS
