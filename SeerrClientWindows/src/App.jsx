@@ -5,7 +5,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Film, PlaySquare, Search, ArrowDownCircle, Settings, Bookmark, AlertTriangle,
-  Minus, Square, X, Wifi, Globe, Play, LogOut, Tv
+  Minus, Square, X, Wifi, Globe, Play, LogOut, Tv, Trash2
 } from 'lucide-react';
 import VideoPlayerModal from './components/VideoPlayerModal.jsx';
 import RequestModal from './components/RequestModal.jsx';
@@ -80,6 +80,8 @@ export default function App() {
   const [playingItem, setPlayingItem] = useState(null);
   const [selectedSeries, setSelectedSeries] = useState(null);
   const [seriesEpisodes, setSeriesEpisodes] = useState([]);
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState(null);
+  const [deletingLibraryItem, setDeletingLibraryItem] = useState(false);
   const [handoffRemote, setHandoffRemote] = useState(null);
   const [handoffWarmURL, setHandoffWarmURL] = useState(null);
   const prewarmMapRef = useRef(new Map());
@@ -740,6 +742,31 @@ export default function App() {
                       <div key={item.Id} className="poster-card" onMouseEnter={() => item.Type !== 'Series' && scheduleHoverPrewarm(item)} onClick={() => item.Type === 'Series' ? openSeries(item) : startPlayback(item)}>
                         <div className="poster-frame">
                           <img src={jellyfinPoster(item.Id)} alt={item.Name} />
+                          <button
+                            title={`Remove ${item.Name} from Library`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeleteItem(item);
+                            }}
+                            style={{
+                              position: 'absolute',
+                              top: 8,
+                              left: 8,
+                              width: 28,
+                              height: 28,
+                              borderRadius: '50%',
+                              border: '1px solid rgba(255,255,255,0.2)',
+                              background: 'rgba(15, 23, 42, 0.78)',
+                              color: '#fca5a5',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              cursor: 'pointer',
+                              backdropFilter: 'blur(8px)',
+                            }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
                           <div className="poster-badges">
                             {is4K && <span className="badge blue">4K</span>}
                             {isHDR && <span className="badge gold">HDR</span>}
@@ -1198,6 +1225,74 @@ export default function App() {
           >
             <Play size={13} fill="white" /> Switch Here
           </button>
+        </div>
+      )}
+
+      {/* Confirm Remove from Library Modal */}
+      {confirmDeleteItem && (
+        <div
+          onClick={() => !deletingLibraryItem && setConfirmDeleteItem(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 90,
+            background: 'rgba(0, 0, 0, 0.68)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+          }}
+        >
+          <div
+            className="glass-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 420, padding: 24, background: 'rgba(15, 23, 42, 0.96)' }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 17, fontWeight: 700, marginBottom: 10 }}>
+              <Trash2 size={18} color="#f87171" /> Remove from Library?
+            </div>
+            <div style={{ fontSize: 13.5, color: 'var(--muted)', lineHeight: 1.5, marginBottom: 20 }}>
+              This deletes <strong style={{ color: '#f8fafc' }}>{confirmDeleteItem.Name}</strong> from your NAS (Radarr/Sonarr files, seeding torrent, and Jellyfin) and resets it in Seerr.
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                className="btn-secondary"
+                disabled={deletingLibraryItem}
+                onClick={() => setConfirmDeleteItem(null)}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn-primary"
+                disabled={deletingLibraryItem}
+                style={{ background: '#dc2626', borderColor: '#ef4444' }}
+                onClick={async () => {
+                  const target = confirmDeleteItem;
+                  setDeletingLibraryItem(true);
+                  try {
+                    const tmdbId = target.ProviderIds?.Tmdb || target.ProviderIds?.tmdb || null;
+                    await window.kunaAPI.deleteFromLibrary({
+                      tmdbId: tmdbId ? Number(tmdbId) : null,
+                      mediaType: target.Type === 'Series' ? 'tv' : 'movie',
+                      title: target.Name,
+                    });
+                    setLibMovies((prev) => prev.filter((m) => m.Id !== target.Id));
+                    setLibShows((prev) => prev.filter((s) => s.Id !== target.Id));
+                    setContinueWatching((prev) => prev.filter((c) => c.Id !== target.Id && c.SeriesId !== target.Id));
+                    setConfirmDeleteItem(null);
+                    setTimeout(() => refreshLibrary(), 2500);
+                  } catch (err) {
+                    alert(err?.message || 'Failed to remove from library');
+                  } finally {
+                    setDeletingLibraryItem(false);
+                  }
+                }}
+              >
+                {deletingLibraryItem ? 'Removing…' : 'Remove'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

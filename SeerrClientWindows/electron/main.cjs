@@ -500,6 +500,22 @@ ipcMain.handle('handoff:clear', async () => {
   }
 });
 
+// Remove movie/show from NAS Library (Radarr/Sonarr + qBittorrent + Seerr + Jellyfin refresh)
+ipcMain.handle('library:delete', async (_, payload) => {
+  if (!state.jellyfinToken) throw new Error('Not signed in to Jellyfin');
+  const base = activePlayNowBase();
+  const r = await fetch(`${base}/api/library/delete?api_key=${encodeURIComponent(state.jellyfinToken)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  });
+  if (!r.ok) {
+    const txt = await r.text().catch(() => '');
+    throw new Error(`Delete failed (HTTP ${r.status}): ${txt.slice(0, 140)}`);
+  }
+  return r.json();
+});
+
 // Optional qBittorrent Live Telemetry
 ipcMain.handle('qbit:torrents', async () => {
   if (!state.qbitEnabled || !state.qbitURL || !state.qbitPassword || activeRoute !== 'lan') {

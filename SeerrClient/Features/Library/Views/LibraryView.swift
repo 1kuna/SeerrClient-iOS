@@ -442,6 +442,8 @@ struct LibraryItemDetailSheet: View {
     @Environment(SharePlayManager.self) private var sharePlayManager
     @State private var episodes: [JellyfinItem] = []
     @State private var isLoadingEpisodes = false
+    @State private var confirmDelete = false
+    @State private var isDeleting = false
 
     var body: some View {
         NavigationStack {
@@ -611,6 +613,37 @@ struct LibraryItemDetailSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) {
+                        confirmDelete = true
+                    } label: {
+                        if isDeleting {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "trash")
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    .disabled(isDeleting)
+                    .accessibilityLabel("Remove from Library")
+                }
+            }
+            .alert("Remove \"\(item.name)\"?", isPresented: $confirmDelete) {
+                Button("Remove", role: .destructive) {
+                    isDeleting = true
+                    Task {
+                        _ = await HandoffManager.shared.deleteFromLibrary(
+                            item: item,
+                            jellyfin: jellyfin,
+                            routeManager: routeManager
+                        )
+                        isDeleting = false
+                        dismiss()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This deletes the files from your NAS and removes it from your library.")
             }
         }
         .task {

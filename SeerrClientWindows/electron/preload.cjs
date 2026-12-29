@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('kunaAPI', {
   jellyfin: (opts) => ipcRenderer.invoke('jellyfin:request', opts),
   resolvePlayback: (opts) => ipcRenderer.invoke('jellyfin:resolvePlayback', opts),
   prefetchHeader: (url) => ipcRenderer.invoke('jellyfin:prefetchHeader', url),
+  deleteFromLibrary: (payload) => ipcRenderer.invoke('library:delete', payload),
   playNowStatus: () => ipcRenderer.invoke('playnow:status'),
   handoff: {
     current: () => ipcRenderer.invoke('handoff:current'),

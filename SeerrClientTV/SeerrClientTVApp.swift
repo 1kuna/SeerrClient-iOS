@@ -847,10 +847,13 @@ private struct TVLibraryDetailSheet: View {
     @Environment(JellyfinService.self) private var jellyfin
     @Environment(NetworkRouteManager.self) private var routeManager
     @Environment(SharePlayManager.self) private var sharePlay
+    @Environment(\.dismiss) private var dismiss
 
     let item: JellyfinItem
     let onPlay: (JellyfinItem) -> Void
     @State private var episodes: [JellyfinItem] = []
+    @State private var confirmDelete = false
+    @State private var isDeleting = false
 
     var body: some View {
         ScrollView {
@@ -886,13 +889,26 @@ private struct TVLibraryDetailSheet: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        if !item.isSeries {
-                            Button {
-                                onPlay(item)
-                            } label: {
-                                Label(item.hasResumePosition ? "Resume" : "Play", systemImage: "play.fill")
+                        HStack(spacing: 20) {
+                            if !item.isSeries {
+                                Button {
+                                    onPlay(item)
+                                } label: {
+                                    Label(item.hasResumePosition ? "Resume" : "Play", systemImage: "play.fill")
+                                }
+                                .buttonStyle(.borderedProminent)
                             }
-                            .buttonStyle(.borderedProminent)
+
+                            Button(role: .destructive) {
+                                confirmDelete = true
+                            } label: {
+                                if isDeleting {
+                                    ProgressView()
+                                } else {
+                                    Label("Remove from Library", systemImage: "trash")
+                                }
+                            }
+                            .disabled(isDeleting)
                         }
                     }
                 }
@@ -920,6 +936,19 @@ private struct TVLibraryDetailSheet: View {
         .task {
             guard item.isSeries else { return }
             episodes = (try? await jellyfin.fetchEpisodes(seriesId: item.id)) ?? []
+        }
+        .alert("Remove \"\(item.name)\"?", isPresented: $confirmDelete) {
+            Button("Remove", role: .destructive) {
+                isDeleting = true
+                Task {
+                    _ = await HandoffManager.shared.deleteFromLibrary(item: item, jellyfin: jellyfin, routeManager: routeManager)
+                    isDeleting = false
+                    dismiss()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes the files from your NAS and removes it from your library.")
         }
     }
 }

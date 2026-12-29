@@ -382,4 +382,37 @@ public final class HandoffManager {
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["deviceId": myDeviceId])
         _ = try? await URLSession.shared.data(for: req)
     }
+
+    /// Removes a movie or TV show from the NAS (Radarr/Sonarr files, qBittorrent torrent,
+    /// Seerr media record, and triggers a Jellyfin library refresh).
+    public func deleteFromLibrary(
+        item: JellyfinItem,
+        jellyfin: JellyfinService = .shared,
+        routeManager: NetworkRouteManager = .shared
+    ) async -> Bool {
+        guard let token = jellyfin.accessToken, !token.isEmpty else { return false }
+        let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
+        guard let url = URL(string: "\(base)/api/library/delete?api_key=\(token)") else { return false }
+        var body: [String: Any] = [
+            "mediaType": item.isSeries ? "tv" : "movie",
+            "title": item.name
+        ]
+        if let tmdb = item.tmdbId {
+            body["tmdbId"] = tmdb
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 20
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return false }
+            try? await Task.sleep(for: .seconds(1.5))
+            await jellyfin.refreshLibrary()
+            return true
+        } catch {
+            return false
+        }
+    }
 }
