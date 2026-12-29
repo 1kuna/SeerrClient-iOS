@@ -613,7 +613,9 @@ export default function VideoPlayerModal({ item, onClose }) {
           justifyContent: 'space-between',
           gap: 14,
           opacity: controlsVisible || status !== 'ready' || paused ? 1 : 0,
+          visibility: controlsVisible || status !== 'ready' || paused ? 'visible' : 'hidden',
           pointerEvents: controlsVisible || status !== 'ready' || paused ? 'auto' : 'none',
+          willChange: 'opacity, transform',
           transition: 'opacity 0.22s ease',
           WebkitAppRegion: isFullscreen ? 'no-drag' : 'drag',
         }}
@@ -721,7 +723,9 @@ export default function VideoPlayerModal({ item, onClose }) {
           padding: '44px 28px 22px',
           background: 'linear-gradient(to top, rgba(0,0,0,0.88), transparent)',
           opacity: controlsVisible ? 1 : 0,
+          visibility: controlsVisible ? 'visible' : 'hidden',
           pointerEvents: controlsVisible ? 'auto' : 'none',
+          willChange: 'opacity, transform',
           transition: 'opacity 0.22s ease',
         }}
       >
