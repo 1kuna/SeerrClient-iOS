@@ -3,6 +3,8 @@ options:
   bundleIdPrefix: com.kuna
   deploymentTarget:
     iOS: "17.0"
+    tvOS: "17.0"
+    macOS: "14.0"
   xcodeVersion: "16.0"
   generateEmptyDirectories: true
   groupSortPosition: top
@@ -12,7 +14,7 @@ settings:
     SWIFT_VERSION: "5"
     SWIFT_STRICT_CONCURRENCY: targeted
     MARKETING_VERSION: "1.1.0"
-    CURRENT_PROJECT_VERSION: 17
+    CURRENT_PROJECT_VERSION: 31
     GENERATE_INFOPLIST_FILE: false
     INFOPLIST_FILE: SeerrClient/App/Info.plist
 
@@ -54,7 +56,38 @@ targets:
         CODE_SIGN_ENTITLEMENTS: SeerrClient/App/SeerrClient.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
         GENERATE_INFOPLIST_FILE: true
-        INFOPLIST_KEY_CFBundleDisplayName: Kuna Seerr
+        INFOPLIST_KEY_CFBundleDisplayName: Cinera
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: false
+        INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads: true
+        SWIFT_STRICT_CONCURRENCY: targeted
+
+  SeerrClientMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: SeerrClientMac
+      - path: SeerrClientTV/TVSeerrService.swift
+      - path: SeerrClient/Core/Models/JellyfinModels.swift
+      - path: SeerrClient/Core/Services/JellyfinService.swift
+      - path: SeerrClient/Core/Services/NetworkRouteManager.swift
+      - path: SeerrClient/Core/Services/SharePlayManager.swift
+      - path: SeerrClient/Core/Services/PlayNowService.swift
+      - path: SeerrClient/Core/Utilities/Logger.swift
+      - path: SeerrClient/Features/Library/Views/JellyfinPlayerView.swift
+    settings:
+      base:
+        PRODUCT_NAME: Cinera
+        PRODUCT_BUNDLE_IDENTIFIER: com.kuna.SeerrClient
+        DEVELOPMENT_TEAM: A74G8926JQ
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: SeerrClientMac/SeerrClientMac.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: true
+        ENABLE_APP_SANDBOX: true
+        ENABLE_HARDENED_RUNTIME: true
+        INFOPLIST_KEY_CFBundleDisplayName: Cinera
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.entertainment
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: false
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads: true
         SWIFT_STRICT_CONCURRENCY: targeted

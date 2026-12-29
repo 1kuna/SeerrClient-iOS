@@ -9,6 +9,9 @@ import AVFoundation
 import AVKit
 import GroupActivities
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - JellyfinPlayerSheet
 
@@ -25,6 +28,7 @@ struct JellyfinPlayerSheet: View {
     var playNowHash: String? = nil
     var playNowTmdbId: Int? = nil
     var isGuestPlayback: Bool = false
+    var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -134,7 +138,9 @@ struct JellyfinPlayerSheet: View {
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.75))
                         .multilineTextAlignment(.center)
-                    Button("Close") { dismiss() }
+                    Button("Close") {
+                        if let onClose { onClose() } else { dismiss() }
+                    }
                         .buttonStyle(.borderedProminent)
                 }
                 .padding()
@@ -152,9 +158,15 @@ struct JellyfinPlayerSheet: View {
                 flushProgressInBackground(isPaused: player?.timeControlStatus != .playing)
             }
         }
+#if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            flushProgressInBackground(isPaused: true)
+        }
+#else
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
             flushProgressInBackground(isPaused: true)
         }
+#endif
         .onDisappear {
             stopPlayback()
         }
@@ -206,6 +218,7 @@ struct JellyfinPlayerSheet: View {
         let item = targetItem
         jellyfin.isFullscreenPlaybackActive = true
 
+#if !os(macOS)
         // Activate audio session off the critical startup path so it never adds ~100ms before fetching video
         Task.detached(priority: .userInitiated) {
             do {
@@ -217,6 +230,7 @@ struct JellyfinPlayerSheet: View {
                 }
             }
         }
+#endif
 
         do {
             let streamURL: URL
@@ -572,6 +586,18 @@ struct JellyfinPlayerSheet: View {
         let itemId = currentPlayingItem.id
         let sourceId = currentPlayingItem.primaryMediaSourceId
 
+#if os(macOS)
+        Task {
+            await jellyfin.reportPlaybackProgress(
+                itemId: itemId,
+                mediaSourceId: sourceId,
+                playSessionId: sessionId,
+                positionSeconds: pos,
+                isPaused: isPaused
+            )
+            await jellyfin.refreshLibrary()
+        }
+#else
         var bgTask: UIBackgroundTaskIdentifier = .invalid
         bgTask = UIApplication.shared.beginBackgroundTask(withName: "SavePlaybackProgress") {
             if bgTask != .invalid {
@@ -593,6 +619,7 @@ struct JellyfinPlayerSheet: View {
                 bgTask = .invalid
             }
         }
+#endif
     }
 
     private func stopPlayback() {
@@ -639,6 +666,32 @@ struct JellyfinPlayerSheet: View {
         let sourceId = currentPlayingItem.primaryMediaSourceId
         let preserve = handedOffPreserveEncoding
 
+#if os(macOS)
+        Task {
+            if !preserve {
+                await HandoffManager.shared.clear(jellyfin: jellyfin)
+                if seconds.isFinite, seconds > 0 {
+                    await jellyfin.reportPlaybackStopped(
+                        itemId: itemId,
+                        mediaSourceId: sourceId,
+                        playSessionId: sessionId,
+                        positionSeconds: seconds,
+                        preserveEncoding: false
+                    )
+                }
+            } else if seconds.isFinite, seconds > 0 {
+                // Keep Jellyfin's hot HLS segments alive when handing off to another device
+                await jellyfin.reportPlaybackProgress(
+                    itemId: itemId,
+                    mediaSourceId: sourceId,
+                    playSessionId: sessionId,
+                    positionSeconds: seconds,
+                    isPaused: true
+                )
+            }
+            await jellyfin.refreshLibrary()
+        }
+#else
         var bgTask: UIBackgroundTaskIdentifier = .invalid
         bgTask = UIApplication.shared.beginBackgroundTask(withName: "StopPlaybackSync") {
             if bgTask != .invalid {
@@ -674,6 +727,7 @@ struct JellyfinPlayerSheet: View {
                 bgTask = .invalid
             }
         }
+#endif
     }
 }
 
@@ -749,6 +803,31 @@ private struct VTTCue: Sendable {
 
 // MARK: - NativeVideoPlayerController
 
+#if os(macOS)
+private struct NativeVideoPlayerController: NSViewRepresentable {
+    let player: AVPlayer
+    let fallbackSubTracks: [JellyfinService.ExternalSubtitleTrack]
+    let selectedFallbackSubId: Int?
+    let onSelectFallbackSub: (Int?) -> Void
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.player = player
+        view.controlsStyle = .floating
+        view.showsFullScreenToggleButton = true
+        view.allowsPictureInPicturePlayback = true
+        view.showsSharingServiceButton = false
+        view.updatesNowPlayingInfoCenter = true
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        if nsView.player !== player {
+            nsView.player = player
+        }
+    }
+}
+#else
 private struct NativeVideoPlayerController: UIViewControllerRepresentable {
     let player: AVPlayer
     let fallbackSubTracks: [JellyfinService.ExternalSubtitleTrack]
@@ -810,3 +889,4 @@ private struct NativeVideoPlayerController: UIViewControllerRepresentable {
 #endif
     }
 }
+#endif

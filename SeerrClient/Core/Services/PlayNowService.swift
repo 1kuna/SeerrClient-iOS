@@ -247,6 +247,8 @@ public final class PlayNowService {
         guard let url = URL(string: "\(base)/api/telemetry?api_key=\(token)") else { return }
         #if os(tvOS)
         let platform = "tvOS"
+        #elseif os(macOS)
+        let platform = "macOS"
         #else
         let platform = "iOS"
         #endif
@@ -383,6 +385,9 @@ public final class HandoffManager {
         #if os(tvOS)
         myDeviceName = "Apple TV"
         myPlatform = "tvos"
+        #elseif os(macOS)
+        myDeviceName = Host.current().localizedName ?? "Mac"
+        myPlatform = "macos"
         #else
         if UIDevice.current.userInterfaceIdiom == .pad {
             myDeviceName = "iPad"

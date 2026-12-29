@@ -12,6 +12,7 @@
 		05806A5026FA8ACF3706442F /* JellyfinService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24D8E93C23D9F12AF575DAA1 /* JellyfinService.swift */; };
 		0C1B92BF51DFBB032B75A5AB /* CollectionDetailViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1638952EE36861BA3EE1EA /* CollectionDetailViewModelTests.swift */; };
 		0D2AAA4FFBC176FD640845F2 /* WatchlistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0008919C3BEB59A2D341CC18 /* WatchlistView.swift */; };
+		0F4FE49F6125F70CB18337C9 /* JellyfinModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18DCF91DBC1D2942B2AEB7C6 /* JellyfinModels.swift */; };
 		10EA31FB0508B38AA59F09C8 /* EpisodeCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EBB05AAEDED3FBD74CE5011 /* EpisodeCardView.swift */; };
 		11E95F114109472A8CD9CD36 /* JellyfinPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95F3BC77031620C9003A3BDD /* JellyfinPlayerView.swift */; };
 		16D82132E6DC3882931D2C5C /* AuthViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B2E98367B74869339FA13D2 /* AuthViewModel.swift */; };
@@ -29,11 +30,13 @@
 		3677B811CF68DBF8B285C3EB /* DownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBD50BD6F47ACF0448D3C988 /* DownloadsView.swift */; };
 		37D1C04FE387044755C68A47 /* SeerrModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA9E349149C88570515FD1F3 /* SeerrModels.swift */; };
 		38D1E13F679A3311FA369385 /* TVSeerrService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D83293EC50881712FABC04B7 /* TVSeerrService.swift */; };
+		3956EF5FFE4ED1C22A2A92BD /* SeerrClientMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CACFC8CC5CA8695C3DFAAD9 /* SeerrClientMacApp.swift */; };
 		3A1AD2811B79C6CE0AEEEB54 /* AboutSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EFE9A3868A19863AAB5B71E /* AboutSection.swift */; };
 		3FE227C9394972D1A3363925 /* CollectionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 152277251AF711028A59D0A9 /* CollectionDetailView.swift */; };
 		40E85BB522FA06E3466A27BC /* MediaNavDestinations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A87C5B119185D13BDC0B2ACC /* MediaNavDestinations.swift */; };
 		41E800524CF1B00D2BFC13B3 /* JellyfinService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24D8E93C23D9F12AF575DAA1 /* JellyfinService.swift */; };
 		438E49E22858126B23CF4BFF /* TMDBImageURL.swift in Sources */ = {isa = PBXBuildFile; fileRef = E69B950886B50BE2637AA796 /* TMDBImageURL.swift */; };
+		44E3836B1DB2728B4060600E /* JellyfinService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24D8E93C23D9F12AF575DAA1 /* JellyfinService.swift */; };
 		461FA6B96694952B917DE8E2 /* MovieDetailViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 108613EEFAC5605F2FFE339D /* MovieDetailViewModel.swift */; };
 		4A53C4364D7148F2F1325FC0 /* ProfileHeaderSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BB8BDD36E7E8BA1633E119B /* ProfileHeaderSection.swift */; };
 		4C7C52B874F8ADB62D37FB1F /* WatchlistViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 487D98B554FDDAA3F90661D4 /* WatchlistViewModelTests.swift */; };
@@ -56,6 +59,7 @@
 		71AD4E3660A3A157516A5398 /* ServerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC2FF07F37E85C5506E7A09E /* ServerStore.swift */; };
 		7289BA809E6F4BFCBB901225 /* SharePlayManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B681A724807623C9729FEAA1 /* SharePlayManager.swift */; };
 		73A00903F8C5DEC97082EBBA /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = ECDB627E4650345B0B45592B /* LaunchScreen.storyboard */; };
+		755440E03F1EF5D78872F302 /* JellyfinPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95F3BC77031620C9003A3BDD /* JellyfinPlayerView.swift */; };
 		75C8B13116A4CFA9FEA594E2 /* ServerRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 559DE2B239D468A40F567DF2 /* ServerRepository.swift */; };
 		766C6FB9EEAAAA6F5165E666 /* DiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB1D51FC4F2154A8F0E010E /* DiscoverView.swift */; };
 		7A8799B0A3512CFE1411A01D /* PlayNowService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF8649A19160BB008F3050F3 /* PlayNowService.swift */; };
@@ -66,16 +70,19 @@
 		835E30BA4370E001018A15FB /* SeerrAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35F23B78D85AD082DF788C99 /* SeerrAPIClient.swift */; };
 		83957F5CCC7E0D4152487E92 /* ServerConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBEB581AA47ACD7AC2BF46A2 /* ServerConfiguration.swift */; };
 		89032B00879D0EFBDF13B130 /* AppearanceSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E64979A476B83BBC55926763 /* AppearanceSection.swift */; };
+		8C1CAB0EF797B6373E86AD8D /* TVSeerrService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D83293EC50881712FABC04B7 /* TVSeerrService.swift */; };
 		8F59C875CEBBBEBED7087067 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64C47E6800275508DB03C916 /* ContentView.swift */; };
 		904A35C863CBE48F8DC6ADC7 /* ServerDetectionResultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66E1E51275191AF431112E6C /* ServerDetectionResultTests.swift */; };
 		90A14736E1D13B3C56831BB9 /* EpisodeListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D817ADAEC73E667AF2AACDDB /* EpisodeListView.swift */; };
 		96C066C75C2CBF615B50285E /* KeychainManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81677D5A77C4A46EED374C39 /* KeychainManager.swift */; };
 		9984D7327D96E96DF674D6E2 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B80980E75F51890E352DE28 /* ProfileView.swift */; };
 		9C1ABC8EA6F97142A90A8646 /* StatusBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01BAF214E68CE207CB709358 /* StatusBadgeView.swift */; };
+		9C5D8F7E648EA84E464D8181 /* NetworkRouteManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1895A45D014EC8545801C3B /* NetworkRouteManager.swift */; };
 		9D25E67C34BAC8908C5675B8 /* DateFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A002FFC73E8F244FA27489C /* DateFormatting.swift */; };
 		A2EC57FB5898FBD0797C9167 /* DiscoverRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BB38D0BE2C5D424D1208B1C /* DiscoverRepository.swift */; };
 		A5F710DF3041140B595D226E /* DownloadModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B3A05AC42C846EBB0E4613C /* DownloadModelsTests.swift */; };
 		A7453D8ABEB18262F311ACC1 /* DownloadMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81A65B98733587C3A7EB12E /* DownloadMonitor.swift */; };
+		A833280A19B5B9889529E6D6 /* Logger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 199CDE54AD436C7475063960 /* Logger.swift */; };
 		A9A94BAEC92FCCFE259FEA6C /* MockWatchlistFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = D61F6815EFC57AC8DF4F8424 /* MockWatchlistFetcher.swift */; };
 		AAA18187A29E8EDFA8EDD6A4 /* UITestURLProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 832F3A3947C0FB0400CF5BAA /* UITestURLProtocol.swift */; };
 		ADC3CAE700D8F42DF35CED6D /* ProfileRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78ABD9B388909ABD99B582D2 /* ProfileRepository.swift */; };
@@ -85,6 +92,7 @@
 		B4AFE01403540AC0F4BC0B29 /* ProfileViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08F8FBBCF15E572E36DDEE7D /* ProfileViewModel.swift */; };
 		B4D887908584618E9FC565BE /* CastCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFC5117590DD72AE3D81042E /* CastCardView.swift */; };
 		C12BC64A10A3EABA1E60330A /* PreferencesSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20ED935D15FD5F032B512695 /* PreferencesSections.swift */; };
+		C2A217200D4DFDD4FD190506 /* PlayNowService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF8649A19160BB008F3050F3 /* PlayNowService.swift */; };
 		C5A02404FE40B77A70EDCD9C /* PlayNowService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF8649A19160BB008F3050F3 /* PlayNowService.swift */; };
 		C81ACF65AEC85C2BE17AD7C8 /* MediaHorizontalRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52CACE715F2E81DB7F34E04B /* MediaHorizontalRowView.swift */; };
 		CA8605D14239CC1AEA63810E /* APIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC276DA8E190B9425423E1A /* APIError.swift */; };
@@ -103,6 +111,7 @@
 		DE2A923196AD601DAC8DA4E3 /* Logger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 199CDE54AD436C7475063960 /* Logger.swift */; };
 		DE5050F748DD9EEACEBE82DB /* SeerrClientApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB67CD0DFFCE6295E9E87C8 /* SeerrClientApp.swift */; };
 		DF45A146DF57543F5ED69041 /* SeerrModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31A65F11D0875344C5E92CB0 /* SeerrModelsTests.swift */; };
+		DF7BB4FA012C6171A4343BE6 /* SharePlayManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B681A724807623C9729FEAA1 /* SharePlayManager.swift */; };
 		E1D6357065DD2046ADC48997 /* JellyfinPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95F3BC77031620C9003A3BDD /* JellyfinPlayerView.swift */; };
 		E20028B5AC88AEA32568980B /* QBittorrentService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26D69FF0243FC2E2CB88283B /* QBittorrentService.swift */; };
 		E84A482CE2ADC7B1068FCF3D /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4E772FA7B51A7222166D1DA /* LoginView.swift */; };
@@ -116,6 +125,7 @@
 		F75BA0AEB4BB680F1972D8BE /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6030A9DE0605079E246316FF /* NotificationManager.swift */; };
 		F93A91ED05D30FE65F02B9CC /* JellyfinModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18DCF91DBC1D2942B2AEB7C6 /* JellyfinModels.swift */; };
 		FA4712AA673C6908505E1549 /* PersonSearchCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DD05BFBDB2A8FDE3892F0A7 /* PersonSearchCardView.swift */; };
+		FFADB4D4D4ECE6E4F0C94DBE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EA8D95E05FF326892AD7013A /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -156,6 +166,7 @@
 		3D7F92D29CFEC78FE88BA946 /* MockRequestListFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockRequestListFetcher.swift; sourceTree = "<group>"; };
 		3DA21C4FF404997FFF405DA9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		429FE31E1061D26176F2FF86 /* MediaDetailHeroView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaDetailHeroView.swift; sourceTree = "<group>"; };
+		4829D2DEB755A609672908A7 /* SeerrClientMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SeerrClientMac.entitlements; sourceTree = "<group>"; };
 		487D98B554FDDAA3F90661D4 /* WatchlistViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchlistViewModelTests.swift; sourceTree = "<group>"; };
 		4D82C291E836C1E1D59DFF4B /* SeerrClientTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SeerrClientTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4F9CACE529E1925DFDD5CF20 /* RequestCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestCardView.swift; sourceTree = "<group>"; };
@@ -165,6 +176,7 @@
 		5971F7AFF27722D93F4B2C4A /* MediaDetailRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaDetailRepository.swift; sourceTree = "<group>"; };
 		5A22094D4EC82D7864FB6326 /* RequestDetailViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestDetailViewModel.swift; sourceTree = "<group>"; };
 		5AC32AD4CD10A6DEE1EBCC86 /* RequestListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestListView.swift; sourceTree = "<group>"; };
+		5C6C09A080D0BD8345FB8659 /* SeerrClientMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SeerrClientMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5DB4DD510E4FB75A20BEB26F /* LaunchAnimationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAnimationView.swift; sourceTree = "<group>"; };
 		5E3FA1A2AEDE23DC980168A1 /* UITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSupport.swift; sourceTree = "<group>"; };
 		6030A9DE0605079E246316FF /* NotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationManager.swift; sourceTree = "<group>"; };
@@ -186,6 +198,7 @@
 		88A731EEAB1D70AA7683A49C /* AppStateNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateNavigationTests.swift; sourceTree = "<group>"; };
 		8B06681BFD58F3624A783EF4 /* ShimmerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShimmerView.swift; sourceTree = "<group>"; };
 		8B2E98367B74869339FA13D2 /* AuthViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthViewModel.swift; sourceTree = "<group>"; };
+		8CACFC8CC5CA8695C3DFAAD9 /* SeerrClientMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeerrClientMacApp.swift; sourceTree = "<group>"; };
 		95F3BC77031620C9003A3BDD /* JellyfinPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyfinPlayerView.swift; sourceTree = "<group>"; };
 		9A002FFC73E8F244FA27489C /* DateFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DateFormatting.swift; sourceTree = "<group>"; };
 		9BB8BDD36E7E8BA1633E119B /* ProfileHeaderSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileHeaderSection.swift; sourceTree = "<group>"; };
@@ -228,6 +241,7 @@
 		E69B950886B50BE2637AA796 /* TMDBImageURL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TMDBImageURL.swift; sourceTree = "<group>"; };
 		E69D7F345716A3DE42F3294A /* MediaCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaCardView.swift; sourceTree = "<group>"; };
 		E94315F99401F4011D8525FB /* RequestListViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestListViewModelTests.swift; sourceTree = "<group>"; };
+		EA8D95E05FF326892AD7013A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		EB0E6F485AAEB52BF0A63690 /* SeerrClientTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeerrClientTVApp.swift; sourceTree = "<group>"; };
 		ECDB627E4650345B0B45592B /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		F61B2F363AF06B16C3888779 /* AboutContentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutContentTests.swift; sourceTree = "<group>"; };
@@ -299,6 +313,7 @@
 			isa = PBXGroup;
 			children = (
 				DA8611358F3E4231FA577FBB /* SeerrClient */,
+				EA23DC3274B866C9F4F69D67 /* SeerrClientMac */,
 				FD3A4C18DDD171219C21D6ED /* SeerrClientTests */,
 				02A72C410179741F0E632654 /* SeerrClientTV */,
 				6AAAC7B585A309055090811A /* Products */,
@@ -469,6 +484,7 @@
 			isa = PBXGroup;
 			children = (
 				E418DBD74F0261757BAE65C2 /* SeerrClient.app */,
+				5C6C09A080D0BD8345FB8659 /* SeerrClientMac.app */,
 				4D82C291E836C1E1D59DFF4B /* SeerrClientTests.xctest */,
 				AE142B4A7A896BE3FCFC1201 /* SeerrClientTV.app */,
 			);
@@ -695,6 +711,16 @@
 			path = Auth;
 			sourceTree = "<group>";
 		};
+		EA23DC3274B866C9F4F69D67 /* SeerrClientMac */ = {
+			isa = PBXGroup;
+			children = (
+				EA8D95E05FF326892AD7013A /* Assets.xcassets */,
+				4829D2DEB755A609672908A7 /* SeerrClientMac.entitlements */,
+				8CACFC8CC5CA8695C3DFAAD9 /* SeerrClientMacApp.swift */,
+			);
+			path = SeerrClientMac;
+			sourceTree = "<group>";
+		};
 		EE2232F456CD0D4ADA43921C /* Views */ = {
 			isa = PBXGroup;
 			children = (
@@ -765,6 +791,24 @@
 			productReference = 4D82C291E836C1E1D59DFF4B /* SeerrClientTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		8A81635DE887D5728B6F1B9E /* SeerrClientMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 28872EC6796C1E922662B74F /* Build configuration list for PBXNativeTarget "SeerrClientMac" */;
+			buildPhases = (
+				0404F9E1FB10CB78E3F22205 /* Sources */,
+				E8D830C7F1D6B6379BEF8C42 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SeerrClientMac;
+			packageProductDependencies = (
+			);
+			productName = SeerrClientMac;
+			productReference = 5C6C09A080D0BD8345FB8659 /* SeerrClientMac.app */;
+			productType = "com.apple.product-type.application";
+		};
 		9EA76F0C1C79685436156160 /* SeerrClient */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 9AD9B06188B8F841FC3532D9 /* Build configuration list for PBXNativeTarget "SeerrClient" */;
@@ -810,6 +854,10 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					8A81635DE887D5728B6F1B9E = {
+						DevelopmentTeam = A74G8926JQ;
+						ProvisioningStyle = Automatic;
+					};
 				};
 			};
 			buildConfigurationList = 044E315C0EFBF975E1AB45AE /* Build configuration list for PBXProject "SeerrClient" */;
@@ -827,6 +875,7 @@
 			projectRoot = "";
 			targets = (
 				9EA76F0C1C79685436156160 /* SeerrClient */,
+				8A81635DE887D5728B6F1B9E /* SeerrClientMac */,
 				E458498F86C7688C1E148002 /* SeerrClientTV */,
 				5C6985FED49AADD9C9BE0632 /* SeerrClientTests */,
 			);
@@ -851,9 +900,33 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E8D830C7F1D6B6379BEF8C42 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FFADB4D4D4ECE6E4F0C94DBE /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		0404F9E1FB10CB78E3F22205 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0F4FE49F6125F70CB18337C9 /* JellyfinModels.swift in Sources */,
+				755440E03F1EF5D78872F302 /* JellyfinPlayerView.swift in Sources */,
+				44E3836B1DB2728B4060600E /* JellyfinService.swift in Sources */,
+				A833280A19B5B9889529E6D6 /* Logger.swift in Sources */,
+				9C5D8F7E648EA84E464D8181 /* NetworkRouteManager.swift in Sources */,
+				C2A217200D4DFDD4FD190506 /* PlayNowService.swift in Sources */,
+				3956EF5FFE4ED1C22A2A92BD /* SeerrClientMacApp.swift in Sources */,
+				DF7BB4FA012C6171A4343BE6 /* SharePlayManager.swift in Sources */,
+				8C1CAB0EF797B6373E86AD8D /* TVSeerrService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		39093AFC8C43AAF09B13DF3C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1014,6 +1087,33 @@
 			};
 			name = Release;
 		};
+		2B65488DAF0BB391C33907B9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = SeerrClientMac/SeerrClientMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = A74G8926JQ;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Cinera;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
+				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kuna.SeerrClient;
+				PRODUCT_NAME = Cinera;
+				SDKROOT = macosx;
+				SWIFT_STRICT_CONCURRENCY = targeted;
+			};
+			name = Release;
+		};
 		30C3123984006355238E16C4 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1031,6 +1131,33 @@
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SeerrClient.app/SeerrClient";
 			};
 			name = Release;
+		};
+		3A9D8D4AD46216CCA6B04D00 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = SeerrClientMac/SeerrClientMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = A74G8926JQ;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Cinera;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
+				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kuna.SeerrClient;
+				PRODUCT_NAME = Cinera;
+				SDKROOT = macosx;
+				SWIFT_STRICT_CONCURRENCY = targeted;
+			};
+			name = Debug;
 		};
 		3F611DA3265137CA0B18A322 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -1086,7 +1213,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1101,6 +1228,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SeerrClient/App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -1109,6 +1237,7 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = targeted;
 				SWIFT_VERSION = 5;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
 			};
 			name = Release;
 		};
@@ -1206,7 +1335,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -1227,6 +1356,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SeerrClient/App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -1236,6 +1366,7 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = targeted;
 				SWIFT_VERSION = 5;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
 			};
 			name = Debug;
 		};
@@ -1247,6 +1378,15 @@
 			buildConfigurations = (
 				EDA8CBE7EA0851B3D568D27D /* Debug */,
 				4908C2CB221E648BB1B30C72 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		28872EC6796C1E922662B74F /* Build configuration list for PBXNativeTarget "SeerrClientMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3A9D8D4AD46216CCA6B04D00 /* Debug */,
+				2B65488DAF0BB391C33907B9 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

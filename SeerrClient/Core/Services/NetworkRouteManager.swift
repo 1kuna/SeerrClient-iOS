@@ -67,7 +67,7 @@ public final class NetworkRouteManager {
     private var pathMonitor: NWPathMonitor?
     @ObservationIgnored
     private let monitorQueue = DispatchQueue(label: "com.kuna.SeerrClient.networkRouteMonitor")
-#if !os(tvOS)
+#if os(iOS)
     @ObservationIgnored
     private weak var appState: AppState?
 #endif
@@ -101,7 +101,7 @@ public final class NetworkRouteManager {
 
     // MARK: - Lifecycle
 
-#if !os(tvOS)
+#if os(iOS)
     func attach(appState: AppState, jellyfin: JellyfinService) {
         self.appState = appState
         self.jellyfin = jellyfin
@@ -177,7 +177,7 @@ public final class NetworkRouteManager {
         activeJellyfinURL = jellyfinURL
         lastCheckedAt = Date()
 
-#if !os(tvOS)
+#if os(iOS)
         if !seerrURL.isEmpty, let client = appState?.apiClient {
             await client.updateBaseURL(seerrURL)
         }

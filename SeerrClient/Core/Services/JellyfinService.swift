@@ -286,7 +286,7 @@ public final class JellyfinService {
         await refreshLibrary()
     }
 
-#if !os(tvOS)
+#if os(iOS)
     /// Looks up a Jellyfin movie or series matching a TMDB ID so detail views can show "Watch Now".
     public func findItem(tmdbId: Int, mediaType: MediaRequestMediaType) -> JellyfinItem? {
         switch mediaType {
