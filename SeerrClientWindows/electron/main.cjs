@@ -3,7 +3,7 @@
 // Handles frameless Windows 11 Mica glass window, persistent Seerr/Jellyfin/qBit
 // credentials, CORS-free API proxying, and automatic LAN <-> Tailscale Funnel routing.
 
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -101,6 +101,37 @@ async function resolveBestRoute() {
   return { route: activeRoute, seerrURL: activeSeerrBase(), jellyfinURL: activeJellyfinBase() };
 }
 
+let cursorPollTimer = null;
+let lastCursorPt = { x: -9999, y: -9999 };
+
+function startFullscreenCursorWatch() {
+  if (cursorPollTimer) return;
+  lastCursorPt = screen.getCursorScreenPoint();
+  cursorPollTimer = setInterval(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      stopFullscreenCursorWatch();
+      return;
+    }
+    if (!mainWindow.isFullScreen()) return;
+    const pt = screen.getCursorScreenPoint();
+    const dx = Math.abs(pt.x - lastCursorPt.x);
+    const dy = Math.abs(pt.y - lastCursorPt.y);
+    if (dx + dy < 3) return;
+    lastCursorPt = pt;
+    const b = mainWindow.getBounds();
+    if (pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height) {
+      mainWindow.webContents.send('win:cursor-moved', pt);
+    }
+  }, 80);
+}
+
+function stopFullscreenCursorWatch() {
+  if (cursorPollTimer) {
+    clearInterval(cursorPollTimer);
+    cursorPollTimer = null;
+  }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1320,
@@ -125,13 +156,16 @@ function createWindow() {
   }
 
   mainWindow.on('enter-full-screen', () => {
+    startFullscreenCursorWatch();
     mainWindow?.webContents.send('win:fullscreen-changed', true);
   });
   mainWindow.on('leave-full-screen', () => {
+    stopFullscreenCursorWatch();
     mainWindow?.webContents.send('win:fullscreen-changed', false);
   });
 
   mainWindow.on('closed', () => {
+    stopFullscreenCursorWatch();
     mainWindow = null;
   });
 }
@@ -155,7 +189,14 @@ ipcMain.handle('win:close', () => mainWindow?.close());
 ipcMain.handle('win:isMaximized', () => mainWindow?.isMaximized() ?? false);
 ipcMain.handle('win:setFullScreen', (_, flag) => {
   if (!mainWindow) return false;
-  mainWindow.setFullScreen(!!flag);
+  const next = !!flag;
+  mainWindow.setFullScreen(next);
+  if (next) {
+    startFullscreenCursorWatch();
+  } else {
+    stopFullscreenCursorWatch();
+  }
+  mainWindow.webContents.send('win:fullscreen-changed', next);
   return mainWindow.isFullScreen();
 });
 ipcMain.handle('win:isFullScreen', () => mainWindow?.isFullScreen() ?? false);

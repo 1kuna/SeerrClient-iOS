@@ -14,6 +14,11 @@ contextBridge.exposeInMainWorld('kunaAPI', {
       ipcRenderer.on('win:fullscreen-changed', listener);
       return () => ipcRenderer.removeListener('win:fullscreen-changed', listener);
     },
+    onCursorMove: (cb) => {
+      const listener = (_, pt) => cb(pt);
+      ipcRenderer.on('win:cursor-moved', listener);
+      return () => ipcRenderer.removeListener('win:cursor-moved', listener);
+    },
   },
   state: {
     get: () => ipcRenderer.invoke('state:get'),

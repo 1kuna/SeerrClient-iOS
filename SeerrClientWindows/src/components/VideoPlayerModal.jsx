@@ -301,6 +301,7 @@ export default function VideoPlayerModal({ item, onClose }) {
       }
     }).catch(() => {});
     const unsubNativeFS = window.kunaAPI.win.onFullscreenChange?.((fs) => onFS(fs));
+    const unsubNativeCursor = window.kunaAPI.win.onCursorMove?.(() => bumpControls());
     document.addEventListener('fullscreenchange', onFS);
 
     const onPointerActivity = (e) => {
@@ -357,6 +358,7 @@ export default function VideoPlayerModal({ item, onClose }) {
       window.removeEventListener('mousemove', onPointerActivity, true);
       document.removeEventListener('fullscreenchange', onFS);
       if (unsubNativeFS) unsubNativeFS();
+      if (unsubNativeCursor) unsubNativeCursor();
       reportStopped();
       if (hlsRef.current) {
         hlsRef.current.destroy();
@@ -602,6 +604,8 @@ export default function VideoPlayerModal({ item, onClose }) {
           top: 0,
           left: 0,
           right: 0,
+          zIndex: 10,
+          transform: 'translateZ(0)',
           padding: '20px 26px 42px',
           background: 'linear-gradient(to bottom, rgba(0,0,0,0.82), transparent)',
           display: 'flex',
@@ -712,6 +716,8 @@ export default function VideoPlayerModal({ item, onClose }) {
           bottom: 0,
           left: 0,
           right: 0,
+          zIndex: 10,
+          transform: 'translateZ(0)',
           padding: '44px 28px 22px',
           background: 'linear-gradient(to top, rgba(0,0,0,0.88), transparent)',
           opacity: controlsVisible ? 1 : 0,
