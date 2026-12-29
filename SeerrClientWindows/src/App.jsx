@@ -9,6 +9,9 @@ import {
 } from 'lucide-react';
 import VideoPlayerModal from './components/VideoPlayerModal.jsx';
 import RequestModal from './components/RequestModal.jsx';
+import {
+  cleanDownloadTitle, filterQueuedRequests, formatPlayNowBuffer, hasDownloadHistory,
+} from './downloadHelpers.mjs';
 
 function formatBytes(b) {
   if (!b || b <= 0) return '0 MB';
@@ -29,20 +32,6 @@ function formatETA(sec) {
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   return h > 0 ? `${h}h ${m}m left` : `${m}m left`;
-}
-
-function cleanDownloadTitle(raw) {
-  if (!raw) return 'Downloading…';
-  const cleaned = raw
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/[._]+/g, ' ')
-    .replace(/\b((19|20)\d{2}\b.*|director'?s?\s*cut\b.*|extended(\s+edition|\s+cut)?\b.*|unrated\b.*|theatrical\b.*|special\s+edition\b.*|remastered\b.*|repack\b.*|proper\b.*|2160p\b.*|1080p\b.*|720p\b.*|480p\b.*|4K\b.*|UHD\b.*|WEB[- ]?DL\b.*|WEBRip\b.*|Blu[- ]?Ray\b.*|BDRip\b.*|REMUX\b.*|HDR10?\+?\b.*|DV\b.*|DoVi\b.*|HEVC\b.*|x265\b.*|x264\b.*|H\s?265\b.*|H\s?264\b.*|10bit\b.*|AAC\b.*|DDP?\s?5\s?1\b.*|5\s+1\b.*|Atmos\b.*|TrueHD\b.*|YTS\b.*|YIFY\b.*|RARBG\b.*)/gi, '')
-    .replace(/\(\s*\)/g, '')
-    .replace(/-\s*[A-Za-z0-9]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .replace(/[-–—:(]+$/, '')
-    .trim();
-  return cleaned || raw;
 }
 
 function seerrHttpStatus(err) {
@@ -286,12 +275,7 @@ export default function App() {
           if (r.media?.tmdbId) seenDownloadingRef.current.add(tmdbKey);
         }
         if (dls.length === 0 && r.status === 2 && (r.media?.status === 2 || r.media?.status === 3)) {
-          if (
-            knownInLibrary.has(tmdbKey) ||
-            completedTmdbSet.has(tmdbKey) ||
-            seenDownloadingRef.current.has(r.id) ||
-            seenDownloadingRef.current.has(tmdbKey)
-          ) {
+          if (hasDownloadHistory(r.id, tmdbKey, knownInLibrary, completedTmdbSet, seenDownloadingRef.current)) {
             continue;
           }
           queued.push(r);
@@ -404,27 +388,12 @@ export default function App() {
         })
       );
       // Skip any queued request whose title already matches an active or completed torrent/download
-      const normWords = (s) => (s || '')
-        .toLowerCase()
-        .replace(/&/g, ' ')
-        .replace(/[^a-z0-9]+/g, ' ')
-        .trim()
-        .split(/\s+/)
-        .filter((w) => w && w !== 'and' && w !== 'the');
-      const allKnownDownloadTexts = [
-        ...items.map((it) => normWords(it.title).join(' ')),
-        ...torrents.map((t) => normWords(t.name).join(' ')),
-        ...pnItems.map((p) => normWords(p.name).join(' ')),
-        ...completedNames.map((n) => normWords(n).join(' ')),
-      ].filter(Boolean);
-
-      const trulyQueued = hydratedQueued.filter((q) => {
-        const words = normWords(q.title);
-        if (words.length === 0) return true;
-        const needle = words.join(' ');
-        const matched = allKnownDownloadTexts.some((hay) => hay.includes(needle) || words.every((w) => hay.includes(w)));
-        return !matched;
-      });
+      const trulyQueued = filterQueuedRequests(hydratedQueued, [
+        ...items.map((it) => it.title),
+        ...torrents.map((t) => t.name),
+        ...pnItems.map((p) => p.name),
+        ...completedNames,
+      ]);
       setQueuedRequests(trulyQueued);
 
       // Auto-dismiss a "Download didn't start" toast as soon as that request starts downloading or finishes
@@ -1161,7 +1130,7 @@ export default function App() {
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 28 }}>
                     {activeDownloads.map((dl) => {
                       const pn = dl.playNow;
-                      const threshPct = pn && pn.readyThreshold < 0.96 ? Math.round(pn.readyThreshold * 100) : null;
+                      const { threshPct, bufferLabel } = formatPlayNowBuffer(pn);
                       return (
                       <div key={dl.id} className="glass-card" style={{ padding: 18 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -1219,9 +1188,7 @@ export default function App() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--muted)' }}>
                           <span>
                             {formatBytes(dl.downloaded)} / {formatBytes(dl.size)}
-                            {threshPct != null && !pn?.readyToStart
-                              ? ` · Start buffer ${((pn.contiguousProgress || 0) * 100).toFixed(1)}% / ${threshPct}%${pn.secondsUntilReady ? ` (~${Math.max(1, Math.round(pn.secondsUntilReady / 60))}m)` : ''}`
-                              : ''}
+                            {bufferLabel}
                           </span>
                           <span>
                             {formatSpeed(dl.speed) ? `${formatSpeed(dl.speed)} · ` : ''}
