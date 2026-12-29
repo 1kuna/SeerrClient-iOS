@@ -1,4 +1,4 @@
-name: iOS Build & Test (Liquid Glass / iPhone Duo)
+name: Cinera CI
 
 on:
   push:
@@ -9,24 +9,31 @@ on:
 
 jobs:
   build-and-test:
+    name: iOS unit tests
     runs-on: macos-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Show Xcode & Simulator Versions
+      - name: Run iOS unit tests
         run: |
           xcodebuild -version
-          xcrun simctl list devices available | grep -i "iPhone" | head -n 15
+          DEST=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
 
-      - name: Build & Run Unit Tests (iOS 26 Simulator)
-        run: |
-          DEST=$(xcrun simctl list devices available | grep -E "iPhone (17|16|Duo)" | head -n 1 | sed -E 's/.*\(([0-9A-F-]+)\).*/\1/')
-          if [ -z "$DEST" ]; then
-            DEST=$(xcrun simctl list devices available | grep "iPhone" | head -n 1 | sed -E 's/.*\(([0-9A-F-]+)\).*/\1/')
-          fi
-          echo "Using Simulator UDID: $DEST"
+          runtimes = json.load(sys.stdin)["devices"]
+          iphones = (
+              device for runtime, devices in reversed(list(runtimes.items()))
+              if runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-")
+              for device in devices if device["name"].startswith("iPhone")
+          )
+          iphone = next(iphones, None)
+          if iphone is None:
+              sys.exit("No available iPhone simulator found")
+          print(iphone["udid"])
+          ')
+          echo "Using iPhone simulator $DEST"
           xcodebuild test \
             -project SeerrClient.xcodeproj \
             -scheme SeerrClient \
@@ -35,3 +42,31 @@ jobs:
             CODE_SIGN_IDENTITY=- \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=YES
+
+  windows:
+    name: Windows checks
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: SeerrClientWindows
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build renderer
+        run: npm run build
+
+      - name: Check startup
+        run: npm run check:start
