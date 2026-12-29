@@ -62,7 +62,6 @@ public final class ProfileViewModel {
     public private(set) var loadState: ProfileLoadState = .idle
 
     public private(set) var user: User?
-    public private(set) var requestCounts: RequestCounts?
     public private(set) var serverStatus: ServerStatus?
 
     public private(set) var isSigningOut: Bool = false
@@ -73,10 +72,6 @@ public final class ProfileViewModel {
         didSet {
             persistTheme(selectedTheme)
         }
-    }
-
-    public var isAdmin: Bool {
-        ((user?.permissions ?? 0) & 2) != 0
     }
 
     // MARK: - Dependencies
@@ -139,21 +134,10 @@ public final class ProfileViewModel {
                 let fetchedUser = try await authRepository.fetchCurrentUser()
                 guard !Task.isCancelled else { return }
 
-                async let statusTask = profileRepository.fetchServerStatus()
-
-                let fetchedCounts: RequestCounts?
-                if ((fetchedUser.permissions ?? 0) & 2) != 0 {
-                    async let countsTask = profileRepository.fetchRequestCounts()
-                    fetchedCounts = try await countsTask
-                } else {
-                    fetchedCounts = nil
-                }
-
-                let fetchedStatus = try await statusTask
+                let fetchedStatus = try await profileRepository.fetchServerStatus()
                 guard !Task.isCancelled else { return }
 
                 user = fetchedUser
-                requestCounts = fetchedCounts
                 serverStatus = fetchedStatus
                 appState.setAuthenticatedUser(fetchedUser)
                 loadState = .loaded
@@ -258,55 +242,3 @@ public final class ProfileViewModel {
         }
     }
 }
-
-#if DEBUG
-
-extension ProfileViewModel {
-    static func makeAboutNavigationUITestModel(
-        apiClient: SeerrAPIClient,
-        appState: AppState,
-        server: ServerConfiguration
-    ) -> ProfileViewModel {
-        let viewModel = ProfileViewModel(
-            apiClient: apiClient,
-            appState: appState,
-            server: server
-        )
-
-        viewModel.user = appState.currentUser ?? User(
-            id: 1,
-            email: "uitest@example.com",
-            displayName: "UI Tester",
-            username: "uitester",
-            plexToken: nil,
-            plexUsername: nil,
-            userType: 2,
-            permissions: 2,
-            avatar: nil,
-            createdAt: "2026-04-08T00:00:00.000Z",
-            updatedAt: "2026-04-08T00:00:00.000Z",
-            requestCount: 0
-        )
-        viewModel.requestCounts = RequestCounts(
-            total: 0,
-            movie: 0,
-            tv: 0,
-            pending: 0,
-            approved: 0,
-            declined: 0,
-            processing: 0,
-            available: 0
-        )
-        viewModel.serverStatus = ServerStatus(
-            version: "2.0.0-uitest",
-            commitTag: "uitest",
-            updateAvailable: false,
-            commitsBehind: 0,
-            restartRequired: false
-        )
-        viewModel.loadState = .loaded
-        return viewModel
-    }
-}
-
-#endif

@@ -33,7 +33,6 @@ public final class ServerStore {
 
     private let serversKey    = "SeerrClient.servers"
     private let defaultKeyKey = "SeerrClient.defaultServerID"
-    nonisolated private static let uiTestSuiteName = "SeerrClient.UITests"
 
     // MARK: - Stored State
 
@@ -188,7 +187,7 @@ public final class ServerStore {
         // Read directly from UserDefaults (thread-safe) so TrustManager can call
         // this from its non-main-actor URLSession delegate callback.
         let decoder = JSONDecoder()
-        guard let data = Self.defaults.data(forKey: serversKey),
+        guard let data = UserDefaults.standard.data(forKey: serversKey),
               let stored = try? decoder.decode([ServerConfiguration].self, from: data) else {
             return nil
         }
@@ -227,35 +226,26 @@ public final class ServerStore {
         let encoder = JSONEncoder()
         do {
             let data = try encoder.encode(servers)
-            Self.defaults.set(data, forKey: serversKey)
+            UserDefaults.standard.set(data, forKey: serversKey)
         } catch {
             AppLogger.error("ServerStore: failed to persist servers — \(error)")
         }
         if let id = defaultServerID {
-            Self.defaults.set(id.uuidString, forKey: defaultKeyKey)
+            UserDefaults.standard.set(id.uuidString, forKey: defaultKeyKey)
         } else {
-            Self.defaults.removeObject(forKey: defaultKeyKey)
+            UserDefaults.standard.removeObject(forKey: defaultKeyKey)
         }
     }
 
     private func loadFromDefaults() {
         let decoder = JSONDecoder()
-        if let data = Self.defaults.data(forKey: serversKey),
+        if let data = UserDefaults.standard.data(forKey: serversKey),
            let loaded = try? decoder.decode([ServerConfiguration].self, from: data) {
             servers = loaded
         }
-        if let uuidString = Self.defaults.string(forKey: defaultKeyKey),
+        if let uuidString = UserDefaults.standard.string(forKey: defaultKeyKey),
            let uuid = UUID(uuidString: uuidString) {
             defaultServerID = uuid
         }
-    }
-
-    nonisolated private static var defaults: UserDefaults {
-#if DEBUG
-        if UITestLaunchConfiguration.current.isEnabled {
-            return UserDefaults(suiteName: uiTestSuiteName) ?? .standard
-        }
-#endif
-        return .standard
     }
 }

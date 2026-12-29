@@ -21,11 +21,6 @@ public final class ProfileRepository: Sendable {
 
     // MARK: - Profile Fetches
 
-    public func fetchRequestCounts() async throws -> RequestCounts {
-        let path = apiClient.endpoints.requestCount
-        return try await apiClient.get(path)
-    }
-
     public func fetchServerStatus() async throws -> ServerStatus {
         let path = apiClient.endpoints.status
         return try await apiClient.get(path)

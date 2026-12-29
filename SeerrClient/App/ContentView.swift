@@ -22,8 +22,8 @@ struct ContentView: View {
 
     // MARK: - Launch Phase & Preserved Navigation State
 
-    @State private var isInLaunchPhase = !UITestLaunchConfiguration.current.disableLaunchAnimation
-    @State private var selectedTab = UITestLaunchConfiguration.current.initialTab
+    @State private var isInLaunchPhase = true
+    @State private var selectedTab: AppTab = .discover
     @State private var handoffPlayback: (item: JellyfinItem, resumeSeconds: Double, hotURL: URL?)?
     @State private var activeUtilitySheet: UtilitySheet?
 
@@ -32,8 +32,8 @@ struct ContentView: View {
         var id: String { rawValue }
     }
 
-    private var defaultSessionTab: AppTab {
-        UITestLaunchConfiguration.current.initialTab
+    private enum AppTab: Hashable {
+        case discover, library, search
     }
 
     // MARK: - Body
@@ -49,7 +49,7 @@ struct ContentView: View {
                     serverStore: serverStore
                 )
             } else if appState.showMainInterface {
-                mainInterfacePlaceholder
+                adaptiveMainInterface
             } else {
                 loadingView
             }
@@ -95,7 +95,7 @@ struct ContentView: View {
         }
         .onChange(of: appState.activeServer?.id) { _, newValue in
             guard newValue != nil else { return }
-            selectedTab = defaultSessionTab
+            selectedTab = .discover
             downloadMonitor.reset()
         }
         .onChange(of: appState.showMainInterface) { _, isAuthenticated in
@@ -117,28 +117,6 @@ struct ContentView: View {
     }
 
     // MARK: - Main Interface
-
-    @ViewBuilder
-    private var mainInterfacePlaceholder: some View {
-#if DEBUG
-        switch UITestLaunchConfiguration.current.rootDestination {
-        case .collectionDetail(let collectionId, let collectionName):
-            NavigationStack {
-                CollectionDetailView(collectionId: collectionId, collectionName: collectionName)
-                    .navigationDestination(for: MovieNavDestination.self) { dest in
-                        MovieDetailView(movieId: dest.id, movieTitle: dest.title)
-                    }
-                    .navigationDestination(for: RequestNavDestination.self) { dest in
-                        RequestDetailView(requestID: dest.requestID)
-                    }
-            }
-        case .mainTabs:
-            adaptiveMainInterface
-        }
-#else
-        adaptiveMainInterface
-#endif
-    }
 
     /// Uses iOS 26 Liquid Glass floating adaptive tab chrome (`.sidebarAdaptable`
     /// + `.tabBarMinimizeBehavior(.onScrollDown)`) so the tab bar stays compact

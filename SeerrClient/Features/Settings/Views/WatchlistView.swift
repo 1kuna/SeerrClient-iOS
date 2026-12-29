@@ -65,11 +65,7 @@ struct WatchlistView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let renderedWidth = min(
-                proxy.size.width,
-                UITestLaunchConfiguration.current.watchlistContainerWidth ?? proxy.size.width
-            )
-            let layout = WatchlistGridLayout(containerWidth: renderedWidth)
+            let layout = WatchlistGridLayout(containerWidth: proxy.size.width)
 
             Group {
                 if let viewModel {
@@ -78,7 +74,7 @@ struct WatchlistView: View {
                     ProgressView()
                 }
             }
-            .frame(width: renderedWidth)
+            .frame(width: proxy.size.width)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .navigationTitle("Watchlist")

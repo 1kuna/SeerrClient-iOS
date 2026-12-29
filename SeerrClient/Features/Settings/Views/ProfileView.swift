@@ -13,9 +13,7 @@ struct ProfileView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(RequestPreferencesStore.self) private var requestPreferences
-    @Environment(QBittorrentService.self) private var qbitService
     @Environment(NetworkRouteManager.self) private var routeManager
-    @Environment(SharePlayManager.self) private var sharePlayManager
 
     // MARK: - State
 
@@ -38,17 +36,6 @@ struct ProfileView: View {
             guard viewModel == nil else { return }
             guard let client = appState.apiClient else { return }
             guard let server = appState.activeServer else { return }
-
-#if DEBUG
-            if UITestLaunchConfiguration.current.scenario == .aboutNavigation {
-                viewModel = ProfileViewModel.makeAboutNavigationUITestModel(
-                    apiClient: client,
-                    appState: appState,
-                    server: server
-                )
-                return
-            }
-#endif
 
             let vm = ProfileViewModel(apiClient: client, appState: appState, server: server)
             viewModel = vm

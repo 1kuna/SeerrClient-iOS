@@ -28,11 +28,7 @@ struct SeerrClientApp: App {
         let store = ServerStore()
         _serverStore = State(initialValue: store)
         let state = AppState(serverStore: store)
-        let uiTestConfiguration = UITestLaunchConfiguration.current
-
-        if uiTestConfiguration.isEnabled {
-            UITestAppBootstrapper.configureIfNeeded(appState: state, serverStore: store)
-        } else if let defaultServer = store.defaultServer {
+        if let defaultServer = store.defaultServer {
             // Auto-open directly into the default/last-used server on launch.
             state.selectServer(defaultServer)
         }
@@ -44,9 +40,7 @@ struct SeerrClientApp: App {
         _routeManager = State(initialValue: NetworkRouteManager.shared)
         _sharePlayManager = State(initialValue: SharePlayManager.shared)
 
-        if !uiTestConfiguration.isEnabled {
-            NotificationManager.shared.configure()
-        }
+        NotificationManager.shared.configure()
     }
 
     // MARK: - Scene

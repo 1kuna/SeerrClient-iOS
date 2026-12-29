@@ -100,64 +100,6 @@ struct NotificationPreferencesSection: View {
     }
 }
 
-// MARK: - LiveDownloadTelemetrySection
-
-struct LiveDownloadTelemetrySection: View {
-    @Environment(AppState.self) private var appState
-    @Bindable var qbit: QBittorrentService
-    @State private var testResult: String?
-    @State private var isTesting = false
-
-    var body: some View {
-        Section {
-            Toggle(isOn: $qbit.enabled) {
-                Label("Live Speed & Accurate ETA", systemImage: "gauge.with.dots.needle.67percent")
-            }
-
-            if qbit.enabled {
-                TextField("http://192.168.0.64:8080", text: $qbit.serverURL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-
-                TextField("Username", text: $qbit.username)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-
-                SecureField("Password", text: $qbit.password)
-
-                Button {
-                    Task {
-                        isTesting = true
-                        let ok = await qbit.testConnection()
-                        isTesting = false
-                        testResult = ok ? "Connected" : (qbit.lastError ?? "Failed")
-                    }
-                } label: {
-                    HStack {
-                        Label("Test qBittorrent Connection", systemImage: "bolt.horizontal.circle")
-                        Spacer()
-                        if isTesting {
-                            ProgressView()
-                        } else if let testResult {
-                            Text(testResult)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(testResult == "Connected" ? .green : .orange)
-                        }
-                    }
-                }
-            }
-        } header: {
-            Text("qBittorrent Live Telemetry")
-        } footer: {
-            Text("Optional: connects directly to qBittorrent on your NAS for exact 0.1% progress, live MB/s speed, accurate ETA, and seeder counts.")
-        }
-        .onAppear {
-            qbit.prefillIfNeeded(fromSeerrBaseURL: appState.activeServer?.baseURL)
-        }
-    }
-}
-
 // MARK: - RemoteAccessPreferencesSection
 
 struct RemoteAccessPreferencesSection: View {

@@ -100,14 +100,8 @@ public actor SeerrAPIClient {
         config.timeoutIntervalForRequest = SeerrAPIClient.defaultTimeout
         config.timeoutIntervalForResource = SeerrAPIClient.mediaOperationTimeout
 
-        var protocolClasses = additionalProtocolClasses
-#if DEBUG
-        if UITestLaunchConfiguration.current.isEnabled {
-            protocolClasses.insert(UITestURLProtocol.self, at: 0)
-        }
-#endif
-        if !protocolClasses.isEmpty {
-            config.protocolClasses = protocolClasses + (config.protocolClasses ?? [])
+        if !additionalProtocolClasses.isEmpty {
+            config.protocolClasses = additionalProtocolClasses + (config.protocolClasses ?? [])
         }
 
         self.session = URLSession(
