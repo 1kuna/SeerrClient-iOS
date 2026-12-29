@@ -331,23 +331,32 @@ export default function App() {
           }
         })
       );
-      // Also skip any request whose title matches a completed (100%) torrent in qBittorrent or PlayNow
-      const finishedTorrentNames = [
-        ...torrents
-          .filter((t) => (t.progress ?? 0) >= 0.999 || /UP$/i.test(t.state || ''))
-          .map((t) => (t.name || '').toLowerCase()),
-        ...pnItems
-          .filter((p) => (p.progress ?? 0) >= 0.999 || /UP$/i.test(p.state || ''))
-          .map((p) => (p.name || '').toLowerCase()),
-      ];
+      // Skip any queued request whose title already matches an active or completed torrent/download
+      const normWords = (s) => (s || '')
+        .toLowerCase()
+        .replace(/&/g, ' ')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter((w) => w && w !== 'and' && w !== 'the');
+      const allKnownDownloadTexts = [
+        ...items.map((it) => normWords(it.title).join(' ')),
+        ...torrents.map((t) => normWords(t.name).join(' ')),
+        ...pnItems.map((p) => normWords(p.name).join(' ')),
+      ].filter(Boolean);
 
       const trulyQueued = hydratedQueued.filter((q) => {
-        const normTitle = (q.title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-        if (!normTitle) return true;
-        const alreadyDone = finishedTorrentNames.some((n) => n.replace(/[^a-z0-9]+/g, ' ').includes(normTitle));
-        return !alreadyDone;
+        const words = normWords(q.title);
+        if (words.length === 0) return true;
+        const needle = words.join(' ');
+        const matched = allKnownDownloadTexts.some((hay) => hay.includes(needle) || words.every((w) => hay.includes(w)));
+        return !matched;
       });
       setQueuedRequests(trulyQueued);
+
+      // Auto-dismiss a "Download didn't start" toast as soon as that request starts downloading or finishes
+      const queuedIdSet = new Set(trulyQueued.map((q) => q.id));
+      setToast((prev) => (prev?.request?.id && !queuedIdSet.has(prev.request.id) ? null : prev));
 
       if (libraryLoadedRef.current) {
         for (const q of trulyQueued) {
