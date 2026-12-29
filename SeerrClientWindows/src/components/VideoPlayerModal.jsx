@@ -105,6 +105,9 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
     setControlsVisible(true);
     if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     hideTimerRef.current = setTimeout(() => {
+      // Hiding a hovered control would send the next click through to the video.
+      if (containerRef.current?.querySelector('button:hover, input:hover') ||
+          scrubBarRef.current?.matches(':hover')) return;
       if (videoRef.current && !videoRef.current.paused) {
         setControlsVisible(false);
       }
@@ -621,6 +624,8 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
   return (
     <div
       ref={containerRef}
+      onPointerEnter={bumpControls}
+      onPointerLeave={controlsVisible ? bumpControls : undefined}
       onMouseMove={bumpControls}
       onPointerMove={bumpControls}
       style={{
