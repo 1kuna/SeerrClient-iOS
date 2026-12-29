@@ -6,14 +6,13 @@ Jellyfin, Seerr, and the NAS `playnow` gateway. Apple bundle ID
 
 ## Repo map
 
-- `.github/` — GitHub Actions and repository funding metadata.
-- `SeerrClient/` — iOS app and shared Apple models, services, and playback.
+- `.github/` — GitHub Actions CI (`ios-ci.yml`).
+- `SeerrClient/` — iOS app and shared Apple models, services (`JellyfinService`, `PlayNowService`, `HandoffManager`, `TVSeerrService`, `SeerrDownloadSupport`), and playback.
 - `SeerrClient.xcodeproj/` — generated Xcode project for all Apple targets.
-- `SeerrClientMac/` — native macOS app and entitlements.
-- `SeerrClientTV/` — tvOS app and the Seerr service shared with macOS.
+- `SeerrClientMac/` — native macOS app views (`SeerrClientMacApp`, browse, downloads and settings, and detail views) and entitlements.
+- `SeerrClientTV/` — tvOS app views (`SeerrClientTVApp`, browse, downloads and settings, and detail views).
 - `SeerrClientTests/` — iOS unit tests.
-- `SeerrClientUITests/` — legacy iOS UI tests outside the current Xcode targets.
-- `SeerrClientWindows/` — Electron main process, React renderer, tests, and packaging.
+- `SeerrClientWindows/` — Electron main process, React renderer (`src/views/`, `src/components/`), tests, and packaging.
 
 ## Build and test
 
