@@ -91,21 +91,21 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("Watch Right Here", systemImage: "play.rectangle.on.rectangle.fill")
+                    Label("Sign In to Library", systemImage: "play.rectangle.on.rectangle.fill")
                         .font(.title2.bold())
                         .symbolRenderingMode(.hierarchical)
 
-                    Text("Connect your Jellyfin server to browse downloaded movies & TV shows and play them natively in-app with Picture-in-Picture, AirPlay, and resume sync.")
+                    Text("Sign in once to browse and stream your library directly in-app with Picture-in-Picture, AirPlay, and progress sync.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("JELLYFIN SERVER URL")
+                        Text("SERVER ADDRESS")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        TextField("http://192.168.0.64:8096", text: $urlInput)
+                        TextField("Automatic", text: $urlInput)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
@@ -643,7 +643,7 @@ struct LibraryItemDetailSheet: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This deletes the files from your NAS and removes it from your library.")
+                Text("This removes the downloaded files from your library.")
             }
         }
         .task {

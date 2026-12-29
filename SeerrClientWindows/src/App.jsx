@@ -31,6 +31,16 @@ function formatETA(sec) {
   return h > 0 ? `${h}h ${m}m left` : `${m}m left`;
 }
 
+function cleanDownloadTitle(raw) {
+  if (!raw) return 'Downloading…';
+  return raw
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\b(2160p|1080p|720p|4K|UHD|WEB[-.]?DL|WEBRip|BluRay|BDRip|HDR10?\+?|DV|DoVi|HEVC|x265|x264|H\.?265|H\.?264|10bit|AAC|DDP5\.?1|DD5\.?1|Atmos|TrueHD|YTS(\.MX)?|YIFY|RARBG|EXTENDED|REMASTERED|PROPER|REPACK)\b.*/gi, '')
+    .replace(/\./g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || raw;
+}
+
 function seerrHttpStatus(err) {
   const m = (err?.message || '').match(/(?:^|: Error: )Seerr HTTP (\d+):/);
   return m ? Number(m[1]) : null;
@@ -74,6 +84,9 @@ export default function App() {
   const tmdbCacheRef = useRef(new Map());
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
+  const [showLoginAdvanced, setShowLoginAdvanced] = useState(false);
+  const [showSettingsAdvanced, setShowSettingsAdvanced] = useState(false);
+  const [heroIdx, setHeroIdx] = useState(0);
 
   // Modals
   const [selectedSeerrItem, setSelectedSeerrItem] = useState(null);
@@ -273,14 +286,13 @@ export default function App() {
           const isSeedingOrDone = progress >= 0.999 || /UP$/i.test(qMatch?.state || pnMatch?.state || '');
           items.push({
             id: key,
-            title: d.title || 'Downloading…',
+            title: pnMatch?.displayTitle || cleanDownloadTitle(d.title),
             progress,
             size,
             downloaded: size * progress,
             speed: isSeedingOrDone ? null : (pnMatch?.dlspeed || qMatch?.dlspeed || null),
             eta: isSeedingOrDone ? null : (pnMatch?.eta || qMatch?.eta || null),
-            timeLeft: isSeedingOrDone ? 'Importing to Library…' : d.timeLeft,
-            seeders: pnMatch?.seeders ?? qMatch?.num_seeds ?? null,
+            timeLeft: isSeedingOrDone ? 'Finishing up…' : d.timeLeft,
             playNow: pnMatch || null,
           });
         }
@@ -566,13 +578,7 @@ export default function App() {
       <div className="titlebar">
         <div className="titlebar-brand">
           <Film size={17} color="#60a5fa" />
-          <span>Kuna Seerr</span>
-          {cfg && (
-            <span className={`route-pill ${cfg.activeRoute === 'remote' ? 'remote' : ''}`}>
-              {cfg.activeRoute === 'remote' ? <Globe size={11} /> : <Wifi size={11} />}
-              {cfg.activeRoute === 'remote' ? 'Remote (Funnel)' : 'Home LAN'}
-            </span>
-          )}
+          <span>Kuna</span>
         </div>
 
         {signedIn && (
@@ -633,20 +639,14 @@ export default function App() {
 
       {!signedIn ? (
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-          <form className="glass-card" onSubmit={handleSignIn} style={{ width: '100%', maxWidth: 440, padding: 28, display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <Film size={26} color="#60a5fa" />
+          <form className="glass-card" onSubmit={handleSignIn} style={{ width: '100%', maxWidth: 400, padding: 30, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 4 }}>
+              <Film size={28} color="#60a5fa" />
               <div>
-                <div style={{ fontSize: 20, fontWeight: 800 }}>Sign in to Kuna Seerr</div>
-                <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>Connects Seerr + Jellyfin Library with LAN ↔ Funnel auto-switch</div>
+                <div style={{ fontSize: 21, fontWeight: 800 }}>Sign In</div>
+                <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>One sign-in unlocks your library, watchlist, and downloads.</div>
               </div>
             </div>
-
-            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>SEERR LAN URL</label>
-            <input className="input" value={loginForm.localSeerrURL} onChange={(e) => setLoginForm({ ...loginForm, localSeerrURL: e.target.value })} />
-
-            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>JELLYFIN LAN URL</label>
-            <input className="input" value={loginForm.localJellyfinURL} onChange={(e) => setLoginForm({ ...loginForm, localJellyfinURL: e.target.value })} />
 
             <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>USERNAME</label>
             <input className="input" value={loginForm.username} onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })} />
@@ -659,6 +659,24 @@ export default function App() {
             <button className="btn-primary" type="submit" disabled={loginBusy || !loginForm.password} style={{ marginTop: 6 }}>
               {loginBusy ? 'Signing in…' : 'Sign In'}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setShowLoginAdvanced((v) => !v)}
+              style={{ background: 'none', border: 'none', color: 'var(--muted)', fontSize: 12, cursor: 'pointer', padding: '4px 0', alignSelf: 'center' }}
+            >
+              {showLoginAdvanced ? 'Hide Server Options' : 'Server Options'}
+            </button>
+
+            {showLoginAdvanced && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>CATALOG SERVER</label>
+                <input className="input" value={loginForm.localSeerrURL} onChange={(e) => setLoginForm({ ...loginForm, localSeerrURL: e.target.value })} />
+
+                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>MEDIA SERVER</label>
+                <input className="input" value={loginForm.localJellyfinURL} onChange={(e) => setLoginForm({ ...loginForm, localJellyfinURL: e.target.value })} />
+              </div>
+            )}
           </form>
         </div>
       ) : (
@@ -685,6 +703,58 @@ export default function App() {
                   </div>
                 )}
 
+                {(() => {
+                  const featuredList = trending.filter((t) => t.backdropPath).slice(0, 5);
+                  const hero = featuredList[heroIdx % Math.max(1, featuredList.length)];
+                  if (!hero) return null;
+                  const heroMatch = findJellyfinMatch(hero);
+                  const heroInWL = isInWatchlist(hero);
+                  const heroYear = (hero.releaseDate || hero.firstAirDate || '').slice(0, 4);
+                  return (
+                    <div className="hero-banner">
+                      <img className="hero-backdrop" src={`https://image.tmdb.org/t/p/w1280${hero.backdropPath}`} alt={hero.title || hero.name} />
+                      <div className="hero-vignette" />
+                      <div className="hero-content">
+                        <div className="hero-eyebrow">Featured</div>
+                        <div className="hero-title">{hero.title || hero.name}</div>
+                        <div className="hero-meta">
+                          {heroYear && <span>{heroYear}</span>}
+                          <span>{hero.mediaType === 'tv' ? 'TV Show' : 'Movie'}</span>
+                          {hero.voteAverage ? <span>★ {hero.voteAverage.toFixed(1)}</span> : null}
+                        </div>
+                        {hero.overview && <div className="hero-overview">{hero.overview}</div>}
+                        <div className="hero-actions">
+                          {heroMatch && heroMatch.Type !== 'Series' ? (
+                            <button className="btn-hero-primary" onClick={() => startPlayback(heroMatch)}>
+                              <Play size={16} fill="currentColor" /> Play Now
+                            </button>
+                          ) : (
+                            <button className="btn-hero-primary" onClick={() => setSelectedSeerrItem(hero)}>
+                              <Play size={16} fill="currentColor" /> Details &amp; Download
+                            </button>
+                          )}
+                          <button className="btn-hero-secondary" onClick={() => toggleWatchlist(hero)}>
+                            <Bookmark size={15} fill={heroInWL ? 'currentColor' : 'none'} />
+                            {heroInWL ? 'In Watchlist' : 'Watchlist'}
+                          </button>
+                        </div>
+                      </div>
+                      {featuredList.length > 1 && (
+                        <div className="hero-dots">
+                          {featuredList.map((f, i) => (
+                            <button
+                              key={f.id}
+                              className={`hero-dot ${i === (heroIdx % featuredList.length) ? 'active' : ''}`}
+                              onClick={() => setHeroIdx(i)}
+                              aria-label={`Featured ${i + 1}`}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 <PosterShelf title="Trending Now" items={trending} onSelect={setSelectedSeerrItem} />
                 <PosterShelf title="Popular Movies" items={popMovies} onSelect={setSelectedSeerrItem} />
                 <PosterShelf title="Popular TV Shows" items={popTV} onSelect={setSelectedSeerrItem} />
@@ -693,6 +763,49 @@ export default function App() {
 
             {tab === 'library' && (
               <>
+                {(() => {
+                  const libHero = continueWatching[0] || libMovies[0] || libShows[0];
+                  if (!libHero) return null;
+                  const pct = Math.round(libHero.UserData?.PlayedPercentage || 0);
+                  const video = libHero.MediaSources?.[0]?.MediaStreams?.find((s) => s.Type === 'Video');
+                  const is4K = (video?.Width || 0) >= 3800;
+                  const isHDR = (video?.VideoRange || '').toLowerCase().includes('hdr');
+                  const isResuming = pct > 1 && pct < 96;
+                  return (
+                    <div
+                      className="hero-banner"
+                      style={{ height: 320 }}
+                      onMouseEnter={() => libHero.Type !== 'Series' && scheduleHoverPrewarm(libHero)}
+                    >
+                      <img
+                        className="hero-backdrop"
+                        src={jellyfinBackdrop(libHero.SeriesId || libHero.Id)}
+                        alt={libHero.Name}
+                        onError={(e) => { e.currentTarget.src = jellyfinPoster(libHero.Id); }}
+                      />
+                      <div className="hero-vignette" />
+                      <div className="hero-content">
+                        <div className="hero-eyebrow">{isResuming ? `Continue Watching · ${pct}%` : 'In Your Library'}</div>
+                        <div className="hero-title">{libHero.SeriesName || libHero.Name}</div>
+                        <div className="hero-meta">
+                          {libHero.ProductionYear && <span>{libHero.ProductionYear}</span>}
+                          {is4K && <span className="badge blue">4K</span>}
+                          {isHDR && <span className="badge gold">HDR</span>}
+                        </div>
+                        {libHero.Overview && <div className="hero-overview">{libHero.Overview}</div>}
+                        <div className="hero-actions">
+                          <button
+                            className="btn-hero-primary"
+                            onClick={() => libHero.Type === 'Series' ? openSeries(libHero) : startPlayback(libHero)}
+                          >
+                            <Play size={16} fill="currentColor" /> {isResuming ? 'Resume' : 'Play'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {continueWatching.length > 0 && (
                   <div style={{ marginBottom: 28 }}>
                     <div className="section-header">
@@ -743,26 +856,11 @@ export default function App() {
                         <div className="poster-frame">
                           <img src={jellyfinPoster(item.Id)} alt={item.Name} />
                           <button
+                            className="poster-trash-btn"
                             title={`Remove ${item.Name} from Library`}
                             onClick={(e) => {
                               e.stopPropagation();
                               setConfirmDeleteItem(item);
-                            }}
-                            style={{
-                              position: 'absolute',
-                              top: 8,
-                              left: 8,
-                              width: 28,
-                              height: 28,
-                              borderRadius: '50%',
-                              border: '1px solid rgba(255,255,255,0.2)',
-                              background: 'rgba(15, 23, 42, 0.78)',
-                              color: '#fca5a5',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              cursor: 'pointer',
-                              backdropFilter: 'blur(8px)',
                             }}
                           >
                             <Trash2 size={13} />
@@ -845,8 +943,7 @@ export default function App() {
                       <>
                         <div className="section-header">
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <div className="section-title">Active Queue</div>
-                            <span className="route-pill"><span className="live-dot" /> Live</span>
+                            <div className="section-title">Downloading</div>
                           </div>
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 28 }}>
@@ -899,8 +996,7 @@ export default function App() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--muted)' }}>
                           <span>
                             {formatBytes(dl.downloaded)} / {formatBytes(dl.size)}
-                            {dl.seeders != null ? ` · ${dl.seeders} seeds` : ''}
-                            {threshPct != null && !pn?.readyToStart ? ` · Ready to Start at ${threshPct}%${pn.secondsUntilReady ? ` (~${Math.max(1, Math.round(pn.secondsUntilReady / 60))}m)` : ''}` : ''}
+                            {threshPct != null && !pn?.readyToStart ? ` · Ready to Play at ${threshPct}%${pn.secondsUntilReady ? ` (~${Math.max(1, Math.round(pn.secondsUntilReady / 60))}m)` : ''}` : ''}
                           </span>
                           <span>
                             {formatSpeed(dl.speed) ? `${formatSpeed(dl.speed)} · ` : ''}
@@ -916,7 +1012,7 @@ export default function App() {
                     {queuedRequests.length > 0 && (
                       <>
                         <div className="section-header">
-                          <div className="section-title">Searching & Queued</div>
+                          <div className="section-title">Queued</div>
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                           {queuedRequests.map((q) => (
@@ -945,10 +1041,10 @@ export default function App() {
                                 </div>
                                 <div style={{ fontSize: 12.5, color: q.isStuck ? '#fde68a' : 'var(--muted)', marginTop: 3 }}>
                                   {!q.isStuck
-                                    ? 'Searching indexers…'
+                                    ? 'Finding best quality…'
                                     : q.noDigitalRelease
-                                      ? 'Still in theaters — no digital release yet (theater recordings are blocked)'
-                                      : 'No good 4K or 1080p copy found yet'}
+                                      ? 'Still in theaters — not available in HD yet'
+                                      : 'Not available in HD yet'}
                                 </div>
                               </div>
                               <div style={{ display: 'flex', gap: 8 }}>
@@ -988,68 +1084,73 @@ export default function App() {
             )}
 
             {tab === 'settings' && cfg && (
-              <div style={{ maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <div style={{ maxWidth: 520, display: 'flex', flexDirection: 'column', gap: 18 }}>
                 <div className="section-title">Settings</div>
-                <div className="glass-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ fontWeight: 700 }}>Away-From-Home Auto-Switch</div>
-                  <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-                    Active route: <strong style={{ color: 'white' }}>{cfg.activeRoute === 'remote' ? 'Remote (Tailscale Funnel)' : 'Home LAN'}</strong>
+                <div className="glass-card" style={{ padding: 20, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 15 }}>Account</div>
+                    <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 3 }}>
+                      Signed in as <strong style={{ color: '#f8fafc' }}>{cfg.username || loginForm.username || 'User'}</strong>
+                    </div>
                   </div>
-                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>LAN SEERR URL</label>
-                  <input className="input" value={cfg.localSeerrURL} onChange={(e) => setCfg({ ...cfg, localSeerrURL: e.target.value })} />
-                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>REMOTE FUNNEL SEERR URL</label>
-                  <input className="input" value={cfg.remoteSeerrURL} onChange={(e) => setCfg({ ...cfg, remoteSeerrURL: e.target.value })} />
-                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>LAN JELLYFIN URL</label>
-                  <input className="input" value={cfg.localJellyfinURL} onChange={(e) => setCfg({ ...cfg, localJellyfinURL: e.target.value })} />
-                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>REMOTE FUNNEL JELLYFIN URL</label>
-                  <input className="input" value={cfg.remoteJellyfinURL} onChange={(e) => setCfg({ ...cfg, remoteJellyfinURL: e.target.value })} />
-                  <button
-                    className="btn-primary"
-                    onClick={async () => {
-                      const updated = await window.kunaAPI.state.update({
-                        localSeerrURL: cfg.localSeerrURL,
-                        remoteSeerrURL: cfg.remoteSeerrURL,
-                        localJellyfinURL: cfg.localJellyfinURL,
-                        remoteJellyfinURL: cfg.remoteJellyfinURL,
-                      });
-                      setCfg(updated);
-                    }}
-                  >
-                    Save & Re-check Route
+                  <button className="btn-secondary" style={{ color: '#f87171', borderColor: 'rgba(248,113,113,0.35)' }} onClick={handleSignOut}>
+                    <LogOut size={15} /> Sign Out
                   </button>
                 </div>
 
                 <div className="glass-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontWeight: 700 }}>qBittorrent Live Telemetry (Optional)</span>
-                    <input type="checkbox" checked={!!cfg.qbitEnabled} onChange={(e) => setCfg({ ...cfg, qbitEnabled: e.target.checked })} />
-                  </div>
-                  {cfg.qbitEnabled && (
-                    <>
-                      <input className="input" placeholder="http://192.168.0.64:8080" value={cfg.qbitURL} onChange={(e) => setCfg({ ...cfg, qbitURL: e.target.value })} />
-                      <input className="input" placeholder="Username" value={cfg.qbitUsername} onChange={(e) => setCfg({ ...cfg, qbitUsername: e.target.value })} />
-                      <input className="input" type="password" placeholder="Password" value={cfg.qbitPassword} onChange={(e) => setCfg({ ...cfg, qbitPassword: e.target.value })} />
+                  <button
+                    type="button"
+                    onClick={() => setShowSettingsAdvanced((v) => !v)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      background: 'none',
+                      border: 'none',
+                      color: 'inherit',
+                      padding: 0,
+                      cursor: 'pointer',
+                      fontWeight: 700,
+                      fontSize: 14,
+                    }}
+                  >
+                    <span>Advanced & Server</span>
+                    <span style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 500 }}>
+                      {showSettingsAdvanced ? 'Hide' : (cfg.activeRoute === 'remote' ? 'Remote' : 'Local Network')}
+                    </span>
+                  </button>
+
+                  {showSettingsAdvanced && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                      <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                        Connection: <strong style={{ color: 'white' }}>{cfg.activeRoute === 'remote' ? 'Remote' : 'Local Network'}</strong>
+                      </div>
+                      <label style={{ fontSize: 11, color: 'var(--muted)' }}>LOCAL CATALOG SERVER</label>
+                      <input className="input" value={cfg.localSeerrURL} onChange={(e) => setCfg({ ...cfg, localSeerrURL: e.target.value })} />
+                      <label style={{ fontSize: 11, color: 'var(--muted)' }}>REMOTE CATALOG SERVER</label>
+                      <input className="input" value={cfg.remoteSeerrURL} onChange={(e) => setCfg({ ...cfg, remoteSeerrURL: e.target.value })} />
+                      <label style={{ fontSize: 11, color: 'var(--muted)' }}>LOCAL MEDIA SERVER</label>
+                      <input className="input" value={cfg.localJellyfinURL} onChange={(e) => setCfg({ ...cfg, localJellyfinURL: e.target.value })} />
+                      <label style={{ fontSize: 11, color: 'var(--muted)' }}>REMOTE MEDIA SERVER</label>
+                      <input className="input" value={cfg.remoteJellyfinURL} onChange={(e) => setCfg({ ...cfg, remoteJellyfinURL: e.target.value })} />
                       <button
-                        className="btn-secondary"
+                        className="btn-primary"
                         onClick={async () => {
                           const updated = await window.kunaAPI.state.update({
-                            qbitEnabled: cfg.qbitEnabled,
-                            qbitURL: cfg.qbitURL,
-                            qbitUsername: cfg.qbitUsername,
-                            qbitPassword: cfg.qbitPassword,
+                            localSeerrURL: cfg.localSeerrURL,
+                            remoteSeerrURL: cfg.remoteSeerrURL,
+                            localJellyfinURL: cfg.localJellyfinURL,
+                            remoteJellyfinURL: cfg.remoteJellyfinURL,
                           });
                           setCfg(updated);
                         }}
                       >
-                        Save qBittorrent Settings
+                        Save & Reconnect
                       </button>
-                    </>
+                    </div>
                   )}
                 </div>
-
-                <button className="btn-secondary" style={{ color: '#f87171', borderColor: 'rgba(248,113,113,0.35)' }} onClick={handleSignOut}>
-                  <LogOut size={15} /> Sign Out
-                </button>
               </div>
             )}
           </main>
@@ -1253,7 +1354,7 @@ export default function App() {
               <Trash2 size={18} color="#f87171" /> Remove from Library?
             </div>
             <div style={{ fontSize: 13.5, color: 'var(--muted)', lineHeight: 1.5, marginBottom: 20 }}>
-              This deletes <strong style={{ color: '#f8fafc' }}>{confirmDeleteItem.Name}</strong> from your NAS (Radarr/Sonarr files, seeding torrent, and Jellyfin) and resets it in Seerr.
+              This removes <strong style={{ color: '#f8fafc' }}>{confirmDeleteItem.Name}</strong> and deletes its downloaded files from your library.
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <button

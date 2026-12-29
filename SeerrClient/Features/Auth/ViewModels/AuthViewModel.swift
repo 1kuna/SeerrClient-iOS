@@ -322,7 +322,7 @@ public final class AuthViewModel {
     public func loginJellyfin() async {
         let trimmedUsername = jellyfinUsername.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedUsername.isEmpty, !jellyfinPassword.isEmpty else {
-            authState = .failed("Please enter your Jellyfin username and password.")
+            authState = .failed("Please enter your username and password.")
             return
         }
 
@@ -343,11 +343,20 @@ public final class AuthViewModel {
                     hostname: hostname
                 )
             }
+            // Automatically connect the media library with the same credentials so one login unlocks everything.
+            let mediaURL = hostname ?? JellyfinService.suggestedJellyfinURL(fromSeerrBaseURL: server.baseURL)
+            Task {
+                try? await JellyfinService.shared.signIn(
+                    url: mediaURL,
+                    username: trimmedUsername,
+                    password: jellyfinPassword
+                )
+            }
             apply(authenticatedUser: user)
         } catch let error as SeerrAPIError {
             authState = .failed(localizedAuthError(error))
         } catch {
-            authState = .failed("Jellyfin sign-in failed. Please try again.")
+            authState = .failed("Sign-in failed. Please try again.")
         }
     }
 
@@ -365,6 +374,7 @@ public final class AuthViewModel {
             AppLogger.warning("AuthViewModel: server logout call failed — \(error)")
         }
 
+        JellyfinService.shared.signOut()
         // Clear all locally stored credentials so the next launch requires sign-in.
         authRepository.clearStoredCredentials()
         // Disconnect fully so ContentView returns to ServerListView, not LoginView.

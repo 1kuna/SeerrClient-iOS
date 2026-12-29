@@ -184,6 +184,7 @@ private struct TVSignInView: View {
     @State private var jellyfinURL = "http://192.168.0.64:8096"
     @State private var username = "kuna"
     @State private var password = ""
+    @State private var showServerOptions = false
     @State private var isConnecting = false
     @State private var errorMessage: String?
 
@@ -193,20 +194,23 @@ private struct TVSignInView: View {
                 .font(.system(size: 68))
                 .foregroundStyle(.blue)
 
-            Text("Kuna Seerr")
+            Text("Sign In")
                 .font(.largeTitle.bold())
 
-            Text("Sign in once to browse & request movies and TV shows from Seerr and stream directly from your Jellyfin library.")
+            Text("Sign in once to browse, download, and stream your library.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 740)
 
             VStack(spacing: 16) {
-                TextField("Seerr URL", text: $seerrURL)
-                TextField("Jellyfin URL", text: $jellyfinURL)
                 TextField("Username", text: $username)
                 SecureField("Password", text: $password)
+
+                if showServerOptions {
+                    TextField("Discovery Server", text: $seerrURL)
+                    TextField("Media Server", text: $jellyfinURL)
+                }
 
                 if let errorMessage {
                     Text(errorMessage)
@@ -226,6 +230,13 @@ private struct TVSignInView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(isConnecting || username.isEmpty || password.isEmpty)
+
+                Button(showServerOptions ? "Hide Server Options" : "Server Options") {
+                    showServerOptions.toggle()
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             .frame(maxWidth: 540)
         }
@@ -265,6 +276,11 @@ private struct TVDiscoverTab: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .focusSection()
                     }
+                    if let hero = seerr.trending.first(where: { $0.backdropURL != nil }) {
+                        TVDiscoverHeroBanner(item: hero, onSelect: { onSelect(hero) })
+                            .padding(.horizontal, 80)
+                            .focusSection()
+                    }
                     if !seerr.trending.isEmpty {
                         TVSeerrShelf(title: "Trending Now", items: seerr.trending, onSelect: onSelect)
                     }
@@ -285,7 +301,7 @@ private struct TVDiscoverTab: View {
                                     .multilineTextAlignment(.center)
                                 HStack(spacing: 20) {
                                     if !seerr.isConnected {
-                                        Button("Sign In to Seerr") {
+                                        Button("Sign In") {
                                             showSignIn = true
                                         }
                                         .buttonStyle(.borderedProminent)
@@ -314,6 +330,76 @@ private struct TVDiscoverTab: View {
                 await seerr.refreshAll()
             }
         }
+    }
+}
+
+private struct TVDiscoverHeroBanner: View {
+    let item: TVMediaItem
+    let onSelect: () -> Void
+
+    var body: some View {
+        Button(action: onSelect) {
+            ZStack(alignment: .bottomLeading) {
+                AsyncImage(url: item.backdropURL) { phase in
+                    if case .success(let img) = phase {
+                        img.resizable().scaledToFill()
+                    } else {
+                        Rectangle().fill(.quaternary)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 440, maxHeight: 440)
+                .clipped()
+
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.45), .black.opacity(0.92)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                LinearGradient(
+                    colors: [.black.opacity(0.85), .black.opacity(0.2), .clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("FEATURED")
+                        .font(.caption.weight(.bold))
+                        .tracking(2)
+                        .foregroundStyle(.white.opacity(0.72))
+
+                    Text(item.displayTitle)
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+
+                    HStack(spacing: 12) {
+                        if let year = item.year {
+                            Text(year)
+                        }
+                        Text(item.isTV ? "TV Show" : "Movie")
+                        if let rating = item.voteAverage, rating > 0 {
+                            Text(String(format: "★ %.1f", rating))
+                        }
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.82))
+
+                    if let overview = item.overview, !overview.isEmpty {
+                        Text(overview)
+                            .font(.callout)
+                            .foregroundStyle(.white.opacity(0.76))
+                            .lineLimit(2)
+                            .frame(maxWidth: 760, alignment: .leading)
+                    }
+                }
+                .padding(44)
+            }
+            .frame(maxWidth: .infinity, minHeight: 440, maxHeight: 440)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }
+        .buttonStyle(.card)
+        .buttonBorderShape(.roundedRectangle(radius: 24))
     }
 }
 
@@ -682,31 +768,44 @@ private struct TVSettingsTab: View {
     @Environment(TVSeerrService.self) private var seerr
     @Environment(JellyfinService.self) private var jellyfin
     @Environment(NetworkRouteManager.self) private var routeManager
+    @State private var showAdvanced = false
 
     var body: some View {
         List {
-            Section("Connection") {
-                HStack {
-                    Text("Active Route")
-                    Spacer()
-                    Text(routeManager.activeRoute.rawValue).foregroundStyle(.secondary)
-                }
-                HStack {
-                    Text("Seerr")
-                    Spacer()
-                    Text(seerr.baseURL).foregroundStyle(.secondary)
-                }
-                HStack {
-                    Text("Jellyfin")
-                    Spacer()
-                    Text(jellyfin.normalizedBaseURL).foregroundStyle(.secondary)
-                }
-            }
-
             Section("Account") {
+                if let user = jellyfin.username, !user.isEmpty {
+                    HStack {
+                        Text("Signed in as")
+                        Spacer()
+                        Text(user).foregroundStyle(.secondary)
+                    }
+                }
                 Button("Sign Out", role: .destructive) {
                     seerr.signOut()
                     jellyfin.signOut()
+                }
+            }
+
+            Section("Advanced") {
+                Button(showAdvanced ? "Hide Server Details" : "Server Details") {
+                    showAdvanced.toggle()
+                }
+                if showAdvanced {
+                    HStack {
+                        Text("Network")
+                        Spacer()
+                        Text(routeManager.activeRoute.rawValue).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text("Catalog Server")
+                        Spacer()
+                        Text(seerr.baseURL).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text("Media Server")
+                        Spacer()
+                        Text(jellyfin.normalizedBaseURL).foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -795,7 +894,7 @@ private struct TVSeerrDetailSheet: View {
                                 if isSubmitting {
                                     ProgressView()
                                 } else {
-                                    Label(item.isTV ? "Request All Seasons" : "Request Movie", systemImage: "arrow.down.circle.fill")
+                                    Label(item.isTV ? "Add All Seasons" : "Add to Library", systemImage: "arrow.down.circle.fill")
                                 }
                             }
                             .buttonStyle(.borderedProminent)
@@ -834,9 +933,9 @@ private struct TVSeerrDetailSheet: View {
         defer { isSubmitting = false }
         do {
             try await seerr.requestMedia(item, profileId: selectedProfileId)
-            statusMessage = "Requested! Downloading on your NAS."
+            statusMessage = "Added — downloading to your library."
         } catch {
-            statusMessage = "Request failed: \(error.localizedDescription)"
+            statusMessage = "Couldn't add title: \(error.localizedDescription)"
         }
     }
 }
@@ -948,7 +1047,7 @@ private struct TVLibraryDetailSheet: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This deletes the files from your NAS and removes it from your library.")
+            Text("This removes the downloaded files from your library.")
         }
     }
 }

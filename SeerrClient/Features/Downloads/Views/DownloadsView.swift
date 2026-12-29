@@ -75,7 +75,7 @@ struct DownloadsView: View {
     private var activeSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("Active Queue", systemImage: "arrow.down.circle.fill")
+                Label("Downloading", systemImage: "arrow.down.circle.fill")
                     .font(.title3.bold())
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(.primary)
@@ -87,7 +87,7 @@ struct DownloadsView: View {
                         Circle()
                             .fill(.green)
                             .frame(width: 7, height: 7)
-                        Text("\(monitor.activeDownloads.count) live")
+                        Text("\(monitor.activeDownloads.count) active")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.blue)
                     }
@@ -125,7 +125,7 @@ struct DownloadsView: View {
     @ViewBuilder
     private var queuedSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Searching & Queued", systemImage: "sparkle.magnifyingglass")
+            Label("Queued", systemImage: "clock.arrow.circlepath")
                 .font(.title3.bold())
 
             AdaptiveGlassGroup(spacing: 12) {
@@ -151,14 +151,14 @@ struct DownloadsView: View {
                                         return Date().timeIntervalSince(date) > 45
                                     }()
                                     if isStuck {
-                                        Label("No clean release found yet", systemImage: "exclamationmark.triangle.fill")
+                                        Label("Not available in HD yet", systemImage: "exclamationmark.triangle.fill")
                                             .font(.caption)
                                             .foregroundStyle(.orange)
                                     } else {
                                         HStack(spacing: 6) {
                                             ProgressView()
                                                 .scaleEffect(0.7)
-                                            Text("Searching indexers…")
+                                            Text("Finding best quality…")
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                         }
@@ -344,15 +344,9 @@ struct DownloadProgressCardView: View {
                             .font(.caption2.weight(.semibold).monospacedDigit())
                             .foregroundStyle(.green)
                     } else {
-                        Text(entry.isStalled ? "Stalled" : entry.item.friendlyStatus)
+                        Text(entry.isStalled ? "Paused" : entry.item.friendlyStatus)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(entry.isStalled ? Color.orange : Color.secondary)
-                    }
-
-                    if let seeds = entry.seeders {
-                        Text("· \(seeds)s")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(seeds > 0 ? Color.secondary : Color.orange)
                     }
                 }
 

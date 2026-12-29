@@ -29,6 +29,7 @@ export default function VideoPlayerModal({ item, onClose }) {
   const lastTimeRef = useRef(0);
   const pendingSeekRef = useRef(null);
   const seekCommitTimerRef = useRef(null);
+  const lastMousePosRef = useRef({ x: -1, y: -1 });
 
   const [status, setStatus] = useState('loading'); // loading | ready | error
   const [buffering, setBuffering] = useState(true);
@@ -286,8 +287,22 @@ export default function VideoPlayerModal({ item, onClose }) {
 
     boot();
 
-    const onFS = () => setIsFullscreen(!!document.fullscreenElement);
+    const onFS = () => {
+      setIsFullscreen(!!document.fullscreenElement);
+      bumpControls();
+    };
     document.addEventListener('fullscreenchange', onFS);
+
+    const onPointerActivity = (e) => {
+      const x = e.screenX ?? e.clientX ?? 0;
+      const y = e.screenY ?? e.clientY ?? 0;
+      const prev = lastMousePosRef.current;
+      if (prev.x !== -1 && Math.abs(x - prev.x) + Math.abs(y - prev.y) < 2) return;
+      lastMousePosRef.current = { x, y };
+      bumpControls();
+    };
+    window.addEventListener('pointermove', onPointerActivity, true);
+    window.addEventListener('mousemove', onPointerActivity, true);
 
     const onKeyDown = (e) => {
       const video = videoRef.current;
@@ -327,6 +342,8 @@ export default function VideoPlayerModal({ item, onClose }) {
       if (seekCommitTimerRef.current) clearTimeout(seekCommitTimerRef.current);
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointermove', onPointerActivity, true);
+      window.removeEventListener('mousemove', onPointerActivity, true);
       document.removeEventListener('fullscreenchange', onFS);
       reportStopped();
       if (hlsRef.current) {
@@ -508,6 +525,7 @@ export default function VideoPlayerModal({ item, onClose }) {
     <div
       ref={containerRef}
       onMouseMove={bumpControls}
+      onPointerMove={bumpControls}
       style={{
         position: 'fixed',
         inset: 0,
@@ -574,7 +592,7 @@ export default function VideoPlayerModal({ item, onClose }) {
           opacity: controlsVisible || status !== 'ready' || paused ? 1 : 0,
           pointerEvents: controlsVisible || status !== 'ready' || paused ? 'auto' : 'none',
           transition: 'opacity 0.22s ease',
-          WebkitAppRegion: 'drag',
+          WebkitAppRegion: isFullscreen ? 'no-drag' : 'drag',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>

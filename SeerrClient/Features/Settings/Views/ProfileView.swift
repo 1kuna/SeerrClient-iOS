@@ -20,6 +20,7 @@ struct ProfileView: View {
     // MARK: - State
 
     @State private var viewModel: ProfileViewModel?
+    @State private var showAdvanced = false
 
     // MARK: - Body
 
@@ -31,7 +32,7 @@ struct ProfileView: View {
                 ProgressView()
             }
         }
-        .navigationTitle("Profile")
+        .navigationTitle("Settings")
         .preferredColorScheme(viewModel?.selectedTheme.colorScheme)
         .task {
             guard viewModel == nil else { return }
@@ -59,6 +60,7 @@ struct ProfileView: View {
         .alert("Sign Out", isPresented: signOutDialogBinding) {
             if let viewModel {
                 Button("Sign Out", role: .destructive) {
+                    JellyfinService.shared.signOut()
                     viewModel.signOut()
                 }
                 .disabled(viewModel.isSigningOut)
@@ -93,22 +95,12 @@ struct ProfileView: View {
                 ProfileHeaderSection(user: user, serverBaseURL: appState.activeServer?.baseURL ?? "")
             } else {
                 Section {
-                    Text("Profile information is unavailable.")
+                    Text("Account information is unavailable.")
                         .foregroundStyle(.secondary)
                 }
             }
 
-            if let server = appState.activeServer {
-                activeServerSection(server: server, viewModel: viewModel)
-            }
-
-            RequestSummarySection(requestCounts: viewModel.requestCounts, isAdmin: viewModel.isAdmin)
-
             RequestQualityPreferencesSection(preferences: requestPreferences)
-
-            RemoteAccessPreferencesSection(routeManager: routeManager)
-
-            LiveDownloadTelemetrySection(qbit: qbitService)
 
             NotificationPreferencesSection(preferences: requestPreferences)
 
@@ -119,11 +111,37 @@ struct ProfileView: View {
                 )
             )
 
-            if let server = appState.activeServer {
-                ServerInfoSection(server: server, serverStatus: viewModel.serverStatus)
+            Section {
+                DisclosureGroup("Advanced & Server", isExpanded: $showAdvanced) {
+                    if let server = appState.activeServer {
+                        Button {
+                            viewModel.returnToServerList()
+                        } label: {
+                            HStack {
+                                Text("Switch Server")
+                                Spacer()
+                                Text(server.displayName)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("profile.switchServer")
+                    }
+                    NavigationLink("About") {
+                        List {
+                            AboutSection()
+                        }
+                        .navigationTitle("About")
+                    }
+                }
             }
 
-            AboutSection()
+            if showAdvanced {
+                RemoteAccessPreferencesSection(routeManager: routeManager)
+                if let server = appState.activeServer {
+                    ServerInfoSection(server: server, serverStatus: viewModel.serverStatus)
+                }
+            }
+
             dangerSection(viewModel)
         }
         .listStyle(.insetGrouped)
@@ -250,7 +268,7 @@ struct ProfileView: View {
     // MARK: - Danger
 
     private func dangerSection(_ viewModel: ProfileViewModel) -> some View {
-        Section("Danger Zone") {
+        Section {
             Button(role: .destructive) {
                 viewModel.showSignOutConfirmation = true
             } label: {

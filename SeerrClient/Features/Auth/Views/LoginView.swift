@@ -32,6 +32,7 @@ struct LoginView: View {
 
     /// Controls whether the Plex OAuth sheet is presented.
     @State private var showPlexOAuth = false
+    @State private var showServerOptions = false
 
     // MARK: - Init
 
@@ -102,7 +103,7 @@ struct LoginView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Back to Servers") {
+                    Button("Servers") {
                         appState.returnToServerList()
                     }
                     .font(.subheadline)
@@ -130,26 +131,18 @@ struct LoginView: View {
     @ViewBuilder
     private var serverHeaderSection: some View {
         VStack(spacing: 10) {
-            Image(systemName: viewModel.server.backendType.symbolName)
-                .font(.system(size: 44, weight: .thin))
+            Image(systemName: "film.stack.fill")
+                .font(.system(size: 44, weight: .regular))
                 .foregroundStyle(.tint)
 
-            Text(viewModel.server.displayName)
+            Text("Sign In")
                 .font(.title2.bold())
                 .lineLimit(1)
 
-            Text(URLNormalizer.displayHost(from: viewModel.server.baseURL))
-                .font(.caption)
+            Text("One account unlocks your library, watchlist, and downloads.")
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-
-            // Backend type badge
-            Text(viewModel.server.backendType.displayName)
-                .font(.caption2.weight(.semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.accentColor.opacity(0.12), in: Capsule())
-                .foregroundStyle(.tint)
+                .multilineTextAlignment(.center)
         }
     }
 
@@ -279,34 +272,11 @@ struct LoginView: View {
     private var jellyfinLoginForm: some View {
         VStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Jellyfin Server URL (optional)")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                TextField(
-                    "Leave blank to use server default",
-                    text: $viewModel.jellyfinServerURL
-                )
-                .keyboardType(.URL)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .padding(12)
-                .background(
-                    Color(uiColor: .secondarySystemBackground),
-                    in: RoundedRectangle(cornerRadius: 10)
-                )
-
-                Text("Only required if your Jellyfin instance is at a different address than this Seerr server.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
                 Text("Username")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
 
-                TextField("Jellyfin username", text: $viewModel.jellyfinUsername)
+                TextField("Username", text: $viewModel.jellyfinUsername)
                     .textContentType(.username)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -336,12 +306,37 @@ struct LoginView: View {
             Button {
                 Task { await viewModel.loginJellyfin() }
             } label: {
-                Text("Sign In with Jellyfin")
+                Text("Sign In")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(!viewModel.canSubmitJellyfin)
+
+            DisclosureGroup("Server Options", isExpanded: $showServerOptions) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Custom Media Server Address (Optional)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 8)
+
+                    TextField(
+                        "Leave blank for automatic",
+                        text: $viewModel.jellyfinServerURL
+                    )
+                    .keyboardType(.URL)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .padding(12)
+                    .background(
+                        Color(uiColor: .secondarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
+                }
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.top, 4)
         }
     }
 

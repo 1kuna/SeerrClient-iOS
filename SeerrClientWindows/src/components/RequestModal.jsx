@@ -170,7 +170,7 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
             >
               <AlertTriangle size={18} color="#fbbf24" style={{ flexShrink: 0, marginTop: 1 }} />
               <div style={{ fontSize: 12.5, lineHeight: 1.45, color: '#fde68a' }}>
-                <strong>Not out digitally yet.</strong> Still in theaters only (low-quality theater recordings are blocked). Save it to your <strong>Watchlist</strong> for later, or request now if you want it to auto-download once a real digital release drops.
+                <strong>Not out digitally yet.</strong> Still in theaters only. Save it to your <strong>Watchlist</strong> for later, or add it now to download automatically as soon as it’s available in HD.
               </div>
             </div>
           )}
@@ -238,15 +238,15 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
 
               <button className="btn-primary" disabled={submitting || (isTV && !allSeasons && selectedSeasons.length === 0)} onClick={handleRequest}>
                 {submitting ? <Loader2 size={16} /> : <Download size={16} />}
-                {submitting ? 'Submitting…' : `Request · ${PRESETS.find((p) => p.id === preset)?.title}`}
+                {submitting ? 'Adding…' : `Add to Library · ${PRESETS.find((p) => p.id === preset)?.title}`}
               </button>
             </div>
           ) : (
             <div className="glass-card" style={{ padding: 18, display: 'flex', alignItems: 'center', gap: 12, borderColor: 'rgba(74,222,128,0.4)' }}>
               <CheckCircle2 size={24} color="#4ade80" />
               <div>
-                <div style={{ fontWeight: 700 }}>Requested!</div>
-                <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>Downloading on your NAS — live progress is now tracking in Downloads.</div>
+                <div style={{ fontWeight: 700 }}>Added to Library</div>
+                <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>Downloading now — track progress in Downloads.</div>
               </div>
             </div>
           )}
