@@ -124,6 +124,13 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
 
+  mainWindow.on('enter-full-screen', () => {
+    mainWindow?.webContents.send('win:fullscreen-changed', true);
+  });
+  mainWindow.on('leave-full-screen', () => {
+    mainWindow?.webContents.send('win:fullscreen-changed', false);
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -146,6 +153,12 @@ ipcMain.handle('win:maximize', () => {
 });
 ipcMain.handle('win:close', () => mainWindow?.close());
 ipcMain.handle('win:isMaximized', () => mainWindow?.isMaximized() ?? false);
+ipcMain.handle('win:setFullScreen', (_, flag) => {
+  if (!mainWindow) return false;
+  mainWindow.setFullScreen(!!flag);
+  return mainWindow.isFullScreen();
+});
+ipcMain.handle('win:isFullScreen', () => mainWindow?.isFullScreen() ?? false);
 ipcMain.handle('shell:openExternal', (_, url) => shell.openExternal(url));
 
 // State & Route

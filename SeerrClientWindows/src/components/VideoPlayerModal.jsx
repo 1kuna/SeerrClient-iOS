@@ -44,6 +44,7 @@ export default function VideoPlayerModal({ item, onClose }) {
   });
   const [muted, setMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const isFullscreenRef = useRef(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [subtitleTracks, setSubtitleTracks] = useState([]);
   const [activeSubIndex, setActiveSubIndex] = useState(null);
@@ -287,10 +288,19 @@ export default function VideoPlayerModal({ item, onClose }) {
 
     boot();
 
-    const onFS = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+    const onFS = (fs) => {
+      const active = typeof fs === 'boolean' ? fs : !!document.fullscreenElement;
+      isFullscreenRef.current = active;
+      setIsFullscreen(active);
       bumpControls();
     };
+    window.kunaAPI.win.isFullScreen?.().then((fs) => {
+      if (!cancelled) {
+        isFullscreenRef.current = !!fs;
+        setIsFullscreen(!!fs);
+      }
+    }).catch(() => {});
+    const unsubNativeFS = window.kunaAPI.win.onFullscreenChange?.((fs) => onFS(fs));
     document.addEventListener('fullscreenchange', onFS);
 
     const onPointerActivity = (e) => {
@@ -307,8 +317,9 @@ export default function VideoPlayerModal({ item, onClose }) {
     const onKeyDown = (e) => {
       const video = videoRef.current;
       if (e.key === 'Escape') {
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(() => {});
+        if (isFullscreenRef.current || document.fullscreenElement) {
+          window.kunaAPI.win.setFullScreen?.(false).catch(() => {});
+          if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
         } else {
           handleClose();
         }
@@ -345,6 +356,7 @@ export default function VideoPlayerModal({ item, onClose }) {
       window.removeEventListener('pointermove', onPointerActivity, true);
       window.removeEventListener('mousemove', onPointerActivity, true);
       document.removeEventListener('fullscreenchange', onFS);
+      if (unsubNativeFS) unsubNativeFS();
       reportStopped();
       if (hlsRef.current) {
         hlsRef.current.destroy();
@@ -403,6 +415,9 @@ export default function VideoPlayerModal({ item, onClose }) {
   }
 
   async function handleClose() {
+    if (isFullscreenRef.current) {
+      window.kunaAPI.win.setFullScreen?.(false).catch(() => {});
+    }
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     // Await Jellyfin stop report (capped at 1.2s) so Continue Watching updates immediately on close
     await Promise.race([
@@ -499,11 +514,15 @@ export default function VideoPlayerModal({ item, onClose }) {
   }, [isScrubbing, duration]);
 
   function toggleFullscreen() {
-    if (document.fullscreenElement) {
+    const next = !isFullscreenRef.current;
+    if (window.kunaAPI.win.setFullScreen) {
+      window.kunaAPI.win.setFullScreen(next).catch(() => {});
+    } else if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     } else {
       containerRef.current?.requestFullscreen?.().catch(() => {});
     }
+    bumpControls();
   }
 
   function togglePiP() {

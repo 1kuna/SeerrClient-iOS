@@ -7,6 +7,13 @@ contextBridge.exposeInMainWorld('kunaAPI', {
     maximize: () => ipcRenderer.invoke('win:maximize'),
     close: () => ipcRenderer.invoke('win:close'),
     isMaximized: () => ipcRenderer.invoke('win:isMaximized'),
+    setFullScreen: (flag) => ipcRenderer.invoke('win:setFullScreen', !!flag),
+    isFullScreen: () => ipcRenderer.invoke('win:isFullScreen'),
+    onFullscreenChange: (cb) => {
+      const listener = (_, isFs) => cb(!!isFs);
+      ipcRenderer.on('win:fullscreen-changed', listener);
+      return () => ipcRenderer.removeListener('win:fullscreen-changed', listener);
+    },
   },
   state: {
     get: () => ipcRenderer.invoke('state:get'),
