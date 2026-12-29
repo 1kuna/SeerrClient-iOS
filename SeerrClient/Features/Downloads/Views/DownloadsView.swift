@@ -402,12 +402,13 @@ struct DownloadProgressCardView: View {
                             Image(systemName: "bolt.fill")
                                 .font(.caption2)
                                 .foregroundStyle(.blue)
+                            let contigPct = String(format: "%.1f", (playNow.contiguousProgress) * 100)
                             if let cd = playNow.readyCountdownText {
-                                Text("Ready to Start at \(playNow.thresholdPercentText) (\(cd))")
+                                Text("Start buffer \(contigPct)% / \(playNow.thresholdPercentText) (\(cd))")
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(.secondary)
                             } else {
-                                Text("Ready to Start at \(playNow.thresholdPercentText)")
+                                Text("Start buffer \(contigPct)% / \(playNow.thresholdPercentText)")
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(.secondary)
                             }

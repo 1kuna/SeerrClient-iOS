@@ -36,7 +36,9 @@ export default function VideoPlayerModal({ item, onClose }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [paused, setPaused] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [duration, setDuration] = useState(() => (
+    Number.isFinite(item.durationSeconds) && item.durationSeconds > 0 ? item.durationSeconds : 0
+  ));
   const [bufferedEnd, setBufferedEnd] = useState(0);
   const [volume, setVolume] = useState(() => {
     const saved = parseFloat(localStorage.getItem('kuna_player_volume'));
@@ -582,7 +584,12 @@ export default function VideoPlayerModal({ item, onClose }) {
         }}
         onDurationChange={(e) => {
           const d = e.currentTarget.duration;
-          if (Number.isFinite(d) && d > 0) setDuration(d);
+          const known = Number.isFinite(item.durationSeconds) && item.durationSeconds > 0 ? item.durationSeconds : 0;
+          if (Number.isFinite(d) && d > 0) {
+            setDuration(item.directHLSURL && known > 0 ? Math.max(known, d) : d);
+          } else if (known > 0) {
+            setDuration(known);
+          }
         }}
         style={{
           width: '100%',

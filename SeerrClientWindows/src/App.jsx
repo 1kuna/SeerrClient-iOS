@@ -959,7 +959,7 @@ export default function App() {
                               <button
                                 className="btn-primary"
                                 style={{ padding: '6px 14px', fontSize: 12, background: 'linear-gradient(135deg, #16a34a, #22c55e)', borderColor: 'rgba(74,222,128,0.5)' }}
-                                onClick={() => startPlayback({ Id: 'playnow', Name: dl.title, directHLSURL: pn.streamURL })}
+                                onClick={() => startPlayback({ Id: 'playnow', Name: dl.title, directHLSURL: pn.streamURL, durationSeconds: pn.durationSeconds })}
                               >
                                 <Play size={13} fill="white" /> Play Now
                               </button>
@@ -996,7 +996,9 @@ export default function App() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--muted)' }}>
                           <span>
                             {formatBytes(dl.downloaded)} / {formatBytes(dl.size)}
-                            {threshPct != null && !pn?.readyToStart ? ` · Ready to Play at ${threshPct}%${pn.secondsUntilReady ? ` (~${Math.max(1, Math.round(pn.secondsUntilReady / 60))}m)` : ''}` : ''}
+                            {threshPct != null && !pn?.readyToStart
+                              ? ` · Start buffer ${((pn.contiguousProgress || 0) * 100).toFixed(1)}% / ${threshPct}%${pn.secondsUntilReady ? ` (~${Math.max(1, Math.round(pn.secondsUntilReady / 60))}m)` : ''}`
+                              : ''}
                           </span>
                           <span>
                             {formatSpeed(dl.speed) ? `${formatSpeed(dl.speed)} · ` : ''}
