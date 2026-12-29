@@ -10,6 +10,8 @@ const fs = require('fs');
 // Enable hardware 4K 10-bit HEVC (hvc1) + AV1 + H.264 Direct Play inside Chromium <video>
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
+// Prevent Windows DirectComposition MPO video overlays from rendering above our fullscreen HTML HUD controls
+app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
 
 const STORE_PATH = path.join(app.getPath('userData'), 'kuna-seerr-state.json');
 
@@ -104,19 +106,10 @@ async function resolveBestRoute() {
 let cursorPollTimer = null;
 let lastCursorPt = { x: -9999, y: -9999 };
 let fsActiveFlag = false;
-const FS_DEBUG_LOG = path.join(app.getPath('userData'), 'fs-debug.log');
-
-function logFs(msg) {
-  try {
-    fs.appendFileSync(FS_DEBUG_LOG, `${new Date().toISOString()} ${msg}\n`);
-  } catch (_) {}
-}
 
 function startFullscreenCursorWatch() {
   if (cursorPollTimer) return;
   lastCursorPt = screen.getCursorScreenPoint();
-  logFs(`watch-start isFS=${mainWindow?.isFullScreen()} fsFlag=${fsActiveFlag} pt=${JSON.stringify(lastCursorPt)} bounds=${JSON.stringify(mainWindow?.getBounds())}`);
-  let sendCount = 0;
   cursorPollTimer = setInterval(() => {
     if (!mainWindow || mainWindow.isDestroyed()) {
       stopFullscreenCursorWatch();
@@ -134,10 +127,6 @@ function startFullscreenCursorWatch() {
     const insideBounds = pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
     if (insideBounds || curDisp.id === winDisp.id) {
       mainWindow.webContents.send('win:cursor-moved', pt);
-      if (sendCount < 5) {
-        sendCount += 1;
-        logFs(`cursor-sent #${sendCount} pt=${JSON.stringify(pt)} inside=${insideBounds} sameDisp=${curDisp.id === winDisp.id}`);
-      }
     }
   }, 80);
 }
@@ -157,8 +146,7 @@ function createWindow() {
     minHeight: 640,
     frame: false,
     titleBarStyle: 'hidden',
-    backgroundColor: '#0b0f19',
-    backgroundMaterial: process.platform === 'win32' ? 'mica' : undefined,
+    backgroundColor: '#07090f',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -174,17 +162,11 @@ function createWindow() {
 
   mainWindow.on('enter-full-screen', () => {
     fsActiveFlag = true;
-    if (process.platform === 'win32') {
-      try { mainWindow.setBackgroundMaterial('none'); } catch (_) {}
-    }
     startFullscreenCursorWatch();
     mainWindow?.webContents.send('win:fullscreen-changed', true);
   });
   mainWindow.on('leave-full-screen', () => {
     fsActiveFlag = false;
-    if (process.platform === 'win32') {
-      try { mainWindow.setBackgroundMaterial('mica'); } catch (_) {}
-    }
     stopFullscreenCursorWatch();
     mainWindow?.webContents.send('win:fullscreen-changed', false);
   });
@@ -216,10 +198,6 @@ ipcMain.handle('win:setFullScreen', (_, flag) => {
   if (!mainWindow) return false;
   const next = !!flag;
   fsActiveFlag = next;
-  logFs(`ipc setFullScreen(${next})`);
-  if (process.platform === 'win32') {
-    try { mainWindow.setBackgroundMaterial(next ? 'none' : 'mica'); } catch (_) {}
-  }
   mainWindow.setFullScreen(next);
   if (next) {
     startFullscreenCursorWatch();
