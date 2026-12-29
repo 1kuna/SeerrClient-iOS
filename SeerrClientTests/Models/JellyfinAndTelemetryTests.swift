@@ -57,6 +57,30 @@ final class JellyfinAndTelemetryTests: XCTestCase {
         XCTAssertTrue(item.hasResumePosition)
     }
 
+    @MainActor
+    func testPlayNowCleanDisplayTitle() {
+        XCTAssertEqual(
+            PlayNowService.cleanDisplayTitle("The.Iron.Giant.1999.Directors.Cut.REPACK.1080p.BluRay.5.1-LAMA"),
+            "The Iron Giant"
+        )
+        XCTAssertEqual(PlayNowService.cleanDisplayTitle("[Group] The_Iron_Giant.REPACK.1080p"), "The Iron Giant")
+        XCTAssertEqual(PlayNowService.cleanDisplayTitle("The Iron Giant"), "The Iron Giant")
+        XCTAssertEqual(PlayNowService.cleanDisplayTitle(nil), "Downloading…")
+        XCTAssertEqual(PlayNowService.cleanDisplayTitle("  "), "Downloading…")
+    }
+
+    func testJellyfinCleanDisplayNameStripsOnlyAMatchingTrailingYear() {
+        let matching = JellyfinItem(id: "1", name: "The Iron Giant (1999)", type: "Movie", productionYear: 1999)
+        let different = JellyfinItem(id: "2", name: "The Iron Giant (1999)", type: "Movie", productionYear: 2000)
+        let unknown = JellyfinItem(id: "3", name: "The Iron Giant (1999)", type: "Movie")
+        let internalYear = JellyfinItem(id: "4", name: "The Iron Giant (1999) Cut", type: "Movie", productionYear: 1999)
+
+        XCTAssertEqual(matching.cleanDisplayName, "The Iron Giant")
+        XCTAssertEqual(different.cleanDisplayName, different.name)
+        XCTAssertEqual(unknown.cleanDisplayName, unknown.name)
+        XCTAssertEqual(internalYear.cleanDisplayName, internalYear.name)
+    }
+
     func testAccurateETAFormatting() {
         XCTAssertEqual(ActiveDownloadEntry.formatDuration(42), "42s left")
         XCTAssertEqual(ActiveDownloadEntry.formatDuration(252), "4m 12s left")

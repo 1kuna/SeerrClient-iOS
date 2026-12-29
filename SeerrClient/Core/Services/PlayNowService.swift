@@ -98,7 +98,8 @@ public final class PlayNowService {
     }
 
     /// Derives `http://<lanHost>:8097` on LAN or `https://<funnelHost>:10000` on Remote.
-    public func activeBaseURL(routeManager: NetworkRouteManager = .shared) -> String {
+    public func activeBaseURL(routeManager: NetworkRouteManager? = nil) -> String {
+        let routeManager = routeManager ?? .shared
         if routeManager.activeRoute == .remote {
             let rem = NetworkRouteManager.normalize(routeManager.remoteJellyfinURL)
             if var comps = URLComponents(string: rem), comps.host != nil {
@@ -116,8 +117,8 @@ public final class PlayNowService {
         return "http://192.168.0.64:8097"
     }
 
-    public func refresh(jellyfin: JellyfinService = .shared, routeManager: NetworkRouteManager = .shared) async {
-        guard let token = jellyfin.accessToken, !token.isEmpty else { return }
+    public func refresh(jellyfin: JellyfinService? = nil, routeManager: NetworkRouteManager? = nil) async {
+        guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { return }
         let base = activeBaseURL(routeManager: routeManager)
         guard let url = URL(string: "\(base)/api/status?api_key=\(token)") else { return }
         var req = URLRequest(url: url)
@@ -152,10 +153,10 @@ public final class PlayNowService {
         title: String,
         positionSeconds: Double,
         durationSeconds: Double? = nil,
-        jellyfin: JellyfinService = .shared,
-        routeManager: NetworkRouteManager = .shared
+        jellyfin: JellyfinService? = nil,
+        routeManager: NetworkRouteManager? = nil
     ) async {
-        guard positionSeconds > 5, let token = jellyfin.accessToken, !token.isEmpty else { return }
+        guard positionSeconds > 5, let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { return }
         let base = activeBaseURL(routeManager: routeManager)
         guard let url = URL(string: "\(base)/api/playnow/progress?api_key=\(token)") else { return }
         var body: [String: Any] = [
@@ -180,10 +181,10 @@ public final class PlayNowService {
         tvdbId: Int? = nil,
         title: String,
         episodes: [(seasonNumber: Int, episodeNumber: Int)],
-        jellyfin: JellyfinService = .shared,
-        routeManager: NetworkRouteManager = .shared
+        jellyfin: JellyfinService? = nil,
+        routeManager: NetworkRouteManager? = nil
     ) async throws {
-        guard let token = jellyfin.accessToken, !token.isEmpty else {
+        guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else {
             throw URLError(.userAuthenticationRequired)
         }
         let base = activeBaseURL(routeManager: routeManager)
@@ -228,21 +229,21 @@ public final class PlayNowService {
         return nil
     }
 
-    public func streamURL(for item: PlayNowItem, jellyfin: JellyfinService = .shared, routeManager: NetworkRouteManager = .shared) -> URL? {
-        guard let path = item.streamPath, let token = jellyfin.accessToken, !token.isEmpty else { return nil }
+    public func streamURL(for item: PlayNowItem, jellyfin: JellyfinService? = nil, routeManager: NetworkRouteManager? = nil) -> URL? {
+        guard let path = item.streamPath, let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { return nil }
         let base = activeBaseURL(routeManager: routeManager)
         return URL(string: "\(base)\(path)?api_key=\(token)")
     }
 
     public func logTelemetry(
-        jellyfin: JellyfinService = .shared,
-        routeManager: NetworkRouteManager = .shared,
+        jellyfin: JellyfinService? = nil,
+        routeManager: NetworkRouteManager? = nil,
         event: String,
         title: String,
         positionSeconds: Double? = nil,
         extra: [String: Any] = [:]
     ) {
-        guard let token = jellyfin.accessToken, !token.isEmpty else { return }
+        guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { return }
         let base = activeBaseURL(routeManager: routeManager)
         guard let url = URL(string: "\(base)/api/telemetry?api_key=\(token)") else { return }
         #if os(tvOS)
@@ -399,8 +400,8 @@ public final class HandoffManager {
         #endif
     }
 
-    public func refresh(jellyfin: JellyfinService = .shared, routeManager: NetworkRouteManager = .shared) async {
-        guard let token = jellyfin.accessToken, !token.isEmpty else {
+    public func refresh(jellyfin: JellyfinService? = nil, routeManager: NetworkRouteManager? = nil) async {
+        guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else {
             remoteSession = nil
             return
         }
@@ -421,8 +422,8 @@ public final class HandoffManager {
     }
 
     public func sendHeartbeat(
-        jellyfin: JellyfinService = .shared,
-        routeManager: NetworkRouteManager = .shared,
+        jellyfin: JellyfinService? = nil,
+        routeManager: NetworkRouteManager? = nil,
         itemId: String,
         mediaSourceId: String,
         title: String,
@@ -434,7 +435,7 @@ public final class HandoffManager {
         streamCodec: String = "hevc",
         force: Bool = false
     ) async -> (shouldPause: Bool, preserveEncoding: Bool, handedOffTo: String?) {
-        guard let token = jellyfin.accessToken, !token.isEmpty else { return (false, false, nil) }
+        guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { return (false, false, nil) }
         let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
         guard let url = URL(string: "\(base)/api/handoff/heartbeat?api_key=\(token)") else { return (false, false, nil) }
         var body: [String: Any] = [
@@ -469,11 +470,11 @@ public final class HandoffManager {
     }
 
     public func takeover(
-        jellyfin: JellyfinService = .shared,
-        routeManager: NetworkRouteManager = .shared,
+        jellyfin: JellyfinService? = nil,
+        routeManager: NetworkRouteManager? = nil,
         reuseStream: Bool
     ) async -> HandoffSession? {
-        guard let token = jellyfin.accessToken, !token.isEmpty else { return nil }
+        guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { return nil }
         isTakingOver = true
         defer { isTakingOver = false }
         let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
@@ -500,8 +501,8 @@ public final class HandoffManager {
         }
     }
 
-    public func clear(jellyfin: JellyfinService = .shared, routeManager: NetworkRouteManager = .shared) async {
-        guard let token = jellyfin.accessToken, !token.isEmpty else { return }
+    public func clear(jellyfin: JellyfinService? = nil, routeManager: NetworkRouteManager? = nil) async {
+        guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { return }
         let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
         guard let url = URL(string: "\(base)/api/handoff/clear?api_key=\(token)") else { return }
         var req = URLRequest(url: url)
@@ -516,9 +517,10 @@ public final class HandoffManager {
     /// Seerr media record, and triggers a Jellyfin library refresh).
     public func deleteFromLibrary(
         item: JellyfinItem,
-        jellyfin: JellyfinService = .shared,
-        routeManager: NetworkRouteManager = .shared
+        jellyfin: JellyfinService? = nil,
+        routeManager: NetworkRouteManager? = nil
     ) async -> Bool {
+        let jellyfin = jellyfin ?? .shared
         guard let token = jellyfin.accessToken, !token.isEmpty else { return false }
         let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
         guard let url = URL(string: "\(base)/api/library/delete?api_key=\(token)") else { return false }

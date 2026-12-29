@@ -53,14 +53,15 @@ struct TVRootView: View {
     @State private var handoffPlayback: (item: JellyfinItem, resumeSeconds: Double, hotURL: URL?)?
     @State private var selectedSeerrItem: TVMediaItem?
     @State private var selectedLibraryItem: JellyfinItem?
+    @State private var isSigningIn = false
 
     var body: some View {
         ZStack {
             tvObsidianBackground.ignoresSafeArea()
-            if seerr.isConnected || jellyfin.isConnected {
+            if (seerr.isConnected || jellyfin.isConnected) && !isSigningIn {
                 mainTabs
             } else {
-                TVSignInView()
+                TVSignInView(isSigningIn: $isSigningIn)
             }
         }
         .preferredColorScheme(.dark)
@@ -182,14 +183,15 @@ struct TVRootView: View {
 private struct TVSignInView: View {
     @Environment(TVSeerrService.self) private var seerr
     @Environment(JellyfinService.self) private var jellyfin
+    @Environment(NetworkRouteManager.self) private var routeManager
     @Environment(\.dismiss) private var dismiss
+    @Binding var isSigningIn: Bool
 
     @State private var seerrURL = "http://192.168.0.64:5055"
     @State private var jellyfinURL = "http://192.168.0.64:8096"
     @State private var username = "kuna"
     @State private var password = ""
     @State private var showServerOptions = false
-    @State private var isConnecting = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -225,7 +227,7 @@ private struct TVSignInView: View {
                 Button {
                     Task { await signIn() }
                 } label: {
-                    if isConnecting {
+                    if isSigningIn {
                         ProgressView()
                     } else {
                         Text("Sign In")
@@ -233,7 +235,7 @@ private struct TVSignInView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isConnecting || username.isEmpty || password.isEmpty)
+                .disabled(isSigningIn || username.isEmpty || password.isEmpty)
 
                 Button(showServerOptions ? "Hide Server Options" : "Server Options") {
                     showServerOptions.toggle()
@@ -248,16 +250,29 @@ private struct TVSignInView: View {
     }
 
     private func signIn() async {
-        isConnecting = true
+        guard !isSigningIn else { return }
+        isSigningIn = true
         errorMessage = nil
-        defer { isConnecting = false }
+        defer { isSigningIn = false }
 
+        let hadJellyfinSession = jellyfin.isConnected
+        let trimmedSeerr = seerrURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedJellyfin = jellyfinURL.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            try await seerr.signInWithJellyfin(seerrURL: seerrURL, username: username, password: password)
-            try await jellyfin.signIn(url: jellyfinURL, username: username, password: password)
+            try await jellyfin.signIn(url: trimmedJellyfin, username: username, password: password)
+            try await seerr.signInWithJellyfin(seerrURL: trimmedSeerr, username: username, password: password)
+            if trimmedSeerr != "http://192.168.0.64:5055" || trimmedJellyfin != "http://192.168.0.64:8096" {
+                routeManager.autoSwitchEnabled = false
+                routeManager.localSeerrURL = trimmedSeerr
+                routeManager.localJellyfinURL = trimmedJellyfin
+                _ = await routeManager.resolveBestRoute()
+            }
             password = ""
             dismiss()
         } catch {
+            if !hadJellyfinSession && jellyfin.isConnected {
+                jellyfin.signOut()
+            }
             errorMessage = "Sign-in failed: \(error.localizedDescription)"
         }
     }
@@ -268,6 +283,7 @@ private struct TVSignInView: View {
 private struct TVDiscoverTab: View {
     @Environment(TVSeerrService.self) private var seerr
     @State private var showSignIn = false
+    @State private var isSigningIn = false
     let onSelect: (TVMediaItem) -> Void
     let onHandoffTakeover: () -> Void
 
@@ -328,7 +344,7 @@ private struct TVDiscoverTab: View {
             .scrollClipDisabled()
             .background(tvObsidianBackground.ignoresSafeArea())
         .sheet(isPresented: $showSignIn) {
-            TVSignInView()
+            TVSignInView(isSigningIn: $isSigningIn)
         }
         .task {
             if seerr.trending.isEmpty {

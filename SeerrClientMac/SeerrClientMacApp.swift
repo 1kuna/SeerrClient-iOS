@@ -1082,6 +1082,7 @@ private struct MacSettingsTab: View {
                             Image(systemName: showAdvanced ? "chevron.up" : "chevron.down")
                                 .foregroundStyle(.secondary)
                         }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
