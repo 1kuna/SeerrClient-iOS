@@ -159,6 +159,8 @@ public final class JellyfinService {
         defer { isAuthenticating = false }
 
         serverURL = url
+        // Honor the explicit URL entered at sign-in instead of a stale auto-route override
+        activeBaseURLOverride = nil
         guard let endpoint = URL(string: "\(normalizedBaseURL)/Users/AuthenticateByName") else {
             throw JellyfinError.invalidURL
         }

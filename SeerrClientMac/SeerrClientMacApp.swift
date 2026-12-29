@@ -7,6 +7,7 @@
 
 import AVFoundation
 import AVKit
+import AppKit
 import GroupActivities
 import SwiftUI
 
@@ -96,8 +97,10 @@ private struct MacRootView: View {
     @State private var selectedSeerrItem: TVMediaItem?
     @State private var selectedLibraryItem: JellyfinItem?
     @State private var activePlayback: MacPlaybackTarget?
+    @State private var isSigningIn = false
     @State private var showPlayerTopBar = true
     @State private var playerHoverTask: Task<Void, Never>?
+    @State private var mouseMonitor: Any?
 
     private var activeDownloadCount: Int {
         max(PlayNowService.shared.items.count, seerr.activeDownloads.count)
@@ -107,7 +110,7 @@ private struct MacRootView: View {
         ZStack {
             macObsidian.ignoresSafeArea()
 
-            if seerr.isConnected || jellyfin.isConnected {
+            if (seerr.isConnected || jellyfin.isConnected) && !isSigningIn {
                 NavigationSplitView {
                     sidebar
                 } detail: {
@@ -118,7 +121,7 @@ private struct MacRootView: View {
                 }
                 .navigationSplitViewStyle(.balanced)
             } else {
-                MacSignInView()
+                MacSignInView(isSigningIn: $isSigningIn)
             }
 
             // Full-window Apple TV+ Seerr Detail View
@@ -167,44 +170,47 @@ private struct MacRootView: View {
                         onClose: { activePlayback = nil }
                     )
 
-                    if showPlayerTopBar {
-                        HStack(spacing: 12) {
-                            Button {
-                                activePlayback = nil
-                            } label: {
-                                Label("Back", systemImage: "chevron.left")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(.ultraThinMaterial, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .keyboardShortcut(.escape, modifiers: [])
-
-                            Text(target.item.cleanDisplayName)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.9))
-                                .shadow(color: .black.opacity(0.8), radius: 4, y: 1)
+                    HStack(spacing: 12) {
+                        Button {
+                            activePlayback = nil
+                        } label: {
+                            Label("Back", systemImage: "chevron.left")
+                                .font(.system(size: 13, weight: .semibold))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(.ultraThinMaterial, in: Capsule())
                         }
-                        .padding(.top, 38)
-                        .padding(.leading, 22)
-                        .transition(.opacity)
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.escape, modifiers: [])
+
+                        Text(target.item.cleanDisplayName)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .shadow(color: .black.opacity(0.8), radius: 4, y: 1)
+                    }
+                    .padding(.top, 44)
+                    .padding(.leading, 22)
+                    .opacity(showPlayerTopBar ? 1 : 0)
+                    .allowsHitTesting(showPlayerTopBar)
+                    .animation(.easeInOut(duration: 0.25), value: showPlayerTopBar)
+                }
+                .onAppear {
+                    revealPlayerTopBar()
+                    if mouseMonitor == nil {
+                        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { event in
+                            Task { @MainActor in
+                                revealPlayerTopBar()
+                            }
+                            return event
+                        }
                     }
                 }
-                .onContinuousHover { phase in
-                    switch phase {
-                    case .active:
-                        withAnimation(.easeOut(duration: 0.18)) { showPlayerTopBar = true }
-                        playerHoverTask?.cancel()
-                        playerHoverTask = Task {
-                            try? await Task.sleep(for: .seconds(2.8))
-                            guard !Task.isCancelled else { return }
-                            await MainActor.run {
-                                withAnimation(.easeInOut(duration: 0.35)) { showPlayerTopBar = false }
-                            }
-                        }
-                    case .ended:
-                        break
+                .onDisappear {
+                    playerHoverTask?.cancel()
+                    playerHoverTask = nil
+                    if let monitor = mouseMonitor {
+                        NSEvent.removeMonitor(monitor)
+                        mouseMonitor = nil
                     }
                 }
                 .transition(.opacity)
@@ -310,6 +316,18 @@ private struct MacRootView: View {
         }
     }
 
+    private func revealPlayerTopBar() {
+        showPlayerTopBar = true
+        playerHoverTask?.cancel()
+        playerHoverTask = Task {
+            try? await Task.sleep(for: .seconds(3.0))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                showPlayerTopBar = false
+            }
+        }
+    }
+
     private func claimHandoff() async {
         let reuse = HandoffManager.shared.remoteSession?.streamURL != nil
         guard let claimed = await HandoffManager.shared.takeover(jellyfin: jellyfin, reuseStream: reuse) else { return }
@@ -335,6 +353,8 @@ private struct MacRootView: View {
 private struct MacSignInView: View {
     @Environment(TVSeerrService.self) private var seerr
     @Environment(JellyfinService.self) private var jellyfin
+    @Environment(NetworkRouteManager.self) private var routeManager
+    @Binding var isSigningIn: Bool
 
     @State private var seerrURL = "http://192.168.0.64:5055"
     @State private var jellyfinURL = "http://192.168.0.64:8096"
@@ -416,11 +436,22 @@ private struct MacSignInView: View {
 
     private func signIn() async {
         isConnecting = true
+        isSigningIn = true
         errorMessage = nil
-        defer { isConnecting = false }
+        defer {
+            isConnecting = false
+            isSigningIn = false
+        }
         do {
-            try await seerr.signInWithJellyfin(seerrURL: seerrURL, username: username, password: password)
-            try await jellyfin.signIn(url: jellyfinURL, username: username, password: password)
+            let trimmedSeerr = seerrURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedJellyfin = jellyfinURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedSeerr != "http://192.168.0.64:5055" || trimmedJellyfin != "http://192.168.0.64:8096" {
+                routeManager.autoSwitchEnabled = false
+                routeManager.localSeerrURL = trimmedSeerr
+                routeManager.localJellyfinURL = trimmedJellyfin
+            }
+            try await jellyfin.signIn(url: trimmedJellyfin, username: username, password: password)
+            try await seerr.signInWithJellyfin(seerrURL: trimmedSeerr, username: username, password: password)
             password = ""
         } catch {
             errorMessage = "Sign-in failed: \(error.localizedDescription)"
@@ -1142,33 +1173,6 @@ private struct MacSeerrDetailView: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            macObsidian.ignoresSafeArea()
-
-            AsyncImage(url: item.backdropURL ?? item.posterURL) { phase in
-                if case .success(let img) = phase {
-                    img.resizable().scaledToFill()
-                } else {
-                    Color(red: 0.05, green: 0.06, blue: 0.09)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .ignoresSafeArea()
-
-            LinearGradient(
-                colors: [.clear, macObsidian.opacity(0.45), macObsidian.opacity(0.96)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            LinearGradient(
-                colors: [macObsidian.opacity(0.92), macObsidian.opacity(0.4), .clear],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .ignoresSafeArea()
-
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 10) {
                     if let year = item.year { Text(year) }
@@ -1248,6 +1252,35 @@ private struct MacSeerrDetailView: View {
             .padding(.trailing, 56)
             .padding(.bottom, 56)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .background {
+            GeometryReader { geo in
+                ZStack {
+                    macObsidian
+                    AsyncImage(url: item.backdropURL ?? item.posterURL) { phase in
+                        if case .success(let img) = phase {
+                            img.resizable().scaledToFill()
+                        } else {
+                            Color(red: 0.05, green: 0.06, blue: 0.09)
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+
+                    LinearGradient(
+                        colors: [.clear, macObsidian.opacity(0.45), macObsidian.opacity(0.96)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    LinearGradient(
+                        colors: [macObsidian.opacity(0.92), macObsidian.opacity(0.4), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+            }
+            .ignoresSafeArea()
+        }
         .overlay(alignment: .topLeading) {
             Button(action: onClose) {
                 Label("Back", systemImage: "chevron.left")
@@ -1258,7 +1291,7 @@ private struct MacSeerrDetailView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.escape, modifiers: [])
-            .padding(.top, 38)
+            .padding(.top, 44)
             .padding(.leading, 24)
         }
     }
@@ -1289,37 +1322,7 @@ private struct MacLibraryDetailView: View {
     @State private var isDeleting = false
 
     var body: some View {
-        ZStack {
-            macObsidian.ignoresSafeArea()
-
-            let heroURL = item.hasBackdropImage
-                ? jellyfin.backdropImageURL(for: item.id, maxWidth: 1920, tag: item.backdropImageTags?.first)
-                : jellyfin.primaryImageURL(for: item.id, maxWidth: 1200, tag: item.primaryImageTag)
-            AsyncImage(url: heroURL) { phase in
-                if case .success(let img) = phase {
-                    img.resizable().scaledToFill()
-                } else {
-                    Color(red: 0.05, green: 0.06, blue: 0.09)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .ignoresSafeArea()
-
-            LinearGradient(
-                colors: [.clear, macObsidian.opacity(0.5), macObsidian.opacity(0.96)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            LinearGradient(
-                colors: [macObsidian.opacity(0.92), macObsidian.opacity(0.42), .clear],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .ignoresSafeArea()
-
+        ZStack(alignment: .topLeading) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 32) {
                     Spacer(minLength: item.isSeries && !episodes.isEmpty ? 200 : 320)
@@ -1423,8 +1426,41 @@ private struct MacLibraryDetailView: View {
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 56)
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            GeometryReader { geo in
+                let heroURL = item.hasBackdropImage
+                    ? jellyfin.backdropImageURL(for: item.id, maxWidth: 1920, tag: item.backdropImageTags?.first)
+                    : jellyfin.primaryImageURL(for: item.id, maxWidth: 1200, tag: item.primaryImageTag)
+                ZStack {
+                    macObsidian
+                    AsyncImage(url: heroURL) { phase in
+                        if case .success(let img) = phase {
+                            img.resizable().scaledToFill()
+                        } else {
+                            Color(red: 0.05, green: 0.06, blue: 0.09)
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+
+                    LinearGradient(
+                        colors: [.clear, macObsidian.opacity(0.5), macObsidian.opacity(0.96)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    LinearGradient(
+                        colors: [macObsidian.opacity(0.92), macObsidian.opacity(0.42), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+            }
+            .ignoresSafeArea()
         }
         .overlay(alignment: .topLeading) {
             Button(action: onClose) {
@@ -1436,7 +1472,7 @@ private struct MacLibraryDetailView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.escape, modifiers: [])
-            .padding(.top, 38)
+            .padding(.top, 44)
             .padding(.leading, 24)
         }
         .task {
