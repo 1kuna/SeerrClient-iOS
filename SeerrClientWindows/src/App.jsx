@@ -578,7 +578,7 @@ export default function App() {
       <div className="titlebar">
         <div className="titlebar-brand">
           <Film size={17} color="#60a5fa" />
-          <span>Kuna</span>
+          <span>Cinera</span>
         </div>
 
         {signedIn && (

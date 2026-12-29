@@ -34,7 +34,7 @@
 
     <!-- App Identity -->
     <key>CFBundleDisplayName</key>
-    <string>Seerr</string>
+    <string>Cinera</string>
 
     <key>CFBundleName</key>
     <string>SeerrClient</string>
