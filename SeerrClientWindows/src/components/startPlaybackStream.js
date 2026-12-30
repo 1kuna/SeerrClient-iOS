@@ -48,9 +48,13 @@ export default function startPlaybackStream({
       if (!video) return;
       video.volume = volume;
 
+      const liveResume = (forceTranscode && Number.isFinite(lastTimeRef.current) && lastTimeRef.current > 1)
+        ? lastTimeRef.current
+        : null;
       const explicitResume = typeof item.handoffResumeSeconds === 'number' && item.handoffResumeSeconds > 1 ? item.handoffResumeSeconds : null;
-      const resumeSeconds = explicitResume ?? ((item.UserData?.PlaybackPositionTicks || 0) / 10_000_000);
-      const hasResume = explicitResume != null || (resumeSeconds > 15 && (item.UserData?.PlayedPercentage || 0) < 96);
+      const resumeSeconds = liveResume ?? explicitResume ?? ((item.UserData?.PlaybackPositionTicks || 0) / 10_000_000);
+      const hasResume = liveResume != null || explicitResume != null || (resumeSeconds > 15 && (item.UserData?.PlayedPercentage || 0) < 96);
+      let initialSeekApplied = false;
 
       const triggerDirectFallback = () => {
         if (cancelled || directFallbackTriggered || forceTranscode || item.directHLSURL) return;
@@ -70,8 +74,11 @@ export default function startPlaybackStream({
           return;
         }
         setStatus('ready');
-        if (!resolved.isHLS && hasResume && Math.abs((video.currentTime || 0) - resumeSeconds) > 2) {
-          try { video.currentTime = resumeSeconds; } catch (_) {}
+        if (!resolved.isHLS && hasResume && !initialSeekApplied) {
+          initialSeekApplied = true;
+          if (Math.abs((video.currentTime || 0) - resumeSeconds) > 2) {
+            try { video.currentTime = resumeSeconds; } catch (_) {}
+          }
         }
         video.play().catch(() => {});
         bumpControls();
