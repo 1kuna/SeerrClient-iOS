@@ -24,7 +24,13 @@ struct ContentView: View {
 
     @State private var isInLaunchPhase = true
     @State private var selectedTab: AppTab = .discover
-    @State private var handoffPlayback: (item: JellyfinItem, resumeSeconds: Double, hotURL: URL?)?
+    @State private var handoffPlayback: (
+        item: JellyfinItem,
+        resumeSeconds: Double,
+        hotURL: URL?,
+        syncLeaderDeviceId: String?,
+        syncLeaderDeviceName: String?
+    )?
     @State private var activeUtilitySheet: UtilitySheet?
 
     private enum UtilitySheet: String, Identifiable {
@@ -129,62 +135,88 @@ struct ContentView: View {
                 .liquidGlassAdaptiveTabChrome()
 
             if let remote = HandoffManager.shared.remoteSession {
-                Button {
-                    Task {
-                        let reuse = remote.streamURL != nil
-                        if let claimed = await HandoffManager.shared.takeover(jellyfin: jellyfinService, reuseStream: reuse) {
-                            let item = JellyfinItem(
-                                id: claimed.itemId,
-                                name: claimed.title,
-                                type: "Movie",
-                                seriesName: claimed.seriesName,
-                                mediaSources: claimed.mediaSourceId.map {
-                                    [JellyfinMediaSource(id: $0, container: nil, size: nil, bitrate: nil, mediaStreams: nil)]
-                                }
-                            )
-                            handoffPlayback = (item, claimed.positionSeconds, claimed.hotStreamURL(for: jellyfinService))
-                        }
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(.green)
+                        .frame(width: 7, height: 7)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(remote.displayTitle)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text("\(remote.deviceName) · \(remote.formattedPosition)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                } label: {
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(.green)
-                            .frame(width: 7, height: 7)
 
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(remote.displayTitle)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text("\(remote.deviceName) · \(remote.formattedPosition)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                    Spacer(minLength: 4)
+
+                    Button {
+                        let item = JellyfinItem(
+                            id: remote.itemId,
+                            name: remote.title,
+                            type: "Movie",
+                            seriesName: remote.seriesName,
+                            mediaSources: remote.mediaSourceId.map {
+                                [JellyfinMediaSource(id: $0, container: nil, size: nil, bitrate: nil, mediaStreams: nil)]
+                            }
+                        )
+                        handoffPlayback = (item, remote.positionSeconds, nil, remote.deviceId, remote.deviceName)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.caption2.weight(.semibold))
+                            Text("Sync")
+                                .font(.caption.weight(.semibold))
                         }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(.white.opacity(0.14), in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .buttonStyle(.plain)
 
-                        Spacer(minLength: 6)
-
-                        HStack(spacing: 5) {
+                    Button {
+                        Task {
+                            let reuse = remote.streamURL != nil
+                            if let claimed = await HandoffManager.shared.takeover(jellyfin: jellyfinService, reuseStream: reuse) {
+                                let item = JellyfinItem(
+                                    id: claimed.itemId,
+                                    name: claimed.title,
+                                    type: "Movie",
+                                    seriesName: claimed.seriesName,
+                                    mediaSources: claimed.mediaSourceId.map {
+                                        [JellyfinMediaSource(id: $0, container: nil, size: nil, bitrate: nil, mediaStreams: nil)]
+                                    }
+                                )
+                                handoffPlayback = (item, claimed.positionSeconds, claimed.hotStreamURL(for: jellyfinService), nil, nil)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
                             Image(systemName: "play.fill")
                                 .font(.caption2)
                             Text("Switch")
                                 .font(.caption.weight(.semibold))
                         }
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 7)
                         .background(.blue, in: Capsule())
                         .fixedSize(horizontal: true, vertical: false)
                     }
-                    .padding(.leading, 14)
-                    .padding(.trailing, 8)
-                    .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.38), radius: 14, y: 6)
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 14)
+                .padding(.leading, 12)
+                .padding(.trailing, 8)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 1))
+                .shadow(color: .black.opacity(0.38), radius: 14, y: 6)
+                .padding(.horizontal, 12)
                 .padding(.bottom, 14)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -214,7 +246,9 @@ struct ContentView: View {
                     item: hp.item,
                     jellyfin: jellyfinService,
                     initialResumeSeconds: hp.resumeSeconds,
-                    overrideHotStreamURL: hp.hotURL
+                    overrideHotStreamURL: hp.hotURL,
+                    syncLeaderDeviceId: hp.syncLeaderDeviceId,
+                    syncLeaderDeviceName: hp.syncLeaderDeviceName
                 )
             }
         }

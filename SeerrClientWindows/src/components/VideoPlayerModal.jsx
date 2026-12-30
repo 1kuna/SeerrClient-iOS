@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Loader2, AlertTriangle } from 'lucide-react';
+import { Play, Loader2, AlertTriangle, RefreshCw } from 'lucide-react';
 import PlayerControls, { PlayerTitlebar } from './PlayerControls.jsx';
 import startPlaybackStream from './startPlaybackStream.js';
 import { findActiveCueText, parseVTT } from './vttParser.mjs';
@@ -15,10 +15,15 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
   const pendingSeekRef = useRef(null);
   const seekCommitTimerRef = useRef(null);
   const lastMousePosRef = useRef({ x: -1, y: -1 });
+  const handoffPausedRef = useRef(false);
+  const resumeHeartbeatRef = useRef(null);
 
   const [status, setStatus] = useState('loading'); // loading | ready | error
   const [buffering, setBuffering] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [handedOffTo, setHandedOffTo] = useState(null);
+  const [resumingFromHandoff, setResumingFromHandoff] = useState(false);
+  const [syncStatus, setSyncStatus] = useState({ ended: false, paused: false });
   const [paused, setPaused] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(() => (
@@ -49,6 +54,10 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
     upNextTriggeredRef.current = false;
     stoppedRef.current = false;
     lastTimeRef.current = 0;
+    handoffPausedRef.current = false;
+    setHandedOffTo(null);
+    setResumingFromHandoff(false);
+    setSyncStatus({ ended: false, paused: false });
     setActiveSubIndex(null);
     setSubCues([]);
     setSubStatus('');
@@ -146,6 +155,13 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
     let cancelled = false;
     const stopStream = startPlaybackStream({
       item, volume, videoRef, hlsRef, sessionRef, stoppedRef, lastTimeRef,
+      handoffPausedRef, resumeHeartbeatRef,
+      onHandedOff: (devName) => {
+        setHandedOffTo(devName || 'another device');
+        setPaused(true);
+        setControlsVisible(true);
+      },
+      onSyncStatus: (st) => setSyncStatus(st),
       bumpControls, reportStopped, onClose, setStatus, setBuffering, setErrorMsg, setSubtitleTracks,
     });
 
@@ -191,7 +207,7 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
       bumpControls();
       if (e.key === ' ') {
         e.preventDefault();
-        video.paused ? video.play() : video.pause();
+        togglePlay();
       } else if (e.key === 'ArrowRight') {
         skip(10);
       } else if (e.key === 'ArrowLeft') {
@@ -226,6 +242,15 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
 
   async function reportStopped(preserveEncoding = false) {
     if (stoppedRef.current) return;
+    if (item.syncLeaderDeviceId) {
+      stoppedRef.current = true;
+      return;
+    }
+    if (handoffPausedRef.current) {
+      // Another device owns Handoff now — never clear its Handoff session or overwrite its Jellyfin progress
+      stoppedRef.current = true;
+      return;
+    }
     const sess = sessionRef.current;
     if (item.directHLSURL) {
       stoppedRef.current = true;
@@ -302,7 +327,35 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
     onClose();
   }
 
+  async function resumeHereFromHandoff() {
+    if (resumingFromHandoff) return;
+    setResumingFromHandoff(true);
+    try {
+      const res = await window.kunaAPI.handoff.takeover({ reuseStream: false }).catch(() => null);
+      const sess = res?.session;
+      const v = videoRef.current;
+      if (v) {
+        if (sess && Number.isFinite(sess.positionSeconds) && sess.positionSeconds > 1) {
+          v.currentTime = sess.positionSeconds;
+          setCurrentTime(sess.positionSeconds);
+          lastTimeRef.current = sess.positionSeconds;
+        }
+        v.play().catch(() => {});
+      }
+      handoffPausedRef.current = false;
+      setHandedOffTo(null);
+      resumeHeartbeatRef.current?.();
+      bumpControls();
+    } finally {
+      setResumingFromHandoff(false);
+    }
+  }
+
   function togglePlay() {
+    if (handoffPausedRef.current) {
+      resumeHereFromHandoff();
+      return;
+    }
     const v = videoRef.current;
     if (!v) return;
     v.paused ? v.play().catch(() => {}) : v.pause();
@@ -478,6 +531,93 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
         handleClose={handleClose}
         titleText={titleText}
       />
+
+      {/* Subtle Sync Follower Pill */}
+      {item.syncLeaderDeviceId && (
+        <div
+          className="glass-card"
+          style={{
+            position: 'absolute',
+            top: 20,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 18,
+            padding: '6px 14px',
+            borderRadius: 999,
+            background: 'rgba(10, 14, 24, 0.85)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: 12.5,
+            fontWeight: 600,
+          }}
+        >
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: '50%',
+              background: syncStatus.ended ? '#f59e0b' : (syncStatus.paused ? '#facc15' : '#22c55e'),
+            }}
+          />
+          <span>
+            {syncStatus.ended
+              ? `${item.syncLeaderDeviceName || 'Other device'} stopped`
+              : (syncStatus.paused
+                  ? `Paused · ${item.syncLeaderDeviceName || 'Other device'}`
+                  : `Synced · ${item.syncLeaderDeviceName || 'Other device'}`)}
+          </span>
+        </div>
+      )}
+
+      {/* Paused In-Place Overlay After Phone / Device Switch */}
+      {handedOffTo && (
+        <div
+          className="glass-card"
+          style={{
+            position: 'absolute',
+            zIndex: 24,
+            padding: '24px 28px',
+            maxWidth: 400,
+            textAlign: 'center',
+            background: 'rgba(10, 14, 24, 0.92)',
+            borderColor: 'rgba(255, 255, 255, 0.18)',
+            boxShadow: '0 20px 50px rgba(0, 0, 0, 0.72)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 12,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#60a5fa' }}>
+            <span className="live-dot" /> Handed Off
+          </div>
+          <div style={{ fontSize: 18, fontWeight: 700, color: '#ffffff' }}>
+            Paused · Playing on {handedOffTo}
+          </div>
+          <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
+            Your PC is paused right where you left off. Resume here anytime to pick up from {handedOffTo}.
+          </div>
+          <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+            <button
+              className="btn-primary"
+              disabled={resumingFromHandoff}
+              onClick={resumeHereFromHandoff}
+              style={{ padding: '9px 18px', borderRadius: 999, display: 'flex', alignItems: 'center', gap: 6 }}
+            >
+              {resumingFromHandoff ? <RefreshCw size={14} className="spin" /> : <Play size={14} fill="white" />}
+              {resumingFromHandoff ? 'Syncing…' : 'Resume Here'}
+            </button>
+            <button
+              className="btn-secondary"
+              onClick={handleClose}
+              style={{ padding: '9px 16px', borderRadius: 999 }}
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Subtle Center Loading Spinner */}
       {(status === 'loading' || buffering) && status !== 'error' && (

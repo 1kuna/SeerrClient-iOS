@@ -85,6 +85,7 @@
 		96C066C75C2CBF615B50285E /* KeychainManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81677D5A77C4A46EED374C39 /* KeychainManager.swift */; };
 		979EA7945E2D6859688CE6FA /* VTTSubtitleParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8D8D8EF9D0916A15C3C549 /* VTTSubtitleParser.swift */; };
 		9984D7327D96E96DF674D6E2 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B80980E75F51890E352DE28 /* ProfileView.swift */; };
+		9A45A5AD081822717BF3741A /* HandoffSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8955FC62E115BC14F7F5F62 /* HandoffSyncTests.swift */; };
 		9C1ABC8EA6F97142A90A8646 /* StatusBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01BAF214E68CE207CB709358 /* StatusBadgeView.swift */; };
 		9C329381D87F1E62986EDC40 /* TVSeerrService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E94055A9A24E5E055F9BCB1 /* TVSeerrService.swift */; };
 		9C5D8F7E648EA84E464D8181 /* NetworkRouteManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1895A45D014EC8545801C3B /* NetworkRouteManager.swift */; };
@@ -248,6 +249,7 @@
 		D61F6815EFC57AC8DF4F8424 /* MockWatchlistFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockWatchlistFetcher.swift; sourceTree = "<group>"; };
 		D74273EE34B44ADDCFCA9326 /* AuthRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthRepository.swift; sourceTree = "<group>"; };
 		D817ADAEC73E667AF2AACDDB /* EpisodeListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeListView.swift; sourceTree = "<group>"; };
+		D8955FC62E115BC14F7F5F62 /* HandoffSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandoffSyncTests.swift; sourceTree = "<group>"; };
 		D971516AA26BE4B9BDB0636F /* DownloadModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadModels.swift; sourceTree = "<group>"; };
 		DAA97A0CB9761CB55A2AFEE5 /* CollectionDetailViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollectionDetailViewModel.swift; sourceTree = "<group>"; };
 		DBD50BD6F47ACF0448D3C988 /* DownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsView.swift; sourceTree = "<group>"; };
@@ -791,6 +793,7 @@
 				3382CBACDCC430B31FF6B8B5 /* Models */,
 				78FA1B1F81C77921CDA259C2 /* ViewModels */,
 				88A731EEAB1D70AA7683A49C /* AppStateNavigationTests.swift */,
+				D8955FC62E115BC14F7F5F62 /* HandoffSyncTests.swift */,
 			);
 			path = SeerrClientTests;
 			sourceTree = "<group>";
@@ -1082,6 +1085,7 @@
 				0C1B92BF51DFBB032B75A5AB /* CollectionDetailViewModelTests.swift in Sources */,
 				2D532E27BE8FF1399DA2A3BF /* DiscoverMediaItemTests.swift in Sources */,
 				A5F710DF3041140B595D226E /* DownloadModelsTests.swift in Sources */,
+				9A45A5AD081822717BF3741A /* HandoffSyncTests.swift in Sources */,
 				CB120E6ED78959A5ED5B664E /* JellyfinAndTelemetryTests.swift in Sources */,
 				D3256FA302A9602E4D460955 /* MockRequestListFetcher.swift in Sources */,
 				A9A94BAEC92FCCFE259FEA6C /* MockWatchlistFetcher.swift in Sources */,

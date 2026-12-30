@@ -29,6 +29,8 @@ struct JellyfinPlayerSheet: View {
     var playNowHash: String? = nil
     var playNowTmdbId: Int? = nil
     var isGuestPlayback: Bool = false
+    var syncLeaderDeviceId: String? = nil
+    var syncLeaderDeviceName: String? = nil
     var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -52,6 +54,10 @@ struct JellyfinPlayerSheet: View {
     @State private var parsedVTTCues: [VTTCue] = []
     @State private var activeCaptionText: String = ""
     @State private var captionTask: Task<Void, Never>?
+    @State private var isSyncFollowing: Bool = false
+    @State private var syncLeaderPaused: Bool = false
+    @State private var syncLeaderEnded: Bool = false
+    @State private var lastSyncSeekAt: Date = .distantPast
 
     var body: some View {
         ZStack {
@@ -83,6 +89,59 @@ struct JellyfinPlayerSheet: View {
                             .padding(.bottom, captionBottomPadding)
                     }
                     .allowsHitTesting(false)
+                }
+
+                if isSyncFollowing {
+                    VStack {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(syncLeaderEnded ? .orange : (syncLeaderPaused ? .yellow : .green))
+                                .frame(width: 7, height: 7)
+                            Text(
+                                syncLeaderEnded
+                                    ? "\(syncLeaderDeviceName ?? "PC") stopped"
+                                    : (syncLeaderPaused
+                                        ? "Paused · \(syncLeaderDeviceName ?? "PC")"
+                                        : "Synced · \(syncLeaderDeviceName ?? "PC")")
+                            )
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+
+                            if !syncLeaderEnded {
+                                Button {
+                                    Task { await forceResyncWithLeader() }
+                                } label: {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .padding(6)
+                                        .background(.white.opacity(0.14), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Resync")
+
+                                Button {
+                                    Task { await promoteSyncToTakeover() }
+                                } label: {
+                                    Text("Take Over")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(.blue, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.leading, 12)
+                        .padding(.trailing, 8)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 1))
+                        .padding(.top, 54)
+                        Spacer()
+                    }
                 }
 
                 if let nextEp = nextEpisode, let countdown = upNextCountdown, !upNextDismissed {
@@ -238,12 +297,18 @@ struct JellyfinPlayerSheet: View {
             let authHeader: String?
             let resolvedSessionId: String
             var prewarmedAsset: AVURLAsset? = nil
+            let startingInSyncMode = !isNextTransition && syncLeaderDeviceId != nil
+            if startingInSyncMode {
+                isSyncFollowing = true
+                syncLeaderEnded = false
+                syncLeaderPaused = false
+            }
 
             if let directHLS = overrideDirectHLSURL {
                 streamURL = directHLS
                 authHeader = nil
                 resolvedSessionId = UUID().uuidString
-            } else if let hotURL = overrideHotStreamURL {
+            } else if !startingInSyncMode, let hotURL = overrideHotStreamURL {
                 // Fast-path Handoff: reuse pre-warmed Direct Play asset if available, else hot stream URL
                 if let warm = jellyfin.consumePrewarmedPlayback(itemId: item.id), warm.isDirectPlay {
                     streamURL = warm.url
@@ -288,6 +353,7 @@ struct JellyfinPlayerSheet: View {
                 asset = AVURLAsset(url: streamURL)
             }
             let playerItem = AVPlayerItem(asset: asset)
+            playerItem.audioTimePitchAlgorithm = .timeDomain
             // Start with tiny 3s buffer for sub-500ms first frame, then expand to 60s burst-and-sleep once playing!
             playerItem.preferredForwardBufferDuration = 3
 #if os(iOS)
@@ -396,6 +462,11 @@ struct JellyfinPlayerSheet: View {
 
             guard !isGuestPlayback, jellyfin.isConnected else { return }
 
+            if isSyncFollowing {
+                startSyncFollowerLoop(itemId: item.id)
+                return
+            }
+
             // Resolve Next Episode + Credits chapter marker for Netflix-style Up Next auto-play
             if item.type == "Episode", let sid = item.seriesId {
                 upNextTask?.cancel()
@@ -449,55 +520,7 @@ struct JellyfinPlayerSheet: View {
                 playSessionId: sessionId
             )
 
-            // 3s Handoff heartbeat so switching to another device pauses this device within ~1-3s,
-            // while coalescing Jellyfin progress sync to every 3rd beat (~9s) to keep radio overhead low.
-            let handoffStreamURL = activeStreamURLString
-            syncTask = Task { @MainActor in
-                var beatCount = 0
-                while !Task.isCancelled {
-                    guard let currentPlayer = self.player else { break }
-                    let secs = currentPlayer.currentTime().seconds
-                    if secs.isFinite, secs > 0 {
-                        lastValidPositionSeconds = secs
-                    }
-                    let pos = (secs.isFinite && secs > 0) ? secs : (lastValidPositionSeconds > 0 ? lastValidPositionSeconds : (startSeconds ?? 0))
-                    let dur = currentPlayer.currentItem?.duration.seconds
-                    let isPlaying = currentPlayer.timeControlStatus == .playing
-
-                    async let handoffReq = HandoffManager.shared.sendHeartbeat(
-                        jellyfin: jellyfin,
-                        itemId: itemId,
-                        mediaSourceId: sourceId,
-                        title: item.name,
-                        seriesName: item.seriesName,
-                        positionSeconds: pos,
-                        durationSeconds: (dur?.isFinite == true) ? dur : nil,
-                        isPlaying: isPlaying,
-                        streamURL: handoffStreamURL,
-                        streamCodec: "hevc",
-                        force: beatCount == 0
-                    )
-                    if beatCount > 0, beatCount % 3 == 0, pos > 0 {
-                        await jellyfin.reportPlaybackProgress(
-                            itemId: itemId,
-                            mediaSourceId: sourceId,
-                            playSessionId: sessionId,
-                            positionSeconds: pos,
-                            isPaused: !isPlaying
-                        )
-                    }
-                    let res = await handoffReq
-                    beatCount += 1
-                    if res.shouldPause {
-                        handedOffPreserveEncoding = res.preserveEncoding
-                        currentPlayer.pause()
-                        currentPlayer.replaceCurrentItem(with: nil)
-                        dismiss()
-                        break
-                    }
-                    try? await Task.sleep(for: .seconds(3))
-                }
-            }
+            startOwnedHandoffLoop(item: item, itemId: itemId, sourceId: sourceId, sessionId: sessionId, startSeconds: startSeconds)
         } catch {
             errorMessage = error.localizedDescription
             PlayNowService.shared.logTelemetry(
@@ -557,8 +580,175 @@ struct JellyfinPlayerSheet: View {
         }
     }
 
+    private func startOwnedHandoffLoop(
+        item: JellyfinItem,
+        itemId: String,
+        sourceId: String,
+        sessionId: String,
+        startSeconds: Double?
+    ) {
+        syncTask?.cancel()
+        let handoffStreamURL = activeStreamURLString
+        syncTask = Task { @MainActor in
+            var beatCount = 0
+            while !Task.isCancelled {
+                guard let currentPlayer = self.player else { break }
+                let secs = currentPlayer.currentTime().seconds
+                if secs.isFinite, secs > 0 {
+                    lastValidPositionSeconds = secs
+                }
+                let pos = (secs.isFinite && secs > 0) ? secs : (lastValidPositionSeconds > 0 ? lastValidPositionSeconds : (startSeconds ?? 0))
+                let dur = currentPlayer.currentItem?.duration.seconds
+                let isPlaying = currentPlayer.timeControlStatus == .playing
+
+                async let handoffReq = HandoffManager.shared.sendHeartbeat(
+                    jellyfin: jellyfin,
+                    itemId: itemId,
+                    mediaSourceId: sourceId,
+                    title: item.name,
+                    seriesName: item.seriesName,
+                    positionSeconds: pos,
+                    durationSeconds: (dur?.isFinite == true) ? dur : nil,
+                    isPlaying: isPlaying,
+                    streamURL: handoffStreamURL,
+                    streamCodec: "hevc",
+                    force: beatCount == 0
+                )
+                if beatCount > 0, beatCount % 5 == 0, pos > 0 {
+                    await jellyfin.reportPlaybackProgress(
+                        itemId: itemId,
+                        mediaSourceId: sourceId,
+                        playSessionId: sessionId,
+                        positionSeconds: pos,
+                        isPaused: !isPlaying
+                    )
+                }
+                let res = await handoffReq
+                beatCount += 1
+                if res.shouldPause {
+                    handedOffPreserveEncoding = res.preserveEncoding
+                    currentPlayer.pause()
+                    currentPlayer.replaceCurrentItem(with: nil)
+                    if let onClose { onClose() } else { dismiss() }
+                    break
+                }
+                try? await Task.sleep(for: .seconds(1.5))
+            }
+        }
+    }
+
+    private func startSyncFollowerLoop(itemId: String) {
+        syncTask?.cancel()
+        syncTask = Task { @MainActor in
+            while !Task.isCancelled, isSyncFollowing {
+                guard let currentPlayer = self.player else { break }
+                if let fetched = await HandoffManager.shared.fetchActiveSession(jellyfin: jellyfin) {
+                    guard let leader = fetched.session, leader.itemId == itemId else {
+                        syncLeaderEnded = true
+                        currentPlayer.rate = 0
+                        currentPlayer.pause()
+                        try? await Task.sleep(for: .seconds(2.0))
+                        continue
+                    }
+                    syncLeaderEnded = false
+                    syncLeaderPaused = !leader.isPlaying
+
+                    let targetPos = leader.isPlaying
+                        ? leader.positionSeconds + (fetched.rttSeconds / 2.0)
+                        : leader.positionSeconds
+                    let localPos = currentPlayer.currentTime().seconds
+                    let localPlaying = currentPlayer.timeControlStatus == .playing
+                    if localPos.isFinite {
+                        let correction = HandoffManager.computeSyncCorrection(
+                            leaderPosition: targetPos,
+                            leaderIsPlaying: leader.isPlaying,
+                            localPosition: localPos,
+                            localIsPlaying: localPlaying
+                        )
+                        applySyncCorrection(correction, to: currentPlayer)
+                    }
+                }
+                try? await Task.sleep(for: .seconds(1.0))
+            }
+        }
+    }
+
+    private func applySyncCorrection(_ correction: SyncCorrection, to avPlayer: AVPlayer) {
+        let now = Date()
+        switch correction {
+        case .pause(let seekTo):
+            if avPlayer.timeControlStatus != .paused {
+                avPlayer.pause()
+            }
+            if let seekTo, now.timeIntervalSince(lastSyncSeekAt) > 1.2 {
+                lastSyncSeekAt = now
+                let t = CMTime(seconds: seekTo, preferredTimescale: 600)
+                avPlayer.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+        case .play(let seekTo, let rate):
+            if let seekTo, now.timeIntervalSince(lastSyncSeekAt) > 2.2 {
+                lastSyncSeekAt = now
+                let t = CMTime(seconds: seekTo, preferredTimescale: 600)
+                avPlayer.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                    Task { @MainActor in
+                        if self.isSyncFollowing, !self.syncLeaderPaused {
+                            avPlayer.playImmediately(atRate: 1.0)
+                        }
+                    }
+                }
+            } else if avPlayer.timeControlStatus == .paused {
+                avPlayer.playImmediately(atRate: rate)
+            } else if abs(avPlayer.rate - rate) > 0.01 {
+                avPlayer.rate = rate
+            }
+        }
+    }
+
+    private func forceResyncWithLeader() async {
+        guard let currentPlayer = player,
+              let fetched = await HandoffManager.shared.fetchActiveSession(jellyfin: jellyfin),
+              let leader = fetched.session else { return }
+        let targetPos = leader.isPlaying ? leader.positionSeconds + (fetched.rttSeconds / 2.0) : leader.positionSeconds
+        lastSyncSeekAt = Date()
+        let t = CMTime(seconds: max(0, targetPos), preferredTimescale: 600)
+        await currentPlayer.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
+        if leader.isPlaying {
+            currentPlayer.playImmediately(atRate: 1.0)
+        } else {
+            currentPlayer.pause()
+        }
+    }
+
+    private func promoteSyncToTakeover() async {
+        guard isSyncFollowing else { return }
+        let claimed = await HandoffManager.shared.takeover(jellyfin: jellyfin, reuseStream: false)
+        isSyncFollowing = false
+        syncLeaderPaused = false
+        syncLeaderEnded = false
+        if let currentPlayer = player {
+            currentPlayer.rate = 1.0
+            if currentPlayer.timeControlStatus != .playing {
+                currentPlayer.playImmediately(atRate: 1.0)
+            }
+        }
+        let targetItem = currentPlayingItem
+        let pos = claimed?.positionSeconds ?? player?.currentTime().seconds
+        await jellyfin.reportPlaybackStart(
+            itemId: targetItem.id,
+            mediaSourceId: targetItem.primaryMediaSourceId,
+            playSessionId: playSessionId
+        )
+        startOwnedHandoffLoop(
+            item: targetItem,
+            itemId: targetItem.id,
+            sourceId: targetItem.primaryMediaSourceId,
+            sessionId: playSessionId,
+            startSeconds: pos
+        )
+    }
+
     private func flushProgressInBackground(isPaused: Bool) {
-        guard !didStop, jellyfin.isConnected else { return }
+        guard !didStop, !isSyncFollowing, jellyfin.isConnected else { return }
         let liveSecs = player?.currentTime().seconds ?? 0
         let pos = (liveSecs.isFinite && liveSecs > 0) ? liveSecs : lastValidPositionSeconds
         guard pos > 0 else { return }
@@ -661,7 +851,7 @@ struct JellyfinPlayerSheet: View {
             return
         }
 
-        guard !isGuestPlayback, jellyfin.isConnected else { return }
+        guard !isGuestPlayback, !isSyncFollowing, jellyfin.isConnected else { return }
         let sessionId = playSessionId
         let itemId = currentPlayingItem.id
         let sourceId = currentPlayingItem.primaryMediaSourceId

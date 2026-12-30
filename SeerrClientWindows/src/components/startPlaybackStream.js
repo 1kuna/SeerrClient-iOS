@@ -1,8 +1,10 @@
 import Hls from 'hls.js';
 import { buildSubtitleTracks } from './vttParser.mjs';
+import { computeSyncCorrection } from './syncHelpers.mjs';
 
 export default function startPlaybackStream({
   item, volume, videoRef, hlsRef, sessionRef, stoppedRef, lastTimeRef,
+  handoffPausedRef, resumeHeartbeatRef, onHandedOff, onSyncStatus,
   bumpControls, reportStopped, onClose, setStatus, setBuffering, setErrorMsg, setSubtitleTracks,
 }) {
   let cancelled = false;
@@ -10,20 +12,24 @@ export default function startPlaybackStream({
   let handoffTimer = null;
   let directFallbackTimer = null;
   let audioCheckTimer = null;
+  let directRetryUsed = false;
   let directFallbackTriggered = false;
   let cleanupDirectListeners = null;
+  let cleanupHeartbeatEvents = null;
+  const isSyncFollower = !!item.syncLeaderDeviceId;
 
   async function boot(forceTranscode = false) {
     if (directFallbackTimer) { clearTimeout(directFallbackTimer); directFallbackTimer = null; }
     if (audioCheckTimer) { clearTimeout(audioCheckTimer); audioCheckTimer = null; }
     if (cleanupDirectListeners) { cleanupDirectListeners(); cleanupDirectListeners = null; }
+    if (cleanupHeartbeatEvents) { cleanupHeartbeatEvents(); cleanupHeartbeatEvents = null; }
     if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
     if (handoffTimer) { clearInterval(handoffTimer); handoffTimer = null; }
     try {
       let resolved;
       if (item.directHLSURL) {
         resolved = { streamURL: item.directHLSURL, isHLS: true, playSessionId: null, mediaSourceId: null };
-      } else if (item.prewarmedPlayback && !forceTranscode) {
+      } else if (item.prewarmedPlayback && !forceTranscode && !isSyncFollower) {
         resolved = item.prewarmedPlayback;
       } else {
         const mediaSourceId = item.MediaSources?.[0]?.Id || item.Id;
@@ -48,7 +54,7 @@ export default function startPlaybackStream({
       if (!video) return;
       video.volume = volume;
 
-      const liveResume = (forceTranscode && Number.isFinite(lastTimeRef.current) && lastTimeRef.current > 1)
+      const liveResume = ((forceTranscode || directRetryUsed) && Number.isFinite(lastTimeRef.current) && lastTimeRef.current > 1)
         ? lastTimeRef.current
         : null;
       const explicitResume = typeof item.handoffResumeSeconds === 'number' && item.handoffResumeSeconds > 1 ? item.handoffResumeSeconds : null;
@@ -58,10 +64,18 @@ export default function startPlaybackStream({
 
       const triggerDirectFallback = () => {
         if (cancelled || directFallbackTriggered || forceTranscode || item.directHLSURL) return;
-        directFallbackTriggered = true;
         if (cleanupDirectListeners) { cleanupDirectListeners(); cleanupDirectListeners = null; }
         if (directFallbackTimer) { clearTimeout(directFallbackTimer); directFallbackTimer = null; }
         if (audioCheckTimer) { clearTimeout(audioCheckTimer); audioCheckTimer = null; }
+        // If Direct Play already decoded fine mid-movie, retry Direct Play once before downgrading to HLS
+        if (!directRetryUsed && Number.isFinite(lastTimeRef.current) && lastTimeRef.current > 15) {
+          directRetryUsed = true;
+          video.removeAttribute('src');
+          video.load();
+          boot(false);
+          return;
+        }
+        directFallbackTriggered = true;
         video.removeAttribute('src');
         video.load();
         boot(true);
@@ -174,6 +188,57 @@ export default function startPlaybackStream({
         return;
       }
 
+      if (isSyncFollower) {
+        let lastSyncSeekAt = 0;
+        const pollSync = async () => {
+          if (cancelled || stoppedRef.current) return;
+          const v = videoRef.current;
+          if (!v) return;
+          const t0 = Date.now();
+          const res = await window.kunaAPI.handoff.current().catch(() => null);
+          if (cancelled) return;
+          const rttSec = Math.max(0, (Date.now() - t0) / 1000);
+          const leader = res?.active;
+          if (!leader || leader.itemId !== item.Id) {
+            onSyncStatus?.({ ended: true, paused: true });
+            if (!v.paused) v.pause();
+            return;
+          }
+          onSyncStatus?.({ ended: false, paused: !leader.isPlaying });
+          const targetPos = leader.isPlaying ? (leader.positionSeconds || 0) + rttSec / 2 : (leader.positionSeconds || 0);
+          const localPos = v.currentTime || 0;
+          const corr = computeSyncCorrection({
+            leaderPosition: targetPos,
+            leaderIsPlaying: !!leader.isPlaying,
+            localPosition: localPos,
+            localIsPlaying: !v.paused,
+          });
+          const now = Date.now();
+          if (corr.action === 'pause') {
+            if (!v.paused) v.pause();
+            v.playbackRate = 1.0;
+            if (corr.seekTo != null && now - lastSyncSeekAt > 1200) {
+              lastSyncSeekAt = now;
+              v.currentTime = corr.seekTo;
+            }
+          } else {
+            if (corr.seekTo != null && now - lastSyncSeekAt > 2200) {
+              lastSyncSeekAt = now;
+              v.currentTime = corr.seekTo;
+              v.playbackRate = 1.0;
+              if (v.paused) v.play().catch(() => {});
+            } else {
+              if (v.paused) v.play().catch(() => {});
+              if (Math.abs((v.playbackRate || 1) - corr.rate) > 0.01) {
+                v.playbackRate = corr.rate;
+              }
+            }
+          }
+        };
+        handoffTimer = setInterval(pollSync, 1000);
+        return;
+      }
+
       window.kunaAPI.jellyfin({
         method: 'POST',
         path: '/Sessions/Playing',
@@ -187,7 +252,7 @@ export default function startPlaybackStream({
       }).catch(() => {});
 
       progressTimer = setInterval(() => {
-        if (!video || !Number.isFinite(video.currentTime) || video.currentTime <= 0) return;
+        if (!video || handoffPausedRef?.current || !Number.isFinite(video.currentTime) || video.currentTime <= 0) return;
         window.kunaAPI.jellyfin({
           method: 'POST',
           path: '/Sessions/Playing/Progress',
@@ -201,36 +266,79 @@ export default function startPlaybackStream({
         }).catch(() => {});
       }, 10000);
 
-      // Live 2s Handoff heartbeat + automatic pause when another device takes over
+      // Live 1s Handoff heartbeat (+ immediate push on play/pause/seeked) so phone Sync stays tight
+      // and phone Switch pauses the PC cleanly in place within <=1s.
       let firstBeat = true;
-      const sendBeat = async () => {
-        if (cancelled || stoppedRef.current) return;
-        const pos = (video && Number.isFinite(video.currentTime) && video.currentTime > 0)
-          ? video.currentTime
-          : (lastTimeRef.current || resumeSeconds || 0);
-        const dur = video && Number.isFinite(video.duration) ? video.duration : 0;
-        const res = await window.kunaAPI.handoff.heartbeat({
-          itemId: item.Id,
-          mediaSourceId: resolved.mediaSourceId,
-          title: item.Name || 'Playing',
-          seriesName: item.SeriesName || null,
-          positionSeconds: pos,
-          durationSeconds: dur,
-          isPlaying: video ? !video.paused : true,
-          streamURL: resolved.streamURL,
-          streamCodec: 'h264',
-          force: firstBeat,
-        }).catch(() => ({ shouldPause: false }));
-        firstBeat = false;
-        if (res?.shouldPause && !cancelled) {
-          if (video) video.pause();
-          await reportStopped(!!res.preserveEncoding);
-          if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-          onClose();
+      let beatInFlight = false;
+      const sendBeat = async (forceFlag = false) => {
+        if (cancelled || stoppedRef.current || handoffPausedRef?.current || beatInFlight) return;
+        beatInFlight = true;
+        try {
+          const pos = (video && Number.isFinite(video.currentTime) && video.currentTime > 0)
+            ? video.currentTime
+            : (lastTimeRef.current || resumeSeconds || 0);
+          const dur = video && Number.isFinite(video.duration) ? video.duration : 0;
+          const res = await window.kunaAPI.handoff.heartbeat({
+            itemId: item.Id,
+            mediaSourceId: resolved.mediaSourceId,
+            title: item.Name || 'Playing',
+            seriesName: item.SeriesName || null,
+            positionSeconds: pos,
+            durationSeconds: dur,
+            isPlaying: video ? !video.paused : true,
+            streamURL: resolved.streamURL,
+            streamCodec: 'h264',
+            force: forceFlag || firstBeat,
+          }).catch(() => ({ shouldPause: false }));
+          firstBeat = false;
+          if (res?.shouldPause && !cancelled) {
+            if (handoffPausedRef) handoffPausedRef.current = true;
+            if (video) video.pause();
+            if (handoffTimer) { clearInterval(handoffTimer); handoffTimer = null; }
+            window.kunaAPI.jellyfin({
+              method: 'POST',
+              path: '/Sessions/Playing/Progress',
+              body: {
+                ItemId: item.Id,
+                MediaSourceId: resolved.mediaSourceId,
+                PlaySessionId: resolved.playSessionId,
+                PositionTicks: Math.floor(pos * 10_000_000),
+                IsPaused: true,
+              },
+            }).catch(() => {});
+            onHandedOff?.(res.handedOffTo || 'another device');
+          }
+        } finally {
+          beatInFlight = false;
         }
       };
-      sendBeat();
-      handoffTimer = setInterval(sendBeat, 2000);
+
+      const startHeartbeatLoop = (forceNow = false) => {
+        if (handoffTimer) clearInterval(handoffTimer);
+        sendBeat(forceNow);
+        handoffTimer = setInterval(() => sendBeat(false), 1000);
+      };
+
+      if (resumeHeartbeatRef) {
+        resumeHeartbeatRef.current = () => {
+          if (handoffPausedRef) handoffPausedRef.current = false;
+          startHeartbeatLoop(true);
+        };
+      }
+
+      const onImmediateState = () => {
+        if (!handoffPausedRef?.current) sendBeat(false);
+      };
+      video.addEventListener('play', onImmediateState);
+      video.addEventListener('pause', onImmediateState);
+      video.addEventListener('seeked', onImmediateState);
+      cleanupHeartbeatEvents = () => {
+        video.removeEventListener('play', onImmediateState);
+        video.removeEventListener('pause', onImmediateState);
+        video.removeEventListener('seeked', onImmediateState);
+      };
+
+      startHeartbeatLoop(true);
     } catch (err) {
       if (!cancelled) {
         setErrorMsg(err.message || 'Unable to start playback');
@@ -249,5 +357,7 @@ export default function startPlaybackStream({
     if (directFallbackTimer) clearTimeout(directFallbackTimer);
     if (audioCheckTimer) clearTimeout(audioCheckTimer);
     if (cleanupDirectListeners) cleanupDirectListeners();
+    if (cleanupHeartbeatEvents) cleanupHeartbeatEvents();
+    if (resumeHeartbeatRef) resumeHeartbeatRef.current = null;
   };
 }

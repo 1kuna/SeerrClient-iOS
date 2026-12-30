@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Film, PlaySquare, Search, ArrowDownCircle, Settings, Bookmark,
-  Minus, Square, X, Play, Tv, Trash2
+  Minus, Square, X, Play, Tv, Trash2, RefreshCw
 } from 'lucide-react';
 import VideoPlayerModal from './components/VideoPlayerModal.jsx';
 import RequestModal from './components/RequestModal.jsx';
@@ -640,6 +640,28 @@ export default function App() {
               </span>
             </div>
           </div>
+          <button
+            className="btn-secondary"
+            style={{ padding: '7px 13px', fontSize: 12.5, borderRadius: 999, display: 'flex', alignItems: 'center', gap: 5 }}
+            onClick={() => {
+              const sess = handoffRemote;
+              const libMatch = [...libraryRef.current.movies, ...libraryRef.current.shows].find((m) => m.Id === sess.itemId);
+              setHandoffRemote(null);
+              setHandoffWarmURL(null);
+              startPlayback({
+                ...(libMatch || {}),
+                Id: sess.itemId,
+                Name: sess.title,
+                SeriesName: sess.seriesName || undefined,
+                MediaSources: libMatch?.MediaSources || (sess.mediaSourceId ? [{ Id: sess.mediaSourceId }] : undefined),
+                handoffResumeSeconds: sess.positionSeconds,
+                syncLeaderDeviceId: sess.deviceId,
+                syncLeaderDeviceName: sess.deviceName,
+              });
+            }}
+          >
+            <RefreshCw size={12.5} /> Sync
+          </button>
           <button
             className="btn-primary"
             style={{ padding: '7px 14px', fontSize: 12.5, borderRadius: 999 }}

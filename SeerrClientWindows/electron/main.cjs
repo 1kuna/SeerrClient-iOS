@@ -352,7 +352,7 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId, fo
           Protocol: 'hls',
           MaxAudioChannels: '6',
           MinSegments: 1,
-          BreakOnNonKeyFrames: true,
+          BreakOnNonKeyFrames: false,
           CopyTimestamps: true,
         },
       ],

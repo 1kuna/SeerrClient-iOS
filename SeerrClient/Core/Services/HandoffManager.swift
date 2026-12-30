@@ -4,6 +4,11 @@ import Observation
 import UIKit
 #endif
 
+public enum SyncCorrection: Equatable, Sendable {
+    case pause(seekTo: Double?)
+    case play(seekTo: Double?, rate: Float)
+}
+
 public struct HandoffSession: Codable, Sendable, Identifiable, Equatable {
     public var id: String { "\(deviceId)-\(itemId)" }
     public let itemId: String
@@ -103,6 +108,57 @@ public final class HandoffManager {
             myPlatform = "ios"
         }
         #endif
+    }
+
+    public static func computeSyncCorrection(
+        leaderPosition: Double,
+        leaderIsPlaying: Bool,
+        localPosition: Double,
+        localIsPlaying: Bool
+    ) -> SyncCorrection {
+        guard leaderPosition.isFinite, localPosition.isFinite else {
+            return leaderIsPlaying ? .play(seekTo: nil, rate: 1.0) : .pause(seekTo: nil)
+        }
+        if !leaderIsPlaying {
+            let needsSeek = abs(localPosition - leaderPosition) > 0.45
+            return .pause(seekTo: needsSeek ? max(0, leaderPosition) : nil)
+        }
+        let drift = leaderPosition - localPosition
+        if !localIsPlaying {
+            let needsSeek = abs(drift) > 0.5
+            return .play(seekTo: needsSeek ? max(0, leaderPosition) : nil, rate: 1.0)
+        }
+        if abs(drift) > 1.8 {
+            return .play(seekTo: max(0, leaderPosition), rate: 1.0)
+        }
+        if abs(drift) >= 0.30 {
+            return .play(seekTo: nil, rate: drift > 0 ? 1.05 : 0.95)
+        }
+        return .play(seekTo: nil, rate: 1.0)
+    }
+
+    public func fetchActiveSession(
+        jellyfin: JellyfinService? = nil,
+        routeManager: NetworkRouteManager? = nil
+    ) async -> (session: HandoffSession?, rttSeconds: Double)? {
+        guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { return nil }
+        let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
+        guard let url = URL(string: "\(base)/api/handoff/current?api_key=\(token)") else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 3
+        let start = Date()
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let rtt = max(0, Date().timeIntervalSince(start))
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            let decoded = try JSONDecoder().decode(HandoffCurrentResponse.self, from: data)
+            if let active = decoded.active, active.deviceId != myDeviceId, !active.itemId.isEmpty {
+                return (active, rtt)
+            }
+            return (nil, rtt)
+        } catch {
+            return nil
+        }
     }
 
     public func refresh(jellyfin: JellyfinService? = nil, routeManager: NetworkRouteManager? = nil) async {
