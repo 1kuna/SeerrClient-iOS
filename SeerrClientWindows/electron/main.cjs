@@ -419,6 +419,7 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId, fo
           isHLS: true,
           playSessionId: fbData.PlaySessionId || playSessionId,
           mediaSourceId: fbSrc.Id || mediaSourceId || itemId,
+          mediaStreams: fbSrc.MediaStreams || [],
           deviceId: state.deviceId,
         };
       }
@@ -436,7 +437,41 @@ ipcMain.handle('jellyfin:resolvePlayback', async (_, { itemId, mediaSourceId, fo
     streamURL = `${base}/videos/${itemId}/master.m3u8?MediaSourceId=${mediaSourceId || itemId}&DeviceId=${state.deviceId}&ApiKey=${state.jellyfinToken}&PlaySessionId=${playSessionId}&VideoCodec=h264&AudioCodec=aac&SegmentContainer=mp4&MinSegments=1&TranscodingMaxAudioChannels=6`;
   }
 
-  return { streamURL, isHLS, playSessionId, mediaSourceId: src?.Id || mediaSourceId || itemId, deviceId: state.deviceId };
+  return {
+    streamURL,
+    isHLS,
+    playSessionId,
+    mediaSourceId: src?.Id || mediaSourceId || itemId,
+    mediaStreams: src?.MediaStreams || [],
+    deviceId: state.deviceId,
+  };
+});
+
+// CORS-free text fetch (used for Jellyfin WebVTT subtitles over LAN and Tailscale Funnel)
+ipcMain.handle('jellyfin:fetchText', async (_, url) => {
+  if (!url || typeof url !== 'string') throw new Error('Invalid subtitle URL');
+  const parsed = new URL(url);
+  const allowedOrigins = [activeJellyfinBase(), normalizeURL(state.localJellyfinURL), normalizeURL(state.remoteJellyfinURL)]
+    .filter(Boolean)
+    .map((raw) => {
+      try { return new URL(raw).origin; } catch (_) { return ''; }
+    })
+    .filter(Boolean);
+  if (!allowedOrigins.includes(parsed.origin)) {
+    throw new Error('Subtitle URL origin does not match configured Jellyfin server');
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20000);
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: jellyfinAuthHeader(state.jellyfinToken) },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
 });
 
 // Lightweight 512 KB range prefetch to warm the MP4 moov atom into NAS RAM cache on hover

@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('kunaAPI', {
   },
   seerr: (opts) => ipcRenderer.invoke('seerr:request', opts),
   jellyfin: (opts) => ipcRenderer.invoke('jellyfin:request', opts),
+  fetchSubtitle: (url) => ipcRenderer.invoke('jellyfin:fetchText', url),
   resolvePlayback: (opts) => ipcRenderer.invoke('jellyfin:resolvePlayback', opts),
   prefetchHeader: (url) => ipcRenderer.invoke('jellyfin:prefetchHeader', url),
   deleteFromLibrary: (payload) => ipcRenderer.invoke('library:delete', payload),

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Play, Loader2, AlertTriangle } from 'lucide-react';
 import PlayerControls, { PlayerTitlebar } from './PlayerControls.jsx';
 import startPlaybackStream from './startPlaybackStream.js';
+import { findActiveCueText, parseVTT } from './vttParser.mjs';
 
 export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext = null, onClose }) {
   const containerRef = useRef(null);
@@ -34,19 +35,65 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
   const [controlsVisible, setControlsVisible] = useState(true);
   const [subtitleTracks, setSubtitleTracks] = useState([]);
   const [activeSubIndex, setActiveSubIndex] = useState(null);
+  const [subCues, setSubCues] = useState([]);
+  const [subStatus, setSubStatus] = useState(''); // '' | 'loading' | 'error'
   const scrubBarRef = useRef(null);
   const [upNextDismissed, setUpNextDismissed] = useState(false);
   const [upNextCountdown, setUpNextCountdown] = useState(null);
   const upNextTriggeredRef = useRef(false);
 
-  // Reset Up Next state when switching episodes
+  // Reset Up Next & subtitle state when switching episodes
   useEffect(() => {
     setUpNextDismissed(false);
     setUpNextCountdown(null);
     upNextTriggeredRef.current = false;
     stoppedRef.current = false;
     lastTimeRef.current = 0;
+    setActiveSubIndex(null);
+    setSubCues([]);
+    setSubStatus('');
   }, [item.Id]);
+
+  // Fetch and parse selected WebVTT track directly instead of relying on Chromium's flaky dynamic <track> element
+  useEffect(() => {
+    if (activeSubIndex == null) {
+      setSubCues([]);
+      setSubStatus('');
+      return;
+    }
+    const track = subtitleTracks.find((s) => s.index === activeSubIndex);
+    if (!track?.url) {
+      setSubCues([]);
+      setSubStatus('');
+      return;
+    }
+    let cancelled = false;
+    const ctrl = new AbortController();
+    setSubCues([]);
+    setSubStatus('loading');
+    const loader = window.kunaAPI?.fetchSubtitle
+      ? window.kunaAPI.fetchSubtitle(track.url)
+      : fetch(track.url, { signal: ctrl.signal }).then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.text();
+        });
+    loader
+      .then((vttText) => {
+        if (cancelled) return;
+        setSubCues(parseVTT(vttText));
+        setSubStatus('');
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setSubCues([]);
+        setSubStatus('error');
+        console.warn('Subtitle load failed:', err);
+      });
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+  }, [activeSubIndex, subtitleTracks]);
 
   // Determine Netflix-style Up Next trigger time: Credits/Outro chapter marker, or last 45s
   const upNextTriggerSec = (() => {
@@ -380,11 +427,48 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
           background: '#000',
         }}
       >
-        {activeSubIndex != null && (() => {
-          const t = subtitleTracks.find((s) => s.index === activeSubIndex);
-          return t ? <track key={t.index} kind="subtitles" src={t.url} srcLang={t.lang} label={t.label} default /> : null;
-        })()}
       </video>
+
+      {/* Custom Cinema Caption Overlay (avoids Chromium dynamic <track> mode bugs) */}
+      {activeSubIndex != null && (() => {
+        const captionText = findActiveCueText(subCues, currentTime);
+        const notice = subStatus === 'loading' ? 'Loading captions…' : subStatus === 'error' ? 'Couldn’t load captions' : '';
+        const textToShow = captionText || notice;
+        if (!textToShow) return null;
+        return (
+          <div
+            style={{
+              position: 'absolute',
+              left: '8%',
+              right: '8%',
+              bottom: controlsVisible ? 116 : 38,
+              zIndex: 12,
+              display: 'flex',
+              justifyContent: 'center',
+              pointerEvents: 'none',
+              transition: 'bottom 0.22s ease',
+            }}
+          >
+            <div
+              style={{
+                background: 'rgba(6, 9, 16, 0.78)',
+                color: notice ? 'rgba(255,255,255,0.75)' : '#ffffff',
+                fontSize: notice ? 14 : 'clamp(20px, 2.2vw, 32px)',
+                fontWeight: notice ? 500 : 600,
+                lineHeight: 1.35,
+                textAlign: 'center',
+                whiteSpace: 'pre-line',
+                padding: notice ? '6px 14px' : '8px 18px',
+                borderRadius: 10,
+                textShadow: '0 2px 6px rgba(0,0,0,0.95)',
+                maxWidth: '90%',
+              }}
+            >
+              {textToShow}
+            </div>
+          </div>
+        );
+      })()}
 
       <PlayerTitlebar
         controlsVisible={controlsVisible}

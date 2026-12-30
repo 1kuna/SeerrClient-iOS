@@ -1,4 +1,5 @@
 import Hls from 'hls.js';
+import { buildSubtitleTracks } from './vttParser.mjs';
 
 export default function startPlaybackStream({
   item, volume, videoRef, hlsRef, sessionRef, stoppedRef, lastTimeRef,
@@ -35,18 +36,12 @@ export default function startPlaybackStream({
       if (cancelled) return;
       sessionRef.current = resolved;
 
-      // Discover external WebVTT text subtitle tracks (zero server burn-in)
+      // Discover WebVTT text subtitle tracks (prefer external .srt/.vtt over slow embedded extraction)
       if (!item.directHLSURL) {
-        const streams = item.MediaSources?.[0]?.MediaStreams || [];
-        const textSubs = streams
-          .filter((s) => s.Type === 'Subtitle' && s.IsTextSubtitleStream)
-          .map((s) => ({
-            index: s.Index,
-            label: s.DisplayTitle || s.Language || `Track ${s.Index}`,
-            lang: (s.Language || 'en').slice(0, 2),
-            url: `${resolved.streamURL.split('/videos/')[0].split('/Videos/')[0]}/Videos/${item.Id}/${resolved.mediaSourceId}/Subtitles/${s.Index}/0/Stream.vtt`,
-          }));
-        setSubtitleTracks(textSubs);
+        const streams = (resolved.mediaStreams && resolved.mediaStreams.length > 0)
+          ? resolved.mediaStreams
+          : (item.MediaSources?.[0]?.MediaStreams || []);
+        setSubtitleTracks(buildSubtitleTracks(streams, item.Id, resolved));
       }
 
       const video = videoRef.current;
