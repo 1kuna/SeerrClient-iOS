@@ -189,7 +189,7 @@ struct ContentView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.spring(duration: 0.28), value: HandoffManager.shared.remoteSession)
+        .animation(.spring(duration: 0.28), value: HandoffManager.shared.remoteSession?.id)
         .task(id: jellyfinService.isConnected) {
             guard jellyfinService.isConnected else { return }
             while !Task.isCancelled {

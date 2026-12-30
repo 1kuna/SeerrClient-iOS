@@ -34,24 +34,11 @@ struct DiscoverSliderView: View {
 
     @ViewBuilder
     private var headerSection: some View {
-        HStack {
-            Text(content.displayTitle)
-                .font(.title3.bold())
-                .foregroundStyle(.primary)
-
-            Spacer()
-
-            // "See All" button — disabled until Week 5 paginated grid view.
-            if content.totalPages > 1 {
-                Button("See All") {
-                    // Week 5+ — navigate to paginated grid view
-                }
-                .font(.subheadline.weight(.medium))
-                .disabled(true)
-                .accessibilityHidden(true)
-            }
-        }
-        .padding(.horizontal)
+        Text(content.displayTitle)
+            .font(.title3.bold())
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
     }
 
     // MARK: - Card Scroll
