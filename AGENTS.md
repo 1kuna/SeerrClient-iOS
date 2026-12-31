@@ -51,8 +51,26 @@ Set `SCHEME` to `SeerrClient`, `SeerrClientTV`, or `SeerrClientMac` and
 `EXPORT_OPTIONS` to local paths outside the repo.
 
 - Archive: `xcodebuild -project SeerrClient.xcodeproj -scheme "$SCHEME" -configuration Release -destination "$DESTINATION" -archivePath "$ARCHIVE" DEVELOPMENT_TEAM=A74G8926JQ CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates archive`
-- Upload (uses a per-run `TMPDIR` cleaned up on exit so `XcodeDistPipeline.~~~*` and `.xcdistributionlogs` don't leak in `/var/folders`):
-  `EXPORT_TMP="$(mktemp -d)" && trap 'rm -rf "$EXPORT_TMP"' EXIT && TMPDIR="$EXPORT_TMP" xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$EXPORT_DIR" -exportOptionsPlist "$EXPORT_OPTIONS" -allowProvisioningUpdates`
+- Upload (Xcode ignores `TMPDIR` for `XcodeDistPipeline.*`, so clean only our own staging dirs newer than a pre-export marker in `DARWIN_USER_TEMP_DIR` on exit):
+  ```sh
+  EXPORT_MARK="$(mktemp)"
+  cleanup_export() {
+    USER_TMP="$(getconf DARWIN_USER_TEMP_DIR)"
+    for d in "$USER_TMP"/XcodeDistPipeline.*; do
+      [ -d "$d" ] && [ "$d" -nt "$EXPORT_MARK" ] || continue
+      if [ -d "$d/Root/Payload/SeerrClient.app" ] || [ -d "$d/Root/Payload/SeerrClientTV.app" ] || [ -d "$d/Root/Applications/Cinera.app" ] || [ -f "$d/Root/Cinera.pkg" ]; then
+        rm -rf "$d"
+      fi
+    done
+    for l in "$USER_TMP"/"${SCHEME}"_*.xcdistributionlogs; do
+      [ -d "$l" ] && [ "$l" -nt "$EXPORT_MARK" ] && rm -rf "$l"
+    done
+    rm -f "$EXPORT_MARK"
+  }
+  trap cleanup_export EXIT
+  xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$EXPORT_DIR" -exportOptionsPlist "$EXPORT_OPTIONS" -allowProvisioningUpdates
+  ```
+  After each real upload, confirm no Cinera `XcodeDistPipeline.*` folders remain in `$(getconf DARWIN_USER_TEMP_DIR)`.
 
 The export plist uses `method=app-store-connect`, `destination=upload`,
 `signingStyle=automatic`, and `teamID=A74G8926JQ`. Export uploads directly
