@@ -205,3 +205,32 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(import_history(self.store, "netflix", "Title,Date\nUnknown,1/1/26\n",
                                             client.resolve)["imported"], 1)
             request.assert_not_called()
+
+    def test_tmdb_seerr_fallback_normalizes_camelcase_items(self):
+        class FakeResp:
+            def __init__(self, payload):
+                self._payload = payload
+            def read(self):
+                return json.dumps(self._payload).encode()
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def fake_open(req, timeout=4):
+            self.assertEqual(req.get_header("X-api-key"), "seerr-test-key")
+            if "/genres/movie" in req.full_url:
+                return FakeResp([{"id": 878, "name": "Sci-Fi"}])
+            return FakeResp({"results": [
+                {"id": 99, "title": "Arrival", "releaseDate": "2016-11-11",
+                 "genreIds": [878], "posterPath": "/arr.jpg", "backdropPath": "/bg.jpg", "voteAverage": 7.9}
+            ]})
+
+        with patch("cinera_server.tmdb.urllib.request.urlopen", side_effect=fake_open):
+            client = TMDB("", self.store, seerr_url="http://seerr.local:5055", seerr_api_key="seerr-test-key")
+            recs = client.related("movie", 42)
+            self.assertEqual(len(recs), 1)
+            self.assertEqual(recs[0]["tmdbId"], 99)
+            self.assertEqual(recs[0]["genres"], ["Sci-Fi"])
+            self.assertEqual(recs[0]["posterPath"], "/arr.jpg")
+            self.assertEqual(recs[0]["voteAverage"], 7.9)

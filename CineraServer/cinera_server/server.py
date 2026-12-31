@@ -34,7 +34,12 @@ class CineraServer(ThreadingHTTPServer):
         self.store = store
         self.services = services if services is not None else Services()
         self.token_validator = token_validator if token_validator is not None else self.services.validate_token
-        self.tmdb = TMDB(os.environ.get("TMDB_API_KEY", ""), store)
+        self.tmdb = TMDB(
+            os.environ.get("TMDB_API_KEY", ""),
+            store,
+            seerr_url=os.environ.get("SEERR_URL", ""),
+            seerr_api_key=os.environ.get("SEERR_API_KEY", ""),
+        )
         self.fetcher = fetcher if fetcher is not None else self.tmdb
         self.handoff = Handoff(store, self.services)
         self.telemetry = deque(maxlen=500)
