@@ -22,6 +22,10 @@ targets:
   SeerrClient:
     type: application
     platform: iOS
+    scheme:
+      testTargets:
+        - SeerrClientTests
+        - SeerrClientPlaybackUITests
     sources:
       - path: SeerrClient
         excludes:
@@ -115,6 +119,7 @@ targets:
       - path: SeerrClientTests
         excludes:
           - "**/.DS_Store"
+          - PlaybackUI
     dependencies:
       - target: SeerrClient
     settings:
@@ -122,3 +127,16 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.kuna.SeerrClientTests
         GENERATE_INFOPLIST_FILE: true
         SWIFT_STRICT_CONCURRENCY: targeted
+
+  SeerrClientPlaybackUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: SeerrClientTests/PlaybackUI
+    dependencies:
+      - target: SeerrClient
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kuna.SeerrClientPlaybackUITests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: SeerrClient
