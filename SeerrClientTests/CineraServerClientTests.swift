@@ -9,7 +9,7 @@ final class CineraServerClientTests: XCTestCase {
                 {"title": "Top Picks For You", "items": [
                   {"tmdbId": 42, "mediaType": "movie", "title": "Example Movie",
                    "posterPath": "/movie.jpg", "backdropPath": null, "overview": "Overview",
-                   "releaseDate": "2024-01-10", "voteAverage": 8.5}
+                   "releaseDate": "2024-01-10", "voteAverage": 8.5, "reason": "Because you loved Fellowship of the Ring"}
                 ]},
                 {"title": "Because You Watched Example Movie", "items": [
                   {"tmdbId": 42, "mediaType": "tv", "title": "Example Series",
@@ -28,10 +28,45 @@ final class CineraServerClientTests: XCTestCase {
         XCTAssertEqual(movie.posterPath, "/movie.jpg")
         XCTAssertEqual(movie.displayDate, "2024-01-10")
         XCTAssertEqual(movie.voteAverage, 8.5)
+        XCTAssertEqual(movie.reason, "Because you loved Fellowship of the Ring")
         let show = try XCTUnwrap(recommendations.shelves.last?.items.first)
         XCTAssertTrue(show.discoverItem.isTv)
         XCTAssertEqual(show.discoverItem.year, "2023")
         XCTAssertNil(show.backdropPath)
+        XCTAssertNil(show.reason)
+    }
+
+    func testHistoryDecodesRatingsByMediaTypeAndPreservesLegacyWatchedIDs() throws {
+        let response = Data("""
+            {"entries": [], "watchedTmdbIds": [120, "1399"],
+             "ratings": {"movie-120": "love", "tv-120": "dislike", "tv-1399": "like"},
+             "ratingsByTmdbId": {"120": "dislike", "1399": "like"}}
+            """.utf8)
+
+        let history = try JSONDecoder().decode(CineraHistory.self, from: response)
+        XCTAssertEqual(history.watchedTmdbIds, [120, 1399])
+        XCTAssertEqual(history.ratings, ["movie-120": .love, "tv-120": .dislike, "tv-1399": .like])
+
+        let legacy = try JSONDecoder().decode(CineraHistory.self, from: Data("""
+            {"entries": [], "watchedTmdbIds": [120]}
+            """.utf8))
+        XCTAssertEqual(legacy.watchedTmdbIds, [120])
+        XCTAssertTrue(legacy.ratings.isEmpty)
+    }
+
+    func testRatingUpdateEncodesTierAndExplicitNull() throws {
+        for tier: CineraRatingTier? in [.love, nil] {
+            let update = CineraRatingUpdate(tmdbId: 120, mediaType: "movie", title: "Fellowship", tier: tier)
+            let payload = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONEncoder().encode(update)) as? [String: Any])
+            XCTAssertEqual(payload["tmdbId"] as? Int, 120)
+            XCTAssertEqual(payload["mediaType"] as? String, "movie")
+            XCTAssertEqual(payload["title"] as? String, "Fellowship")
+            if let tier {
+                XCTAssertEqual(payload["tier"] as? String, tier.rawValue)
+            } else {
+                XCTAssertTrue(payload["tier"] is NSNull)
+            }
+        }
     }
 
     func testImportResultDecodesCountsForEachProvider() throws {

@@ -710,6 +710,17 @@ ipcMain.handle('history:get', async () => {
   }
 });
 
+ipcMain.handle('history:setRating', async (_, { tmdbId, mediaType, title, tier }) => {
+  try {
+    return await cineraRequest('/api/history/rating', {
+      contentType: 'application/json',
+      body: JSON.stringify({ tmdbId, mediaType, title, tier }),
+    });
+  } catch (_) {
+    return { ok: false };
+  }
+});
+
 ipcMain.handle('history:setWatched', async (_, payload) => {
   if (!state.jellyfinToken) return { ok: false };
   const base = activePlayNowBase();

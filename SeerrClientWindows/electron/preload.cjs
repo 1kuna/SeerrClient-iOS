@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('kunaAPI', {
   history: {
     get: () => ipcRenderer.invoke('history:get'),
     setWatched: (payload) => ipcRenderer.invoke('history:setWatched', payload),
+    setRating: (payload) => ipcRenderer.invoke('history:setRating', payload),
   },
   playNowStatus: () => ipcRenderer.invoke('playnow:status'),
   savePlayNowProgress: (payload) => ipcRenderer.invoke('playnow:saveProgress', payload),

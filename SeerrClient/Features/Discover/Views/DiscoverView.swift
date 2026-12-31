@@ -93,7 +93,10 @@ struct DiscoverView: View {
                 }
 
                 ForEach(Array(CineraServerClient.shared.shelves.enumerated()), id: \.offset) { _, shelf in
-                    DiscoverSliderView(title: shelf.title, items: shelf.items.map(\.discoverItem), cardSize: adaptiveCardSize)
+                    DiscoverSliderView(
+                        title: shelf.title, items: shelf.items.map(\.discoverItem),
+                        cardSize: adaptiveCardSize, reasons: shelf.reasons
+                    )
                 }
 
                 ForEach(vm.sliderRows) { row in

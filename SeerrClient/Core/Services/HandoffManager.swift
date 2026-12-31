@@ -77,6 +77,11 @@ public final class HandoffManager {
     public private(set) var remoteSession: HandoffSession?
     public private(set) var isTakingOver: Bool = false
     public private(set) var watchedTmdbIds: Set<Int> = []
+    private(set) var ratings: [String: CineraRatingTier] = [:]
+    private var ratingsURL: URL?
+    private var ratingWrites: [String: UUID] = [:]
+    @ObservationIgnored private var ratingRevision = 0
+    @ObservationIgnored private var historyRequestID = UUID()
 
     @ObservationIgnored
     public let myDeviceId: String
@@ -284,24 +289,98 @@ public final class HandoffManager {
         jellyfin: JellyfinService? = nil,
         routeManager: NetworkRouteManager? = nil
     ) async {
-        guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { return }
-        let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
-        guard let url = URL(string: "\(base)/api/history?api_key=\(token)") else { return }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 5
+        let jellyfin = jellyfin ?? .shared
+        let client = CineraServerClient.shared
+        guard let url = client.gatewayURL(path: "/api/history", jellyfin: jellyfin, routeManager: routeManager) else { return }
+        selectRatingScope(url)
+        let requestID = UUID()
+        historyRequestID = requestID
+        let revision = ratingRevision
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 5
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            if let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let rawIds = obj["watchedTmdbIds"] as? [Any] {
-                var next = Set<Int>()
-                for raw in rawIds {
-                    if let n = raw as? Int { next.insert(n) }
-                    else if let s = raw as? String, let n = Int(s) { next.insert(n) }
-                }
-                watchedTmdbIds = next
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard !Task.isCancelled, historyRequestID == requestID,
+                  client.gatewayURL(path: "/api/history", jellyfin: jellyfin, routeManager: routeManager) == url,
+                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            let history = try JSONDecoder().decode(CineraHistory.self, from: data)
+            if let watched = history.watchedTmdbIds { watchedTmdbIds = watched }
+            if ratingRevision == revision, ratingWrites.isEmpty {
+                ratings = history.ratings
             }
         } catch {}
+    }
+
+    func refreshRatings(jellyfin: JellyfinService, routeManager: NetworkRouteManager? = nil) async {
+        await refreshWatchedHistory(jellyfin: jellyfin, routeManager: routeManager)
+    }
+
+    func rating(mediaType: String, tmdbId: Int) -> CineraRatingTier? {
+        guard let ratingsURL, ratingsURL == CineraServerClient.shared.gatewayURL(path: "/api/history", jellyfin: .shared) else {
+            return nil
+        }
+        return ratings["\(mediaType)-\(tmdbId)"]
+    }
+
+    func isSavingRating(mediaType: String, tmdbId: Int) -> Bool {
+        ratingWrites["\(mediaType)-\(tmdbId)"] != nil
+    }
+
+    func setRating(tmdbId: Int, mediaType: String, title: String, tier: CineraRatingTier?,
+                   jellyfin: JellyfinService, routeManager: NetworkRouteManager? = nil) async -> Bool {
+        let client = CineraServerClient.shared
+        guard tmdbId > 0, mediaType == "movie" || mediaType == "tv",
+              let historyURL = client.gatewayURL(path: "/api/history", jellyfin: jellyfin, routeManager: routeManager),
+              let url = client.gatewayURL(path: "/api/history/rating", jellyfin: jellyfin, routeManager: routeManager) else {
+            return false
+        }
+        selectRatingScope(historyURL)
+        let key = "\(mediaType)-\(tmdbId)"
+        guard ratingWrites[key] == nil else { return false }
+        let writeID = UUID()
+        ratingWrites[key] = writeID
+        ratingRevision += 1
+        let previous = ratings[key]
+        let next = previous == tier ? nil : tier
+        ratings[key] = next
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 8
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let saved: Bool
+        do {
+            request.httpBody = try JSONEncoder().encode(
+                CineraRatingUpdate(tmdbId: tmdbId, mediaType: mediaType, title: title, tier: next)
+            )
+            let (data, response) = try await URLSession.shared.data(for: request)
+            saved = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } == true
+                && (try? JSONDecoder().decode(RatingResponse.self, from: data).ok) == true
+        } catch {
+            saved = false
+        }
+
+        if ratingWrites[key] == writeID {
+            ratingWrites[key] = nil
+            ratingRevision += 1
+            if !saved { ratings[key] = previous }
+        }
+        if saved, client.gatewayURL(path: "/api/history", jellyfin: jellyfin, routeManager: routeManager) == historyURL {
+            Task { await client.refreshRecommendations(jellyfin: jellyfin) }
+        }
+        return saved
+    }
+
+    private struct RatingResponse: Decodable {
+        let ok: Bool
+    }
+
+    private func selectRatingScope(_ url: URL) {
+        guard ratingsURL != url else { return }
+        ratingsURL = url
+        ratings = [:]
+        ratingWrites = [:]
+        ratingRevision += 1
     }
 
     public func setWatched(

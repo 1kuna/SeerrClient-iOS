@@ -15,6 +15,11 @@ import WatchlistView from './views/WatchlistView.jsx';
 import DownloadsView, { DownloadToast } from './views/DownloadsView.jsx';
 import SettingsView from './views/SettingsView.jsx';
 
+function ratingKey(item) {
+  const kind = item.mediaType === 'tv' || (!item.title && !!item.name) ? 'tv' : 'movie';
+  return `${kind}-${Number(item.id)}`;
+}
+
 export default function App() {
   const [cfg, setCfg] = useState(null);
   const [tab, setTab] = useState('discover');
@@ -46,6 +51,9 @@ export default function App() {
   const [libFilter, setLibFilter] = useState('all');
   const [watchlist, setWatchlist] = useState([]);
   const [watchedIds, setWatchedIds] = useState(() => new Set());
+  const [ratingsByKey, setRatingsByKey] = useState({});
+  const historyRequest = useRef(0);
+  const ratingWrites = useRef(new Map());
   const [nextEpisode, setNextEpisode] = useState(null);
   const libraryLoadedRef = useRef(false);
   const libraryRef = useRef({ movies: [], shows: [] });
@@ -223,11 +231,14 @@ export default function App() {
   } = useDownloads({ libraryRef, libraryLoadedRef, tmdbCacheRef, refreshWatchlist });
 
   const refreshWatched = useCallback(async () => {
+    const request = ++historyRequest.current;
     try {
       const res = await window.kunaAPI.history?.get();
+      if (request !== historyRequest.current) return;
       if (Array.isArray(res?.watchedTmdbIds)) {
         setWatchedIds(new Set(res.watchedTmdbIds.map(Number)));
       }
+      if (res?.ratings && ratingWrites.current.size === 0) setRatingsByKey(res.ratings);
     } catch (_) {}
   }, []);
 
@@ -270,6 +281,37 @@ export default function App() {
     } catch (_) {}
     if (request === recommendationRequest.current) setRecommendationShelves(shelves);
   }, []);
+
+  const setRating = useCallback(async (item, nextTier) => {
+    const tmdbId = Number(item.id);
+    const key = ratingKey(item);
+    if (!Number.isSafeInteger(tmdbId) || tmdbId <= 0 || ratingWrites.current.has(key)) return false;
+    const mediaType = key.startsWith('tv-') ? 'tv' : 'movie';
+    const tier = ratingsByKey[key] === nextTier ? null : nextTier;
+    const write = Symbol();
+    ratingWrites.current.set(key, write);
+    try {
+      const result = await window.kunaAPI.history?.setRating({
+        tmdbId, mediaType, title: item.title || item.name || '', tier,
+      });
+      if (!result?.ok || ratingWrites.current.get(key) !== write) return false;
+      setRatingsByKey((previous) => {
+        const next = { ...previous };
+        if (tier === null) delete next[key];
+        else next[key] = tier;
+        return next;
+      });
+      void refreshRecommendations();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (ratingWrites.current.get(key) === write) {
+        ++historyRequest.current;
+        ratingWrites.current.delete(key);
+      }
+    }
+  }, [ratingsByKey, refreshRecommendations]);
 
   useEffect(() => {
     if (!signedIn) return;
@@ -316,7 +358,7 @@ export default function App() {
       clearInterval(wlTimer);
       window.removeEventListener('focus', onFocus);
     };
-  }, [signedIn, cfg?.jellyfinUserId, refreshLibrary, refreshDiscover, refreshDownloads, refreshWatchlist]);
+  }, [signedIn, cfg?.jellyfinUserId, refreshLibrary, refreshDiscover, refreshDownloads, refreshWatchlist, refreshWatched]);
 
   // Live Handoff polling (2.5s when idle) + silent Direct Play pre-warm for <250ms Switch Here
   useEffect(() => {
@@ -395,6 +437,9 @@ export default function App() {
     await window.kunaAPI.auth.signOut();
     ++recommendationRequest.current;
     setRecommendationShelves([]);
+    ++historyRequest.current;
+    ratingWrites.current.clear();
+    setRatingsByKey({});
     setSignedIn(false);
   }
 
@@ -614,6 +659,8 @@ export default function App() {
           onToggleWatchlist={toggleWatchlist}
           isWatched={watchedIds.has(Number(selectedSeerrItem.id))}
           onToggleWatched={toggleWatched}
+          rating={ratingsByKey[ratingKey(selectedSeerrItem)] || null}
+          onRate={setRating}
           onPlay={(jfItem) => { setSelectedSeerrItem(null); startPlayback(jfItem); }}
           onRequested={() => setTimeout(refreshDownloads, 1500)}
           onClose={() => setSelectedSeerrItem(null)}

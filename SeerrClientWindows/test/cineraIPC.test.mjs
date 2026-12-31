@@ -33,12 +33,12 @@ function loadBridge(fetch) {
   const require = (name) => modules[name];
   runInNewContext(main, { require, fetch, URL, AbortSignal });
   runInNewContext(preload, { require });
-  return api.cinera;
+  return api;
 }
 
 test('Cinera bridge uses the authenticated gateway and preserves raw watch history exports', async () => {
   const requests = [];
-  const bridge = loadBridge(async (url, options) => {
+  const { cinera: bridge } = loadBridge(async (url, options) => {
     assert.equal(url.origin, 'http://fixture.invalid:8097');
     assert.equal(url.searchParams.get('api_key'), 'fixture+token&more');
     requests.push([url, options]);
@@ -76,11 +76,29 @@ test('older or unreachable gateways hide recommendations and leave local HDR ava
     async () => new Response(null, { status: 404 }),
     async () => { throw new TypeError('Network failure'); },
   ]) {
-    const bridge = loadBridge(fetch);
+    const { cinera: bridge } = loadBridge(fetch);
     assert.equal((await bridge.recommendations()).shelves.length, 0);
     assert.equal(await bridge.saveDevicePrefs({ hdr: 'off' }), null);
     assert.equal(await bridge.getDevicePrefs(), null);
     const result = await bridge.importHistory({ provider: 'simkl', content: '[]' });
     assert.equal(typeof result.error, 'string');
   }
+});
+
+test('history bridge sets and clears ratings with an explicit null tier', async () => {
+  const requests = [];
+  const { history } = loadBridge(async (url, options) => {
+    assert.equal(url.origin, 'http://fixture.invalid:8097');
+    assert.equal(url.pathname, '/api/history/rating');
+    assert.equal(url.searchParams.get('api_key'), 'fixture+token&more');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers['Content-Type'], 'application/json');
+    requests.push(JSON.parse(options.body));
+    return Response.json({ ok: true });
+  });
+
+  const item = { tmdbId: 120, mediaType: 'movie', title: 'Fellowship' };
+  assert.equal((await history.setRating({ ...item, tier: 'love' })).ok, true);
+  assert.equal((await history.setRating({ ...item, tier: null })).ok, true);
+  assert.deepEqual(requests, [{ ...item, tier: 'love' }, { ...item, tier: null }]);
 });

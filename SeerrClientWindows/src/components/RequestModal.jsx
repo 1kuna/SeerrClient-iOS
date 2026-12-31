@@ -3,7 +3,13 @@
 // TV season/episode picker, Watchlist, and Mark as Watched.
 
 import React, { useEffect, useState } from 'react';
-import { X, Play, Download, CheckCircle2, Loader2, Bookmark, AlertTriangle, Check } from 'lucide-react';
+import { X, Play, Download, CheckCircle2, Loader2, Bookmark, AlertTriangle, Check, ThumbsDown, ThumbsUp, Heart } from 'lucide-react';
+
+const ratingTiers = [
+  { tier: 'dislike', label: 'Not for me', Icon: ThumbsDown },
+  { tier: 'like', label: 'Liked', Icon: ThumbsUp },
+  { tier: 'love', label: 'Loved', Icon: Heart },
+];
 
 function isTheaterOnlyMovie(det) {
   if (!det || det.numberOfSeasons != null) return false;
@@ -27,7 +33,7 @@ function isTheaterOnlyMovie(det) {
   return ageDays < 90;
 }
 
-export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlist, onToggleWatchlist, isWatched, onToggleWatched, onPlay, onRequested, onClose }) {
+export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlist, onToggleWatchlist, isWatched, onToggleWatched, rating, onRate, onPlay, onRequested, onClose }) {
   const isTV = item.mediaType === 'tv' || (!item.title && !!item.name);
   const preset = localStorage.getItem('cinera_quality_preset') || '4k_compact';
   const [details, setDetails] = useState(null);
@@ -40,6 +46,8 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
   const [submitting, setSubmitting] = useState(false);
   const [wlBusy, setWlBusy] = useState(false);
   const [watchedBusy, setWatchedBusy] = useState(false);
+  const [savingRating, setSavingRating] = useState(false);
+  const [ratingFailed, setRatingFailed] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
 
@@ -210,6 +218,37 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
               </button>
             )}
           </div>
+
+          {onRate && (
+            <div>
+              <div className="rating-control" role="group" aria-label="Rating">
+                {ratingTiers.map(({ tier, label, Icon }) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    className="btn-secondary rating-button"
+                    data-tier={tier}
+                    aria-pressed={rating === tier}
+                    aria-disabled={savingRating}
+                    onClick={async () => {
+                      if (savingRating) return;
+                      setSavingRating(true);
+                      setRatingFailed(false);
+                      try {
+                        setRatingFailed(!(await onRate(item, tier)));
+                      } finally {
+                        setSavingRating(false);
+                      }
+                    }}
+                  >
+                    <Icon size={15} fill={rating === tier ? 'currentColor' : 'none'} />
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {ratingFailed && <div className="rating-error" role="status">Couldn’t save rating. Try again.</div>}
+            </div>
+          )}
 
           {!isTV && isTheaterOnlyMovie(details) && (
             <div

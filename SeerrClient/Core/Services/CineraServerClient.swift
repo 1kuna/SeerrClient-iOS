@@ -1,6 +1,75 @@
 import Foundation
 import Observation
 
+enum CineraRatingTier: String, Codable, CaseIterable, Sendable {
+    case dislike, like, love
+
+    var label: String {
+        switch self {
+        case .dislike: "Not for me"
+        case .like: "Liked"
+        case .love: "Loved"
+        }
+    }
+
+    func symbol(selected: Bool) -> String {
+        let name: String
+        switch self {
+        case .dislike: name = "hand.thumbsdown"
+        case .like: name = "hand.thumbsup"
+        case .love: name = "heart"
+        }
+        return selected ? name + ".fill" : name
+    }
+}
+
+struct CineraHistory: Decodable {
+    let watchedTmdbIds: Set<Int>?
+    let ratings: [String: CineraRatingTier]
+
+    private enum CodingKeys: String, CodingKey {
+        case watchedTmdbIds, ratings
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawRatings = try container.decodeIfPresent([String: String].self, forKey: .ratings) ?? [:]
+        ratings = rawRatings.compactMapValues(CineraRatingTier.init(rawValue:))
+
+        if var ids = try? container.nestedUnkeyedContainer(forKey: .watchedTmdbIds) {
+            var watched = Set<Int>()
+            while !ids.isAtEnd {
+                let value = try ids.superDecoder().singleValueContainer()
+                if let id = (try? value.decode(Int.self)) ?? (try? value.decode(String.self)).flatMap(Int.init) {
+                    watched.insert(id)
+                }
+            }
+            watchedTmdbIds = watched
+        } else {
+            watchedTmdbIds = nil
+        }
+    }
+}
+
+struct CineraRatingUpdate: Encodable {
+    let tmdbId: Int
+    let mediaType: String
+    let title: String
+    let tier: CineraRatingTier?
+
+    private enum CodingKeys: String, CodingKey {
+        case tmdbId, mediaType, title, tier
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(tmdbId, forKey: .tmdbId)
+        try container.encode(mediaType, forKey: .mediaType)
+        try container.encode(title, forKey: .title)
+        try container.encode(tier, forKey: .tier)
+    }
+}
+
 struct CineraRecommendations: Decodable {
     let shelves: [CineraRecommendationShelf]
 }
@@ -8,6 +77,14 @@ struct CineraRecommendations: Decodable {
 struct CineraRecommendationShelf: Decodable {
     let title: String
     let items: [CineraRecommendationItem]
+
+    var reasons: [String: String] {
+        items.reduce(into: [:]) { reasons, item in
+            if let reason = item.reason, !reason.isEmpty {
+                reasons["\(item.mediaType)-\(item.tmdbId)"] = reason
+            }
+        }
+    }
 }
 
 struct CineraRecommendationItem: Decodable {
@@ -20,6 +97,7 @@ struct CineraRecommendationItem: Decodable {
     let releaseDate: String?
     let voteAverage: Double?
     let year: String?
+    let reason: String?
 
     var displayDate: String? { releaseDate ?? year }
 
@@ -130,9 +208,9 @@ final class CineraServerClient {
         gatewayURL(path: "/api/recommendations", jellyfin: jellyfin)
     }
 
-    private func gatewayURL(path: String, jellyfin: JellyfinService) -> URL? {
+    func gatewayURL(path: String, jellyfin: JellyfinService, routeManager: NetworkRouteManager? = nil) -> URL? {
         guard let token = jellyfin.accessToken, !token.isEmpty else { return nil }
-        let base = PlayNowService.shared.activeBaseURL()
+        let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
         var components = URLComponents(string: base + path)
         components?.queryItems = [URLQueryItem(name: "api_key", value: token)]
         return components?.url

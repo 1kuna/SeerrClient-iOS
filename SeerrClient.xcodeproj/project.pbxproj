@@ -13,6 +13,7 @@
 		0C1B92BF51DFBB032B75A5AB /* CollectionDetailViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1638952EE36861BA3EE1EA /* CollectionDetailViewModelTests.swift */; };
 		0D2AAA4FFBC176FD640845F2 /* WatchlistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0008919C3BEB59A2D341CC18 /* WatchlistView.swift */; };
 		0F4FE49F6125F70CB18337C9 /* JellyfinModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18DCF91DBC1D2942B2AEB7C6 /* JellyfinModels.swift */; };
+		10C65B1453B909BD3F4EC5ED /* CineraRatingControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79021C3A5A79D918D7849600 /* CineraRatingControl.swift */; };
 		10EA31FB0508B38AA59F09C8 /* EpisodeCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EBB05AAEDED3FBD74CE5011 /* EpisodeCardView.swift */; };
 		11E95F114109472A8CD9CD36 /* JellyfinPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95F3BC77031620C9003A3BDD /* JellyfinPlayerView.swift */; };
 		14431B7E4295016ED952951E /* TVBrowseTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22A2961EE205355F2D6C8DD8 /* TVBrowseTabs.swift */; };
@@ -23,6 +24,7 @@
 		1AA4AFDBF19E0B179817133F /* ServerSetupViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4FE6055B66B1402A9BA91C3 /* ServerSetupViewModel.swift */; };
 		1D774975C65325A9AA287BFE /* DiscoverViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B51E03581D50B930FC87D744 /* DiscoverViewModel.swift */; };
 		1F1ED67C740C5C90822E0EFC /* URLNormalizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27074C23E43436441EF6F02F /* URLNormalizer.swift */; };
+		22DC7BE6154AF81F245C2AD5 /* CineraRatingControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79021C3A5A79D918D7849600 /* CineraRatingControl.swift */; };
 		23C61D55394BFDC42C28DCE0 /* NetworkRouteManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1895A45D014EC8545801C3B /* NetworkRouteManager.swift */; };
 		289FB8268A687DA2582C14E2 /* NativeVideoPlayerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0766783832F1F4CE7ADF586C /* NativeVideoPlayerController.swift */; };
 		2B25BE07A8A7783664E0771A /* JellyfinModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18DCF91DBC1D2942B2AEB7C6 /* JellyfinModels.swift */; };
@@ -96,6 +98,7 @@
 		9D25E67C34BAC8908C5675B8 /* DateFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A002FFC73E8F244FA27489C /* DateFormatting.swift */; };
 		A2EC57FB5898FBD0797C9167 /* DiscoverRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BB38D0BE2C5D424D1208B1C /* DiscoverRepository.swift */; };
 		A305BE5700BEF02D4B65E048 /* MacDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82C29D70041FD92731D7A7FF /* MacDetailViews.swift */; };
+		A47688B48011E73D6A96539B /* CineraRatingControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79021C3A5A79D918D7849600 /* CineraRatingControl.swift */; };
 		A5F710DF3041140B595D226E /* DownloadModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B3A05AC42C846EBB0E4613C /* DownloadModelsTests.swift */; };
 		A7453D8ABEB18262F311ACC1 /* DownloadMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B81A65B98733587C3A7EB12E /* DownloadMonitor.swift */; };
 		A816682203208F8989C4D0AD /* TVSeerrService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E94055A9A24E5E055F9BCB1 /* TVSeerrService.swift */; };
@@ -212,6 +215,7 @@
 		6C1CA9D6B752429F46BDF6A3 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		6EFE9A3868A19863AAB5B71E /* AboutSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutSection.swift; sourceTree = "<group>"; };
 		78ABD9B388909ABD99B582D2 /* ProfileRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileRepository.swift; sourceTree = "<group>"; };
+		79021C3A5A79D918D7849600 /* CineraRatingControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CineraRatingControl.swift; sourceTree = "<group>"; };
 		7B1638952EE36861BA3EE1EA /* CollectionDetailViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollectionDetailViewModelTests.swift; sourceTree = "<group>"; };
 		7BA9BC8FEC91C03F2E9EF262 /* APIEndpoints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIEndpoints.swift; sourceTree = "<group>"; };
 		7BCE8C448B849CCCA2812D46 /* TVDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVDetailViews.swift; sourceTree = "<group>"; };
@@ -615,6 +619,7 @@
 		B29B254700932AB71E9ECB63 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				79021C3A5A79D918D7849600 /* CineraRatingControl.swift */,
 				2AEB30BFCE97D7E8D32078E2 /* LiquidGlassDesignSystem.swift */,
 				8B06681BFD58F3624A783EF4 /* ShimmerView.swift */,
 			);
@@ -955,6 +960,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				22DC7BE6154AF81F245C2AD5 /* CineraRatingControl.swift in Sources */,
 				5862A0B734C92FAAB89A797E /* CineraServerClient.swift in Sources */,
 				E8932CA1185C88BEF52FAC36 /* HandoffManager.swift in Sources */,
 				0F4FE49F6125F70CB18337C9 /* JellyfinModels.swift in Sources */,
@@ -980,6 +986,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A47688B48011E73D6A96539B /* CineraRatingControl.swift in Sources */,
 				C5D462E73BCF12A5D1AC7577 /* CineraServerClient.swift in Sources */,
 				144FC45A2E72AE4978D05967 /* HandoffManager.swift in Sources */,
 				F93A91ED05D30FE65F02B9CC /* JellyfinModels.swift in Sources */,
@@ -1014,6 +1021,7 @@
 				16D82132E6DC3882931D2C5C /* AuthViewModel.swift in Sources */,
 				B4D887908584618E9FC565BE /* CastCardView.swift in Sources */,
 				50A385491AC7DE95CA94A5B8 /* CastCarouselView.swift in Sources */,
+				10C65B1453B909BD3F4EC5ED /* CineraRatingControl.swift in Sources */,
 				91D4C8AD21A80F3BE195BE22 /* CineraServerClient.swift in Sources */,
 				3FE227C9394972D1A3363925 /* CollectionDetailView.swift in Sources */,
 				B1DA17D729954999F017920C /* CollectionDetailViewModel.swift in Sources */,

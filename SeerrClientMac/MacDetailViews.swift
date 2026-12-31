@@ -105,6 +105,8 @@ struct MacSeerrDetailView: View {
                 }
                 .padding(.top, 6)
 
+                CineraRatingControl(tmdbId: item.id, mediaType: item.isTV ? "tv" : "movie", title: item.displayTitle)
+
                 if let statusMessage {
                     Text(statusMessage)
                         .font(.subheadline.weight(.medium))
@@ -267,6 +269,10 @@ struct MacLibraryDetailView: View {
                             .disabled(isDeleting)
                         }
                         .padding(.top, 6)
+
+                        if let tmdb = item.tmdbId {
+                            CineraRatingControl(tmdbId: tmdb, mediaType: item.isSeries ? "tv" : "movie", title: item.cleanDisplayName)
+                        }
                     }
                     .padding(.horizontal, 56)
 

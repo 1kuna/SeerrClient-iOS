@@ -25,7 +25,7 @@ struct TVDiscoverTab: View {
                             .focusSection()
                     }
                     ForEach(Array(CineraServerClient.shared.shelves.enumerated()), id: \.offset) { _, shelf in
-                        TVSeerrShelf(title: shelf.title, items: shelf.items.map(\.tvMediaItem), onSelect: onSelect)
+                        TVSeerrShelf(title: shelf.title, items: shelf.items.map(\.tvMediaItem), reasons: shelf.reasons, onSelect: onSelect)
                     }
                     if !seerr.trending.isEmpty {
                         TVSeerrShelf(title: "Trending Now", items: seerr.trending, onSelect: onSelect)
@@ -156,6 +156,7 @@ private struct TVDiscoverHeroBanner: View {
 private struct TVSeerrShelf: View {
     let title: String
     let items: [TVMediaItem]
+    var reasons: [String: String] = [:]
     let onSelect: (TVMediaItem) -> Void
 
     var body: some View {
@@ -190,10 +191,19 @@ private struct TVSeerrShelf: View {
                             .buttonStyle(.card)
                             .buttonBorderShape(.roundedRectangle(radius: 18))
 
-                            Text(item.displayTitle)
-                                .font(.headline)
-                                .lineLimit(1)
-                                .frame(width: 240, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.displayTitle)
+                                    .font(.headline)
+                                    .lineLimit(1)
+
+                                if let reason = reasons["\(item.isTV ? "tv" : "movie")-\(item.id)"] {
+                                    Text(reason)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(width: 240, alignment: .leading)
                         }
                     }
                 }

@@ -205,6 +205,9 @@ struct TvShowDetailView: View {
                     )
                 }
 
+                CineraRatingControl(tmdbId: tvShow.id ?? tvId, mediaType: "tv", title: tvShow.name ?? showTitle)
+                    .padding(.horizontal)
+
                 // Cast
                 CastCarouselView(credits: tvShow.credits)
 

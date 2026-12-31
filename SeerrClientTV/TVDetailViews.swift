@@ -146,6 +146,8 @@ struct TVSeerrDetailSheet: View {
                 }
                 .padding(.top, 8)
 
+                CineraRatingControl(tmdbId: item.id, mediaType: item.isTV ? "tv" : "movie", title: item.displayTitle)
+
                 if let statusMessage {
                     Text(statusMessage)
                         .font(.callout.weight(.medium))
@@ -306,6 +308,10 @@ struct TVLibraryDetailSheet: View {
                             .disabled(isDeleting)
                         }
                         .padding(.top, 8)
+
+                        if let tmdb = item.tmdbId {
+                            CineraRatingControl(tmdbId: tmdb, mediaType: item.isSeries ? "tv" : "movie", title: item.cleanDisplayName)
+                        }
                     }
                     .padding(.horizontal, 90)
                     .focusSection()

@@ -471,6 +471,12 @@ html, body, #root {
   margin-top: 2px;
 }
 
+.poster-reason {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Continue Watching Wide Card */
 .cw-card {
   width: 280px;
@@ -539,6 +545,38 @@ html, body, #root {
   transition: background 0.15s;
 }
 .btn-secondary:hover { background: var(--surface-hover); }
+
+.rating-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rating-button {
+  border-radius: 999px;
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+
+.rating-button[aria-pressed="true"] {
+  color: #e5b85c;
+  border-color: rgba(229, 184, 92, 0.45);
+  background: rgba(229, 184, 92, 0.14);
+}
+
+.rating-button[data-tier="dislike"][aria-pressed="true"] {
+  color: #eca29d;
+  border-color: rgba(236, 162, 157, 0.42);
+  background: rgba(236, 162, 157, 0.12);
+}
+
+.rating-button[aria-disabled="true"] { cursor: wait; }
+
+.rating-error {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
 
 .input {
   width: 100%;

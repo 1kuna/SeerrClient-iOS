@@ -52,6 +52,7 @@ targets:
       - path: SeerrClient/Core/Services/PlayNowService.swift
       - path: SeerrClient/Core/Services/HandoffManager.swift
       - path: SeerrClient/Core/Services/CineraServerClient.swift
+      - path: SeerrClient/Core/Views/CineraRatingControl.swift
       - path: SeerrClient/Core/Services/TVSeerrService.swift
       - path: SeerrClient/Core/Services/SeerrDownloadSupport.swift
       - path: SeerrClient/Core/Utilities/Logger.swift
@@ -83,6 +84,7 @@ targets:
       - path: SeerrClient/Core/Services/PlayNowService.swift
       - path: SeerrClient/Core/Services/HandoffManager.swift
       - path: SeerrClient/Core/Services/CineraServerClient.swift
+      - path: SeerrClient/Core/Views/CineraRatingControl.swift
       - path: SeerrClient/Core/Services/TVSeerrService.swift
       - path: SeerrClient/Core/Services/SeerrDownloadSupport.swift
       - path: SeerrClient/Core/Utilities/Logger.swift
