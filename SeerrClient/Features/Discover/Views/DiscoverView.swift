@@ -13,6 +13,7 @@ struct DiscoverView: View {
     // MARK: - Dependencies
 
     @Environment(AppState.self) private var appState
+    @Environment(JellyfinService.self) private var jellyfin
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var onOpenDownloads: (() -> Void)? = nil
@@ -36,6 +37,9 @@ struct DiscoverView: View {
             }
         }
         .navigationTitle("Discover")
+        .task(id: jellyfin.accessToken) {
+            await CineraServerClient.shared.refreshRecommendations(jellyfin: jellyfin)
+        }
         .task {
             if viewModel == nil {
                 guard let client = appState.apiClient else { return }
@@ -63,10 +67,18 @@ struct DiscoverView: View {
             loadedContent(vm)
 
         case .empty:
-            emptyContent(vm)
+            if CineraServerClient.shared.shelves.isEmpty {
+                emptyContent(vm)
+            } else {
+                loadedContent(vm)
+            }
 
         case .error(let message):
-            errorContent(message: message, vm: vm)
+            if CineraServerClient.shared.shelves.isEmpty {
+                errorContent(message: message, vm: vm)
+            } else {
+                loadedContent(vm)
+            }
         }
     }
 
@@ -80,14 +92,24 @@ struct DiscoverView: View {
                     LiveDownloadsBannerView(onTap: onOpenDownloads)
                 }
 
+                ForEach(Array(CineraServerClient.shared.shelves.enumerated()), id: \.offset) { _, shelf in
+                    DiscoverSliderView(title: shelf.title, items: shelf.items.map(\.discoverItem), cardSize: adaptiveCardSize)
+                }
+
                 ForEach(vm.sliderRows) { row in
                     DiscoverSliderView(content: row, cardSize: adaptiveCardSize)
+                }
+
+                if case .error(let message) = vm.loadState {
+                    errorContent(message: message, vm: vm)
                 }
             }
             .padding(.vertical)
         }
         .refreshable {
+            async let recommendations: Void = CineraServerClient.shared.refreshRecommendations(jellyfin: jellyfin)
             await vm.refresh()
+            await recommendations
         }
     }
 
@@ -116,7 +138,11 @@ struct DiscoverView: View {
             Text("No discover rows are enabled on your server yet.")
         } actions: {
             Button("Refresh") {
-                Task { await vm.refresh() }
+                Task {
+                    async let recommendations: Void = CineraServerClient.shared.refreshRecommendations(jellyfin: jellyfin)
+                    await vm.refresh()
+                    await recommendations
+                }
             }
             .liquidGlassSecondaryButton()
             .disabled(vm.isRefreshing)
@@ -147,6 +173,7 @@ struct DiscoverView: View {
     let state = AppState(serverStore: store)
     DiscoverView()
         .environment(state)
+        .environment(JellyfinService.shared)
         .environment(store)
         .environment(DownloadMonitor())
 }

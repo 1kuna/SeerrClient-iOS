@@ -33,6 +33,13 @@ contextBridge.exposeInMainWorld('kunaAPI', {
   resolvePlayback: (opts) => ipcRenderer.invoke('jellyfin:resolvePlayback', opts),
   prefetchHeader: (url) => ipcRenderer.invoke('jellyfin:prefetchHeader', url),
   deleteFromLibrary: (payload) => ipcRenderer.invoke('library:delete', payload),
+  cinera: {
+    recommendations: () => ipcRenderer.invoke('cinera:recommendations'),
+    importHistory: (payload) => ipcRenderer.invoke('cinera:importHistory', payload),
+    importRuns: () => ipcRenderer.invoke('cinera:importRuns'),
+    saveDevicePrefs: (payload) => ipcRenderer.invoke('cinera:saveDevicePrefs', payload),
+    getDevicePrefs: () => ipcRenderer.invoke('cinera:getDevicePrefs'),
+  },
   history: {
     get: () => ipcRenderer.invoke('history:get'),
     setWatched: (payload) => ipcRenderer.invoke('history:setWatched', payload),

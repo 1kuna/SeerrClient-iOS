@@ -51,6 +51,7 @@ targets:
       - path: SeerrClient/Core/Services/SharePlayManager.swift
       - path: SeerrClient/Core/Services/PlayNowService.swift
       - path: SeerrClient/Core/Services/HandoffManager.swift
+      - path: SeerrClient/Core/Services/CineraServerClient.swift
       - path: SeerrClient/Core/Services/TVSeerrService.swift
       - path: SeerrClient/Core/Services/SeerrDownloadSupport.swift
       - path: SeerrClient/Core/Utilities/Logger.swift
@@ -74,12 +75,14 @@ targets:
     deploymentTarget: "14.0"
     sources:
       - path: SeerrClientMac
+      - path: SeerrClient/Features/Settings/Views/WatchHistoryImportView.swift
       - path: SeerrClient/Core/Models/JellyfinModels.swift
       - path: SeerrClient/Core/Services/JellyfinService.swift
       - path: SeerrClient/Core/Services/NetworkRouteManager.swift
       - path: SeerrClient/Core/Services/SharePlayManager.swift
       - path: SeerrClient/Core/Services/PlayNowService.swift
       - path: SeerrClient/Core/Services/HandoffManager.swift
+      - path: SeerrClient/Core/Services/CineraServerClient.swift
       - path: SeerrClient/Core/Services/TVSeerrService.swift
       - path: SeerrClient/Core/Services/SeerrDownloadSupport.swift
       - path: SeerrClient/Core/Utilities/Logger.swift

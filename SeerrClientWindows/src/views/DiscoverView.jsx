@@ -3,7 +3,7 @@ import { Bookmark, Play } from 'lucide-react';
 import { formatSpeed, formatETA } from '../downloadHelpers.mjs';
 
 export default function DiscoverView({
-  activeDownloads, onShowDownloads, trending, popMovies, popTV, heroIdx, setHeroIdx,
+  activeDownloads, onShowDownloads, recommendationShelves, trending, popMovies, popTV, heroIdx, setHeroIdx,
   findJellyfinMatch, isInWatchlist, toggleWatchlist, startPlayback, onSelect,
 }) {
   return (
@@ -78,6 +78,18 @@ export default function DiscoverView({
         );
       })()}
 
+      {recommendationShelves.map((shelf, index) => (
+        <PosterShelf
+          key={`${index}-${shelf.title}`}
+          title={shelf.title}
+          items={shelf.items.map((item) => ({
+            ...item,
+            id: item.tmdbId,
+            releaseDate: item.releaseDate || item.year,
+          }))}
+          onSelect={onSelect}
+        />
+      ))}
       <PosterShelf title="Trending Now" items={trending} onSelect={onSelect} />
       <PosterShelf title="Popular Movies" items={popMovies} onSelect={onSelect} />
       <PosterShelf title="Popular TV Shows" items={popTV} onSelect={onSelect} />

@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - Discover Tab
 
 struct TVDiscoverTab: View {
+    @Environment(JellyfinService.self) private var jellyfin
     @Environment(TVSeerrService.self) private var seerr
     @State private var showSignIn = false
     @State private var isSigningIn = false
@@ -22,6 +23,9 @@ struct TVDiscoverTab: View {
                         TVDiscoverHeroBanner(item: hero, onSelect: { onSelect(hero) })
                             .padding(.horizontal, 80)
                             .focusSection()
+                    }
+                    ForEach(Array(CineraServerClient.shared.shelves.enumerated()), id: \.offset) { _, shelf in
+                        TVSeerrShelf(title: shelf.title, items: shelf.items.map(\.tvMediaItem), onSelect: onSelect)
                     }
                     if !seerr.trending.isEmpty {
                         TVSeerrShelf(title: "Trending Now", items: seerr.trending, onSelect: onSelect)
@@ -67,6 +71,9 @@ struct TVDiscoverTab: View {
             .background(tvObsidianBackground.ignoresSafeArea())
         .sheet(isPresented: $showSignIn) {
             TVSignInView(isSigningIn: $isSigningIn)
+        }
+        .task(id: jellyfin.accessToken) {
+            await CineraServerClient.shared.refreshRecommendations(jellyfin: jellyfin)
         }
         .task {
             if seerr.trending.isEmpty {
@@ -159,7 +166,7 @@ private struct TVSeerrShelf: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 48) {
-                    ForEach(items) { item in
+                    ForEach(items, id: \.self) { item in
                         VStack(alignment: .leading, spacing: 14) {
                             Button {
                                 onSelect(item)

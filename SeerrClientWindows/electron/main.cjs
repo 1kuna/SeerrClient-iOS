@@ -503,6 +503,73 @@ function activePlayNowBase() {
   }
 }
 
+async function cineraRequest(path, { body, contentType, timeout = 8000 } = {}) {
+  if (!state.jellyfinToken) throw new Error('Sign in to use Cinera Server.');
+  const url = new URL(activePlayNowBase() + path);
+  url.searchParams.set('api_key', state.jellyfinToken);
+  let response;
+  try {
+    response = await fetch(url, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: contentType ? { 'Content-Type': contentType } : undefined,
+      body,
+      signal: AbortSignal.timeout(timeout),
+    });
+  } catch (_) {
+    throw new Error('Could not reach Cinera Server.');
+  }
+  if (response.status === 404) throw new Error('This feature is unavailable on this server.');
+  if (response.status === 400) throw new Error('Check that the export matches the selected source.');
+  if (response.status === 413) throw new Error('Choose a watch history export no larger than 32 MB.');
+  if (!response.ok) throw new Error('Cinera Server could not complete the request.');
+  return response.json();
+}
+
+ipcMain.handle('cinera:recommendations', () =>
+  cineraRequest('/api/recommendations').catch(() => ({ shelves: [] }))
+);
+
+ipcMain.handle('cinera:importHistory', async (_, { provider, content }) => {
+  if (!['netflix', 'letterboxd', 'trakt', 'simkl'].includes(provider) || typeof content !== 'string') {
+    throw new Error('Choose a supported source and export file.');
+  }
+  const isCSV = provider === 'netflix' || provider === 'letterboxd';
+  try {
+    const result = await cineraRequest('/api/import/' + provider, {
+      body: content,
+      contentType: isCSV ? 'text/csv; charset=utf-8' : 'application/json',
+      timeout: 120000,
+    });
+    return result.ok ? result : { error: 'Watch history could not be imported.' };
+  } catch (error) {
+    return { error: error instanceof SyntaxError ? 'Watch history could not be imported.' : error.message };
+  }
+});
+
+ipcMain.handle('cinera:importRuns', () =>
+  cineraRequest('/api/import/runs').catch(() => ({ runs: [] }))
+);
+
+let devicePrefsWrite = Promise.resolve();
+ipcMain.handle('cinera:saveDevicePrefs', (_, { hdr }) => {
+  if (!['on', 'off', 'auto'].includes(hdr)) return null;
+  const token = state.jellyfinToken;
+  devicePrefsWrite = devicePrefsWrite.then(() => {
+    if (state.jellyfinToken !== token) return null;
+    return cineraRequest('/api/preferences/device', {
+      body: JSON.stringify({ deviceId: state.deviceId, hdr }),
+      contentType: 'application/json',
+      timeout: 4000,
+    }).catch(() => null);
+  });
+  return devicePrefsWrite;
+});
+
+ipcMain.handle('cinera:getDevicePrefs', () =>
+  cineraRequest('/api/preferences/device?deviceId=' + encodeURIComponent(state.deviceId), { timeout: 4000 })
+    .catch(() => null)
+);
+
 // PlayNow Sequential Streamer Status + Completed Hints + Saved PlayNow Progress
 ipcMain.handle('playnow:status', async () => {
   if (!state.jellyfinToken) return { items: [], completedNames: [], completedTmdbIds: [], playNowProgress: {}, baseURL: '' };

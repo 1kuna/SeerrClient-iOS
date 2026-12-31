@@ -33,6 +33,8 @@ export default function App() {
   const [loginErr, setLoginErr] = useState('');
 
   // Data
+  const [recommendationShelves, setRecommendationShelves] = useState([]);
+  const recommendationRequest = useRef(0);
   const [trending, setTrending] = useState([]);
   const [popMovies, setPopMovies] = useState([]);
   const [popTV, setPopTV] = useState([]);
@@ -259,6 +261,26 @@ export default function App() {
     }
   }, [watchedIds, refreshLibrary]);
 
+  const refreshRecommendations = useCallback(async () => {
+    const request = ++recommendationRequest.current;
+    let shelves = [];
+    try {
+      const result = await window.kunaAPI.cinera?.recommendations();
+      shelves = result?.shelves || [];
+    } catch (_) {}
+    if (request === recommendationRequest.current) setRecommendationShelves(shelves);
+  }, []);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    refreshRecommendations();
+    window.addEventListener('focus', refreshRecommendations);
+    return () => {
+      ++recommendationRequest.current;
+      window.removeEventListener('focus', refreshRecommendations);
+    };
+  }, [signedIn, cfg?.jellyfinToken, cfg?.activeRoute, refreshRecommendations]);
+
   useEffect(() => {
     if (!signedIn || !cfg) return;
     refreshDiscover();
@@ -371,6 +393,8 @@ export default function App() {
 
   async function handleSignOut() {
     await window.kunaAPI.auth.signOut();
+    ++recommendationRequest.current;
+    setRecommendationShelves([]);
     setSignedIn(false);
   }
 
@@ -513,6 +537,7 @@ export default function App() {
               <DiscoverView
                 activeDownloads={activeDownloads}
                 onShowDownloads={() => setTab('downloads')}
+                recommendationShelves={recommendationShelves}
                 trending={trending}
                 popMovies={popMovies}
                 popTV={popTV}
@@ -570,6 +595,7 @@ export default function App() {
                 setCfg={setCfg}
                 loginUsername={loginForm.username}
                 handleSignOut={handleSignOut}
+                onHistoryImported={refreshRecommendations}
                 showSettingsAdvanced={showSettingsAdvanced}
                 setShowSettingsAdvanced={setShowSettingsAdvanced}
               />
