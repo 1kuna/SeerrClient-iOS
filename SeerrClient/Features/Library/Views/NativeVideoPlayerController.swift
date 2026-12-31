@@ -5,6 +5,9 @@ import SwiftUI
 import AppKit
 #else
 import UIKit
+#if os(iOS)
+import UIKit.UIGestureRecognizerSubclass
+#endif
 #endif
 
 #if os(macOS)
@@ -46,6 +49,9 @@ struct NativeVideoPlayerController: UIViewControllerRepresentable {
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         controller.entersFullScreenWhenPlaybackBegins = false
         controller.exitsFullScreenWhenPlaybackEnds = false
+#endif
+#if os(iOS)
+        controller.view.addGestureRecognizer(PlaybackSurfaceTapGesture())
 #endif
         applySubtitleMenu(to: controller)
         return controller
@@ -92,5 +98,24 @@ struct NativeVideoPlayerController: UIViewControllerRepresentable {
         controller.transportBarCustomMenuItems = [menu]
 #endif
     }
+}
+#endif
+
+#if os(iOS)
+private final class PlaybackSurfaceTapGesture: UITapGestureRecognizer {
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+    }
+
+    // AVKit has a separate center-tap shortcut that toggles playback even while
+    // the controls are hidden. Give single taps priority over that shortcut so
+    // AVKit's own reveal gesture and the visible controls handle them normally.
+    override func shouldBeRequiredToFail(by otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        NSStringFromClass(type(of: otherGestureRecognizer)) == "AVCenterTapGestureRecognizer"
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 }
 #endif
