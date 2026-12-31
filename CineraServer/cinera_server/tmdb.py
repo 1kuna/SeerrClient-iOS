@@ -1,0 +1,84 @@
+"""Shared, cached TMDB lookup and recommendation fetcher."""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.parse
+import urllib.request
+
+from urllib.error import HTTPError
+
+from .db import Store
+
+
+class TMDB:
+    def __init__(self, key: str, store: Store):
+        self.key = key
+        self.store = store
+        self.retry_at = float('-inf')
+
+    def _get(self, path: str, **params) -> dict:
+        query = urllib.parse.urlencode(params)
+        cache_key = f"tmdb:{path}?{query}"
+        cached = self.store.cache_get(cache_key)
+        if cached is not None:
+            return cached
+        if not self.key or time.monotonic() < self.retry_at:
+            return {}
+        url = f"https://api.themoviedb.org/3/{path}?{query}"
+        url += "&" + urllib.parse.urlencode({"api_key": self.key})
+        try:
+            with urllib.request.urlopen(url, timeout=4) as response:
+                result = json.load(response)
+        except HTTPError as exc:
+            if exc.code in (401, 403, 429) or exc.code >= 500:
+                self.retry_at = time.monotonic() + 30
+            return {}
+        except (OSError, ValueError):
+            self.retry_at = time.monotonic() + 30
+            return {}
+        if not isinstance(result, dict):
+            return {}
+        self.store.cache_put(cache_key, result)
+        return result
+
+    @staticmethod
+    def _item(kind: str, item: dict, genre_names=None) -> dict:
+        date = item.get("release_date") or item.get("first_air_date") or ""
+        genres = [genre["name"] for genre in item.get("genres", [])]
+        if genre_names:
+            genres = [genre_names[key] for key in item.get("genre_ids", []) if key in genre_names]
+        return {"mediaType": kind, "tmdbId": item.get("id"),
+                "title": item.get("title") or item.get("name"), "year": date[:4] or None,
+                "genres": genres,
+                "posterPath": item.get("poster_path"), "overview": item.get("overview")}
+
+    def resolve(self, kind: str, title: str, year: int | None) -> dict | None:
+        params = {"query": title}
+        if year:
+            params["first_air_date_year" if kind == "tv" else "year"] = year
+        matches = [self._item(kind, result)
+                   for result in self._get(f"search/{kind}", **params).get("results", [])]
+        exact = [item for item in matches
+                 if (item["title"] or "").casefold() == title.casefold()
+                 and (not year or str(year) == item["year"])]
+        return exact[0] if len(exact) == 1 else None
+
+    def metadata(self, kind: str, tmdb_id: int) -> dict:
+        item = self._get(f"{kind}/{tmdb_id}")
+        return self._item(kind, item) if item else {}
+
+    def _list(self, kind: str, path: str) -> list[dict]:
+        results = self._get(path).get("results", [])
+        if not results:
+            return []
+        genres = self._get(f"genre/{kind}/list").get("genres", [])
+        names = {genre["id"]: genre["name"] for genre in genres}
+        return [self._item(kind, item, names) for item in results]
+
+    def related(self, kind: str, tmdb_id: int) -> list[dict]:
+        return self._list(kind, f"{kind}/{tmdb_id}/recommendations")
+
+    def popular(self, kind: str) -> list[dict]:
+        return self._list(kind, f"{kind}/popular")

@@ -1,0 +1,146 @@
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from cinera_server.db import Store
+from cinera_server.playback_profile import plan_playback, select_subtitle
+from cinera_server.recommendations import recommend
+from cinera_server.release_scorer import score_release
+
+
+class ReleaseScorerTests(unittest.TestCase):
+    def test_capture_and_junk_tags(self):
+        titles = [
+            "Wicked.2024.1080p.HDCAM.x264.COLLECTiVE",
+            "Deadpool.and.Wolverine.2024.1080p.CAM.x264",
+            "Dune.Part.Two.2024.1080p.HDTS.x264",
+            "Jurassic.World.Rebirth.2025.1080p.TELESYNC.X264",
+            "Gladiator.II.2024.1080p.TS.x265",
+            "The.Dark.Knight.2008.TC.XViD",
+            "The.Matrix.1999.WORKPRINT.XviD",
+            "Interstellar.2014.DVDSCR.XviD",
+            "The.Revenant.2015.SCREENER.720p",
+            "Inception.2010.R5.XviD",
+            "The.Batman.2022.1080p.HC.WEB-DL",
+            "Tenet.2020.1080p.KORSUB.WEBRip",
+            "Avatar.2009.1080p.3D.BluRay",
+            "Gravity.2013.1080p.HSBS.BluRay",
+            "Example.2024.720p.TSRip.x264.AAC",
+            "Example (2024) TeleSynch 720p HEVC",
+            "Example.2024.1080p.HDCAMRip.x264",
+            "Example.2024.1080p.HQCAM.x264",
+            "Example.2024.NEWCAM.1080p.HEVC",
+        ]
+        for title in titles:
+            with self.subTest(title=title):
+                self.assertTrue(score_release({"title": title, "seeders": 30})["blocked"])
+
+    def test_clean_release_tags(self):
+        titles = [
+            ("Cam.2018.1080p.NF.WEB-DL.DDP5.1.H264-NTb", 1080, "WEB-DL", "SDR"),
+            ("Parasite.2019.2160p.UHD.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-FraMeSToR", 2160, "Remux", "HDR10"),
+            ("Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.DV.HDR.HEVC.TrueHD.Atmos.7.1-FraMeSToR", 2160, "Remux", "Dolby Vision"),
+            ("The.Batman.2022.2160p.HDR10+.WEB-DL.H265", 2160, "WEB-DL", "HDR10+"),
+            ("Andor.S01E01.2160p.DSNP.WEB-DL.DDP5.1.Atmos.DV.H265-FLUX", 2160, "WEB-DL", "Dolby Vision"),
+            ("Severance.S02E01.2160p.ATVP.WEB-DL.DDP5.1.Atmos.HDR.H265-NTb", 2160, "WEB-DL", "HDR10"),
+            ("Fallout.S01E01.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX", 1080, "WEB-DL", "SDR"),
+            ("Oppenheimer.2023.2160p.MA.WEB-DL.DV.HDR.H265-FLUX", 2160, "WEB-DL", "Dolby Vision"),
+            ("Arrival.2016.1080p.BluRay.x264.DTS-HD.MA.7.1", 1080, "BluRay", "SDR"),
+            ("Barbie.2023.1080p.WEBRip.x264.AAC", 1080, "WEBRip", "SDR"),
+            ("Top.Gun.Maverick.2022.2160p.BluRay.DTS-X.7.1.x265", 2160, "BluRay", "SDR"),
+            ("The.Menu.2022.720p.WEBRip.x264.AAC", 720, "WEBRip", "SDR"),
+        ]
+        for title, resolution, source, hdr in titles:
+            with self.subTest(title=title):
+                result = score_release({"title": title, "seeders": 1})
+                self.assertFalse(result["blocked"])
+                self.assertEqual((result["resolution"], result["source"], result["hdr"]),
+                                 (resolution, source, hdr))
+        atmos = score_release({"title": titles[4][0]})
+        self.assertEqual((atmos["audio"], atmos["origin"], atmos["group"]),
+                         ("DD+ Atmos", "DSNP", "flux"))
+
+    def test_preference_reorders_compact_and_max(self):
+        compact = {"title": "Dune.2021.2160p.ATVP.WEB-DL.DV.HDR.H265-FLUX",
+                   "size": 13_000_000_000, "seeders": 45}
+        remux = {"title": "Dune.2021.2160p.BluRay.REMUX.DV.TrueHD.Atmos-FraMeSToR",
+                 "size": 69_000_000_000, "seeders": 45}
+        hd = {"title": "Dune.2021.1080p.BluRay.x264-NTb", "size": 8_000_000_000, "seeders": 45}
+        score = lambda release, preset: score_release(release, preset)["score"]
+        self.assertGreater(score(compact, "4k_compact"), score(remux, "4k_compact"))
+        self.assertGreater(score(remux, "4k_max"), score(compact, "4k_max"))
+        self.assertGreater(score(hd, "1080p"), score(compact, "1080p"))
+
+    def test_seed_health_hdr_repack_and_group(self):
+        compact = {"title": "Example.2022.2160p.NF.WEB-DL.HDR.HEVC-NTb",
+                   "size": 9_000_000_000, "seeders": 7}
+        score = lambda release, **options: score_release(release, **options)["score"]
+        sdr = {**compact, "title": compact["title"].replace(".HDR", "")}
+        self.assertGreater(score(compact), score(sdr))
+        self.assertLess(score(compact, prefer_hdr=False), score(sdr, prefer_hdr=False))
+        self.assertGreater(score({**compact, "seeders": 80}), score(compact))
+        self.assertTrue(score_release({**compact, "seeders": 0})["blocked"])
+        self.assertFalse(score_release({**compact, "seeders": 0, "protocol": "usenet"})["blocked"])
+        self.assertGreater(score({**compact, "title": compact["title"] + ".REPACK", "releaseGroup": "NTb"}),
+                           score(compact))
+        self.assertGreater(score(compact), score({**compact, "releaseGroup": "YTS.MX"}))
+
+
+class PlaybackTests(unittest.TestCase):
+    def test_hdr_preference_and_direct_play(self):
+        media = {"hdr": "Dolby Vision"}
+        self.assertEqual(plan_playback(media, {"supportsHdr": True})["mode"], "direct_play")
+        self.assertTrue(plan_playback(media, {})["toneMap"])
+        self.assertFalse(plan_playback(media, {}, "on")["toneMap"])
+        self.assertEqual(plan_playback(media, {"supportsHdr": True}, "off")["mode"], "transcode")
+        self.assertFalse(plan_playback({"hdr": False}, {}, "off")["toneMap"])
+        self.assertEqual(plan_playback(media, {"supportsDirectPlay": False}, "on")["mode"], "transcode")
+
+    def test_subtitle_precedence(self):
+        embedded = {"Language": "eng", "Codec": "mov_text", "IsDefault": True}
+        other = {"language": "fr", "external": True, "codec": "srt"}
+        external = {"language": "en", "external": True, "codec": "srt"}
+        self.assertEqual(select_subtitle([other, embedded, external]), external)
+        self.assertEqual(select_subtitle([embedded]), embedded)
+        self.assertEqual(select_subtitle([external, other], "fr"), other)
+        self.assertIsNone(select_subtitle([other]))
+
+
+def item(media_id, title, kind="movie", year=2020, genres=("Drama",)):
+    return {"tmdbId": media_id, "title": title, "mediaType": kind, "year": year, "genres": list(genres)}
+
+
+class SampleFetcher:
+    def metadata(self, kind, media_id):
+        return item(media_id, f"Anchor {media_id}", kind)
+
+    def related(self, kind, media_id):
+        return [item(1, "Seen"), item(3, "Already on disk"), item(4, "Match"),
+                item(5, "Unresolved"), item(6, "Other genre", genres=("Action",))]
+
+    def popular(self, kind):
+        return [item(7, "Bestseller", kind)]
+
+
+class RecommendationTests(unittest.TestCase):
+    def test_shelves_profile_and_exclusions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "cinera.db")
+            store.record({**item(1, "Seen"), "source": "trakt", "completed": True,
+                          "ts": "2026-12-26", "rating": 10})
+            store.record({**item(2, "Earlier", genres=("Romance",)), "source": "letterboxd",
+                          "completed": True, "ts": "2020-01-01", "rating": 5})
+            store.record({"title": "Unresolved", "completed": True})
+            results = recommend(store, SampleFetcher(), ["movie-3", "tv-7"],
+                                datetime(2026, 12, 30, tzinfo=timezone.utc))
+        rows = results["shelves"]
+        self.assertEqual(rows[0]["title"], "Top Picks For You")
+        self.assertEqual(rows[1]["title"], "Because You Watched Anchor 1")
+        self.assertEqual([entry["tmdbId"] for entry in rows[1]["items"]], [4, 6])
+        self.assertEqual([entry["tmdbId"] for entry in rows[0]["items"]], [4, 6, 7])
+        self.assertGreater(results["profile"]["genres"]["Drama"], 1)
+        self.assertIn(2020, results["profile"]["decades"])

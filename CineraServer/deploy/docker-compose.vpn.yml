@@ -1,0 +1,9 @@
+services:
+  cinera-server:
+    environment:
+      QBIT_URL: http://gluetun:8080
+  qbittorrent:
+    network_mode: service:gluetun
+    ports: !reset []
+  gluetun:
+    ports: ["127.0.0.1:8080:8080"]

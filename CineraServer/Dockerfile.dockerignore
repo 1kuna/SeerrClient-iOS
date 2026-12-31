@@ -1,0 +1,5 @@
+**
+!CineraServer/
+!CineraServer/server.py
+!CineraServer/cinera_server/
+!CineraServer/cinera_server/*.py

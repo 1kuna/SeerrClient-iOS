@@ -1,0 +1,149 @@
+import json
+import sys
+import tempfile
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from cinera_server.db import Store
+from cinera_server.importers import import_history
+from cinera_server.tmdb import TMDB
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.path = self.root / "cinera.db"
+
+    def test_legacy_migration_preserves_order_and_progress(self):
+        history = self.root / "watch_history.jsonl"
+        entries = [{"source": "watched_complete", "tmdbId": "21", "watchedPercent": 85},
+                   {"source": "manual_watched", "tmdbId": "21", "watched": False},
+                   {"source": "library_delete", "tmdbId": 25, "completed": True}]
+        history.write_text("\n".join(json.dumps(row) for row in entries) + "\ntruncated\n")
+        progress = {"hash": {"positionSeconds": 55, "updatedAt": time.time()}}
+        (self.root / "playnow_progress.json").write_text(json.dumps(progress))
+        with self.assertLogs(level="WARNING"):
+            store = Store(self.path)
+        self.assertEqual(store.history()["entries"], entries)
+        self.assertEqual(store.history()["watchedTmdbIds"], [25])
+        self.assertEqual(store.progress(), progress)
+        history.write_text(json.dumps({"tmdbId": "99", "played": True}))
+        restarted = Store(self.path)
+        self.assertEqual(restarted.history()["entries"], entries)
+        self.assertEqual(restarted.progress(), progress)
+
+    def test_device_and_progress_are_persistent_and_isolated(self):
+        store = Store(self.path)
+        self.assertEqual(store.preference("display")["hdr"], "auto")
+        store.save_preference("display", "on")
+        now = time.time()
+        store.save_progress("hash", {"updatedAt": now, "positionSeconds": 40})
+        store.save_progress("hash", {"updatedAt": now - 20, "positionSeconds": 20})
+        store.save_progress("old", {"updatedAt": now - 15 * 86400})
+        restarted = Store(self.path)
+        self.assertEqual(restarted.preference("display")["hdr"], "on")
+        self.assertEqual(restarted.preference("other")["hdr"], "auto")
+        self.assertEqual(set(restarted.progress()), {"hash"})
+        self.assertEqual(restarted.progress()["hash"]["positionSeconds"], 40)
+
+    def test_completion_and_delete_keep_permanent_state(self):
+        store = Store(self.path)
+        for source, complete in (("watched_complete", True), ("library_delete", False)):
+            store.record({"tmdbId": 7, "source": source, "completed": complete})
+        self.assertEqual(store.history()["watchedTmdbIds"], [7])
+        self.assertEqual(len(store.history()["entries"]), 2)
+
+    def test_concurrent_import_is_deduplicated(self):
+        store = Store(self.path)
+        data = "Title,Date\nExample,12/18/25\n"
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            runs = list(pool.map(lambda _: import_history(store, "netflix", data), range(8)))
+        self.assertEqual(sum(run["imported"] for run in runs), 1)
+        self.assertEqual(len(store.import_runs()), 8)
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.store = Store(Path(temp.name) / "cinera.db")
+
+    def verify_import(self, source, payload, count, resolver=None):
+        first = import_history(self.store, source, payload, resolver)
+        second = import_history(self.store, source, payload, resolver)
+        self.assertEqual((first["imported"], second["imported"], second["skipped"]), (count, 0, count))
+        self.assertEqual(len(self.store.import_runs()), 2)
+        return self.store.history()["entries"]
+
+    def test_netflix_show_normalization_and_dates(self):
+        payload = ('\ufeffTitle,Date\n"Example: Season 1: Episode 2",2/3/25\n'
+                   '"Example: Season 1: Episode 3",2/3/25\n"Example, The Movie",12/31/2025\n')
+        first = import_history(self.store, "netflix", payload)
+        self.assertEqual((first["imported"], first["skipped"]), (2, 1))
+        self.assertEqual(import_history(self.store, "netflix", payload)["imported"], 0)
+        show, movie = self.store.history()["entries"]
+        self.assertEqual((show["title"], show["mediaType"], show["ts"]),
+                         ("Example", "tv", "2025-02-03T00:00:00+00:00"))
+        self.assertEqual((movie["title"], movie["mediaType"]), ("Example, The Movie", "movie"))
+
+    def test_letterboxd_diary_and_ratings_with_resolver(self):
+        payload = ("Date,Name,Year,Letterboxd URI,Rating,Watched Date\n"
+                   "2025-01-01,Example,2022,,4.5,2024-12-30\n")
+        def resolver(kind, title, year):
+            self.assertEqual((kind, title, year), ("movie", "Example", 2022))
+            return {"tmdbId": 301}
+        event, = self.verify_import("letterboxd", payload, 1, resolver)
+        self.assertEqual((event["tmdbId"], event["rating"], event["ts"]),
+                         (301, 9, "2024-12-30T00:00:00+00:00"))
+        self.assertEqual(self.store.history()["watchedTmdbIds"], [301])
+
+    def test_letterboxd_watched_csv_when_rating_missing(self):
+        event, = self.verify_import(
+            "letterboxd", "Date,Name,Year,Letterboxd URI\n2024-12-30,Example,2022,\n", 1
+        )
+        self.assertIsNone(event["rating"])
+        self.assertTrue(event["completed"])
+
+    def test_trakt_movie_and_show_arrays(self):
+        payload = {"movies": [{"movie": {"title": "Movie", "year": 2010, "ids": {"tmdb": 111}},
+                               "last_watched_at": "2024-12-30T09:00:00-05:00", "rating": 8}],
+                   "shows": [{"show": {"title": "TV", "ids": {"tmdb": 222}},
+                              "last_watched_at": "2025-01-01T00:00:00Z"}]}
+        movie, show = self.verify_import("trakt", json.dumps(payload), 2)
+        self.assertEqual((movie["ts"], movie["rating"]), ("2024-12-30T14:00:00+00:00", 8))
+        self.assertEqual((show["tmdbId"], show["mediaType"]), (222, "tv"))
+
+    def test_simkl_wrapped_items_and_user_ratings(self):
+        payload = {"data": {"movies": [{"title": "Movie", "ids": {"tmdb": "10"},
+                                        "status": "completed", "user_rating": 9}],
+                            "shows": [{"show": {"title": "Show", "ids": {"tmdb": 20}},
+                                       "last_watched_at": "2025-02-20T00:00:00Z"},
+                                      {"title": "Later", "status": "plantowatch"}]}}
+        movie, show = self.verify_import("simkl", payload, 2)
+        self.assertEqual((movie["tmdbId"], movie["rating"], show["tmdbId"]), (10, 9, 20))
+
+    def test_backfill_does_not_override_manual_unwatch(self):
+        self.store.record({"source": "manual_watched", "tmdbId": 43, "watched": False})
+        import_history(self.store, "trakt", [{"title": "Example", "ids": {"tmdb": 43}}])
+        self.assertEqual(self.store.history()["watchedTmdbIds"], [])
+        self.assertNotIn(("movie", "43"), self.store.history()["watched"])
+
+    def test_tmdb_offline_does_not_prevent_import_or_cache_use(self):
+        with patch("cinera_server.tmdb.urllib.request.urlopen", side_effect=OSError) as request:
+            client = TMDB("", self.store)
+            self.assertIsNone(client.resolve("movie", "Example", None))
+            request.assert_not_called()
+            self.store.cache_put("tmdb:search/movie?query=Example", {
+                "results": [{"id": 31, "title": "Example", "release_date": "2020-01-01"}]
+            })
+            self.assertEqual(client.resolve("movie", "Example", None)["tmdbId"], 31)
+            self.assertEqual(import_history(self.store, "netflix", "Title,Date\nUnknown,1/1/26\n",
+                                            client.resolve)["imported"], 1)
+            request.assert_not_called()

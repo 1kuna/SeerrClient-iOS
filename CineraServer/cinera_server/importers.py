@@ -1,0 +1,146 @@
+"""Normalize exports into idempotent watch events."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+from datetime import datetime, timezone
+
+from .db import Store, media_identity
+
+SOURCES = ("netflix", "letterboxd", "trakt", "simkl")
+
+
+def _date(value) -> str | None:
+    value = str(value or "").strip()
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        for pattern in ("%m/%d/%y", "%m/%d/%Y"):
+            try:
+                parsed = datetime.strptime(value, pattern)
+                break
+            except ValueError:
+                continue
+        else:
+            return None
+    return (parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else
+            parsed.astimezone(timezone.utc)).isoformat()
+
+
+def _int(value) -> int | None:
+    raw = str(value or "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
+def _rating(value, scale: int) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(number * 10 / scale, 2) if 0 < number <= scale else None
+
+
+def _csv(raw: str, required: set[str]):
+    reader = csv.DictReader(io.StringIO(raw.lstrip("\ufeff")))
+    if not required.issubset(reader.fieldnames or []):
+        raise ValueError(f"CSV must have these columns: {', '.join(sorted(required))}")
+    return reader
+
+
+def _netflix(raw: str):
+    tv_marker = re.compile(
+        r":\s*(?:(?:season|series|part|volume|chapter|episode)\s+\d|limited series\b)",
+        re.I,
+    )
+    for row in _csv(raw, {"Title", "Date"}):
+        title = row["Title"] or ""
+        match = tv_marker.search(title)
+        if match:
+            title = title[:match.start()]
+        yield {"title": title, "mediaType": "tv" if match else "movie",
+               "ts": _date(row["Date"]), "completed": True}
+
+
+def _letterboxd(raw: str):
+    for row in _csv(raw, {"Name", "Year"}):
+        rating = _rating(row.get("Rating"), 5)
+        watched = row.get("Watched Date") or row.get("Date")
+        yield {"title": row["Name"], "mediaType": "movie", "year": _int(row["Year"]),
+               "ts": _date(watched), "rating": rating, "completed": True}
+
+
+def _external(data):
+    if isinstance(data, str):
+        data = json.loads(data.lstrip("\ufeff"))
+    if isinstance(data, list):
+        items = [(None, item) for item in data]
+    elif isinstance(data, dict):
+        if "data" in data and isinstance(data["data"], (dict, list)):
+            yield from _external(data["data"])
+            return
+        groups = {"movies": "movie", "shows": "tv", "tv": "tv", "anime": "tv",
+                  "history": None, "ratings": None, "watched": None}
+        items = [(groups[key], item) for key, rows in data.items()
+                 if key in groups and isinstance(rows, list) for item in rows]
+        if not items and not any(key in data for key in groups):
+            raise ValueError("Unrecognized JSON export")
+    else:
+        raise ValueError("Expected a JSON object or list")
+    for default, row in items:
+        if not isinstance(row, dict):
+            continue
+        kind = row.get("type") or default
+        if kind in ("tv", "show", "episode", "season") or "show" in row:
+            media, kind = row.get("show") or row, "tv"
+        else:
+            media, kind = row.get("movie") or row, "movie"
+        if not isinstance(media, dict):
+            continue
+        ids = media.get("ids") or {}
+        when = _date(row.get("last_watched_at") or row.get("watched_at") or row.get("rated_at"))
+        rating = _rating(row.get("rating") or row.get("user_rating"), 10)
+        status = row.get("status")
+        if status in ("plantowatch", "plan_to_watch", "hold", "dropped") and not when:
+            continue
+        yield {"title": media.get("title") or media.get("name"), "mediaType": kind,
+               "tmdbId": _int(ids.get("tmdb")) if isinstance(ids, dict) else None,
+               "year": _int(media.get("year")), "ts": when, "rating": rating,
+               "completed": bool(when or row.get("plays") or status in (None, "completed", "watching"))}
+
+
+def import_history(store: Store, source: str, data, resolver=None) -> dict:
+    """Import CSV text or parsed JSON, optionally resolving unlinked titles."""
+    if source not in SOURCES:
+        raise ValueError("Unknown import provider")
+    if source in ("netflix", "letterboxd"):
+        if not isinstance(data, str):
+            raise ValueError("Expected CSV text")
+        events = (_netflix if source == "netflix" else _letterboxd)(data)
+    else:
+        events = _external(data)
+    normalized = []
+    matches = {}
+    for event in events:
+        event["title"] = str(event["title"] or "").strip()
+        event["source"] = source
+        if not event["title"] and not event.get("tmdbId"):
+            continue
+        kind, identity = media_identity(event)
+        # Use the source identity for deduplication even when TMDB resolution
+        # becomes available partway through a later import.
+        if resolver and not event.get("tmdbId"):
+            if (kind, identity) not in matches:
+                matches[kind, identity] = resolver(kind, event["title"], event.get("year"))
+            match = matches[kind, identity]
+            if match:
+                event["tmdbId"] = match.get("tmdbId")
+                event["year"] = event.get("year") or match.get("year")
+        key = json.dumps([source, kind, identity, event.get("ts"), event.get("rating"),
+                          event["completed"]], ensure_ascii=False)
+        normalized.append((key, event))
+    return store.import_events(source, normalized)

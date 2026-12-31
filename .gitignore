@@ -56,3 +56,8 @@ SeerrClientWindows/node_modules/
 SeerrClientWindows/dist/
 SeerrClientWindows/release/
 SeerrClientWindows/resources/mpv/
+
+# Cinera Server runtime state
+CineraServer/**/__pycache__/
+CineraServer/deploy/data/
+CineraServer/**/cinera.db*

@@ -1,0 +1,221 @@
+"""Permanent watch events and derived state in SQLite."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import time
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def media_identity(event: dict) -> tuple[str, str]:
+    kind = str(event.get("mediaType") or ("tv" if event.get("episodeTitle") else "movie")).lower()
+    kind = "tv" if kind in ("tv", "series", "show") else "movie"
+    media_id = str(event.get("tmdbId") or "").strip()
+    if media_id.isdigit() and int(media_id) > 0:
+        return kind, str(int(media_id))
+    title = " ".join(str(event.get("title") or "").casefold().split())
+    return kind, f"title:{title}:{event.get('year') or ''}" if title else ""
+
+
+class Store:
+    def __init__(self, path: Path, history_path: Path | None = None,
+                 progress_path: Path | None = None):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS watch_events (
+                    id INTEGER PRIMARY KEY, dedupe_key TEXT UNIQUE, payload TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS watched_state (
+                    kind TEXT NOT NULL, media_id TEXT NOT NULL, watched INTEGER NOT NULL,
+                    PRIMARY KEY(kind, media_id)
+                );
+                CREATE TABLE IF NOT EXISTS import_runs (
+                    id INTEGER PRIMARY KEY, source TEXT NOT NULL, created_at TEXT NOT NULL,
+                    imported INTEGER NOT NULL, skipped INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS device_preferences (
+                    device_id TEXT PRIMARY KEY, hdr TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS tmdb_cache (
+                    key TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS playnow_progress (
+                    key TEXT PRIMARY KEY, updated_at REAL NOT NULL, payload TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY);
+            """)
+        self._migrate_history(history_path or self.path.with_name("watch_history.jsonl"))
+        self._migrate_progress(progress_path or self.path.with_name("playnow_progress.json"))
+
+    @contextmanager
+    def _connection(self, write: bool = False):
+        with closing(sqlite3.connect(self.path, timeout=15)) as conn, conn:
+            conn.row_factory = sqlite3.Row
+            if write:
+                conn.execute("BEGIN IMMEDIATE")
+            yield conn
+
+    @staticmethod
+    def _record(conn, event: dict, key: str | None = None) -> bool:
+        inserted = conn.execute(
+            "INSERT INTO watch_events(dedupe_key, payload) VALUES (?, ?) "
+            "ON CONFLICT(dedupe_key) DO NOTHING", (key, json.dumps(event))
+        ).rowcount
+        kind, media_id = media_identity(event)
+        if inserted and media_id:
+            if event.get("source") == "manual_watched":
+                watched = bool(event.get("watched", True))
+            elif (event.get("completed") or event.get("played")
+                  or float(event.get("watchedPercent") or 0) >= 85):
+                watched = True
+            else:
+                return True
+            # Backfills preserve an explicit manual decision already in the store.
+            update = ("DO NOTHING" if key and key.startswith("import:") else
+                      "DO UPDATE SET watched=excluded.watched")
+            conn.execute(
+                "INSERT INTO watched_state VALUES (?, ?, ?) "
+                f"ON CONFLICT(kind, media_id) {update}", (kind, media_id, watched)
+            )
+        return bool(inserted)
+
+    def _migrate_history(self, path: Path):
+        with self._connection(write=True) as conn:
+            if not path.exists() or conn.execute(
+                "SELECT 1 FROM migrations WHERE name='legacy-history'"
+            ).fetchone():
+                return
+            with path.open(encoding="utf-8") as source:
+                for number, line in enumerate(source, 1):
+                    try:
+                        event = json.loads(line)
+                        if not isinstance(event, dict):
+                            raise ValueError("history row must be an object")
+                        float(event.get("watchedPercent") or 0)
+                    except (ValueError, TypeError):
+                        logging.warning("Skipping invalid legacy history row %d", number)
+                        continue
+                    self._record(conn, event)
+            conn.execute("INSERT INTO migrations VALUES ('legacy-history')")
+
+    def _migrate_progress(self, path: Path):
+        with self._connection(write=True) as conn:
+            if not path.exists() or conn.execute(
+                "SELECT 1 FROM migrations WHERE name='legacy-progress'"
+            ).fetchone():
+                return
+            try:
+                entries = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(entries, dict):
+                    raise ValueError("legacy progress must be an object")
+                rows = [(key, float(value.get("updatedAt") or 0), json.dumps(value))
+                        for key, value in entries.items() if isinstance(value, dict)]
+            except (ValueError, TypeError):
+                logging.warning("Could not migrate legacy progress. The source file was retained.")
+                return
+            conn.executemany("INSERT OR IGNORE INTO playnow_progress VALUES (?, ?, ?)", rows)
+            conn.execute("INSERT INTO migrations VALUES ('legacy-progress')")
+
+    def record(self, event: dict, key: str | None = None) -> bool:
+        with self._connection(write=True) as conn:
+            return self._record(conn, event, key)
+
+    def history(self) -> dict:
+        with self._connection() as conn:
+            conn.execute("BEGIN")
+            entries = [json.loads(row[0]) for row in conn.execute(
+                "SELECT payload FROM watch_events ORDER BY id"
+            )]
+            watched = {(row[0], row[1]) for row in conn.execute(
+                "SELECT kind, media_id FROM watched_state WHERE watched=1"
+            )}
+        # Replay the original cross-type ordering for the legacy flat ID list.
+        legacy = {}
+        for event in entries:
+            _, media_id = media_identity(event)
+            if not media_id.isdigit():
+                continue
+            if event.get("source") == "manual_watched":
+                legacy[int(media_id)] = bool(event.get("watched", True))
+            elif event.get("completed") or event.get("played") or float(
+                event.get("watchedPercent") or 0
+            ) >= 85:
+                if event.get("source") in ("netflix", "letterboxd", "simkl", "trakt"):
+                    legacy.setdefault(int(media_id), True)
+                else:
+                    legacy[int(media_id)] = True
+        return {"entries": entries, "watchedTmdbIds": sorted(
+            media_id for media_id, done in legacy.items() if done
+        ), "watched": watched}
+
+    def import_events(self, source: str, events: list[tuple[str, dict]]) -> dict:
+        with self._connection(write=True) as conn:
+            imported = sum(self._record(conn, event, f"import:{key}") for key, event in events)
+            run = {"source": source, "createdAt": timestamp(), "imported": imported,
+                   "skipped": len(events) - imported}
+            run["id"] = conn.execute(
+                "INSERT INTO import_runs(source, created_at, imported, skipped) VALUES (?, ?, ?, ?)",
+                tuple(run.values()),
+            ).lastrowid
+        return run
+
+    def import_runs(self) -> list[dict]:
+        with self._connection() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT id, source, created_at AS createdAt, imported, skipped "
+                "FROM import_runs ORDER BY id DESC"
+            )]
+
+    def save_progress(self, key: str, entry: dict):
+        with self._connection(write=True) as conn:
+            conn.execute(
+                "INSERT INTO playnow_progress VALUES (?, ?, ?) ON CONFLICT(key) "
+                "DO UPDATE SET updated_at=excluded.updated_at, payload=excluded.payload "
+                "WHERE excluded.updated_at >= playnow_progress.updated_at",
+                (key, entry["updatedAt"], json.dumps(entry)),
+            )
+            conn.execute("DELETE FROM playnow_progress WHERE updated_at < ?",
+                         (time.time() - 14 * 86400,))
+
+    def progress(self) -> dict:
+        with self._connection() as conn:
+            return {row[0]: json.loads(row[1]) for row in conn.execute(
+                "SELECT key, payload FROM playnow_progress"
+            )}
+
+    def preference(self, device_id: str) -> dict:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT hdr FROM device_preferences WHERE device_id=?", (device_id,)
+            ).fetchone()
+        return {"deviceId": device_id, "hdr": row[0] if row else "auto"}
+
+    def save_preference(self, device_id: str, hdr: str) -> dict:
+        if not device_id or hdr not in ("auto", "on", "off"):
+            raise ValueError("A deviceId and hdr of auto, on, or off are required")
+        with self._connection(write=True) as conn:
+            conn.execute("INSERT INTO device_preferences VALUES (?, ?) ON CONFLICT(device_id) "
+                         "DO UPDATE SET hdr=excluded.hdr", (device_id, hdr))
+        return {"deviceId": device_id, "hdr": hdr}
+
+    def cache_get(self, key: str):
+        with self._connection() as conn:
+            row = conn.execute("SELECT payload FROM tmdb_cache WHERE key=? AND expires_at>?",
+                               (key, time.time())).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def cache_put(self, key: str, payload, ttl: int = 7 * 86400):
+        with self._connection(write=True) as conn:
+            conn.execute("INSERT OR REPLACE INTO tmdb_cache VALUES (?, ?, ?)",
+                         (key, json.dumps(payload), time.time() + ttl))

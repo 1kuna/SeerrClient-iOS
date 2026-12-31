@@ -1,0 +1,292 @@
+"""Cinera's authenticated HTTP gateway."""
+
+import csv
+import json
+import logging
+import math
+import os
+import re
+import sqlite3
+import threading
+import time
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from . import playnow
+from .db import Store, timestamp
+from .handoff import Handoff
+from .importers import SOURCES, import_history
+from .integrations import APIError, Services
+from .playback_profile import plan_playback
+from .recommendations import recommend
+from .release_scorer import PRESETS, score_release
+from .tmdb import TMDB
+
+MAX_BODY_BYTES = 32 * 1024 * 1024
+VERSION = "0.2.0"
+
+
+class CineraServer(ThreadingHTTPServer):
+    def __init__(self, address, store: Store, *, services=None, token_validator=None, fetcher=None):
+        self.store = store
+        self.services = services if services is not None else Services()
+        self.token_validator = token_validator if token_validator is not None else self.services.validate_token
+        self.tmdb = TMDB(os.environ.get("TMDB_API_KEY", ""), store)
+        self.fetcher = fetcher if fetcher is not None else self.tmdb
+        self.handoff = Handoff(store, self.services)
+        self.telemetry = deque(maxlen=500)
+        self.telemetry_lock = threading.Lock()
+        super().__init__(address, Handler)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: CineraServer
+
+    def log_message(self, fmt, *args):
+        # HLS clients authenticate with a query string. Keep URLs out of logs.
+        pass
+
+    def _cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+
+    def _send(self, data, status=200, content_type="application/json", cache_control=None):
+        if content_type == "application/json":
+            data = json.dumps(data, allow_nan=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        if cache_control:
+            self.send_header("Cache-Control", cache_control)
+        self._cors()
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _token(self, query):
+        for name in ("api_key", "ApiKey"):
+            if name in query:
+                return query[name][0]
+        auth = self.headers.get("Authorization", "")
+        match = re.search(r'Token=(?:"([^"]+)"|([^,\s]+))', auth)
+        if match:
+            return match[1] or match[2]
+        return auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors()
+        self.end_headers()
+
+    def do_GET(self):
+        self._dispatch(False)
+
+    def do_POST(self):
+        self._dispatch(True)
+
+    def _dispatch(self, post: bool):
+        try:
+            url = urlsplit(self.path)
+            if not post and url.path == "/health":
+                return self._send({"ok": True})
+            query = parse_qs(url.query)
+            token = self._token(query)
+            if not self.server.token_validator(token):
+                return self._send({"error": "unauthorized"}, 401)
+            if post:
+                return self._post(url.path, token)
+            return self._get(url.path, token, query)
+        except APIError as exc:
+            return self._send({"ok": False, "error": str(exc)}, exc.status)
+        except (ValueError, TypeError, OverflowError, csv.Error) as exc:
+            logging.info("Invalid Cinera request (%s)", type(exc).__name__)
+            return self._send({"ok": False, "error": "invalid_request"}, 400)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except (OSError, sqlite3.Error) as exc:
+            logging.warning("Cinera request failed (%s)", type(exc).__name__)
+            return self._send({"ok": False, "error": "service_unavailable"}, 502)
+
+    def _body(self, provider=None):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length < 0 or length > MAX_BODY_BYTES:
+            raise APIError("Request body exceeds the supported size", 413)
+        raw = self.rfile.read(length).decode("utf-8-sig") if length else "{}"
+        if provider in ("netflix", "letterboxd") and self.headers.get_content_type() != "application/json":
+            return raw
+        data = json.loads(raw, parse_constant=self._invalid_number, parse_float=self._finite_float)
+        if provider:
+            if isinstance(data, dict) and "content" in data:
+                return data["content"]
+            return data
+        if not isinstance(data, dict):
+            raise ValueError("Expected JSON object")
+        return data
+
+    @staticmethod
+    def _invalid_number(value):
+        raise ValueError("Nonfinite JSON value")
+
+    @staticmethod
+    def _finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("Nonfinite JSON value")
+        return number
+
+    def _get(self, path, token, query):
+        store, services = self.server.store, self.server.services
+        if path == "/api/server/info":
+            return self._send({"name": "Cinera Server", "version": VERSION,
+                               "releasePresets": list(PRESETS), "importProviders": list(SOURCES)})
+        if path == "/api/recommendations":
+            library = services.library_ids(token) + query.get("inLibrary", [])
+            return self._send(recommend(store, self.server.fetcher, library))
+        if path == "/api/import/runs":
+            return self._send({"runs": store.import_runs()})
+        if path == "/api/preferences/device":
+            device_id = query.get("deviceId", [""])[0]
+            if not device_id:
+                raise ValueError("deviceId is required")
+            return self._send(store.preference(device_id))
+        if path == "/api/subtitles/status":
+            return self._send(services.subtitles())
+        if path == "/api/history":
+            history = store.history()
+            return self._send({key: history[key] for key in ("entries", "watchedTmdbIds")})
+        if path == "/api/handoff/current":
+            return self._send(self.server.handoff.current())
+        if path == "/api/telemetry":
+            with self.server.telemetry_lock:
+                events = list(self.server.telemetry)[-50:]
+            return self._send({"events": events})
+        if path == "/api/status":
+            with playnow.state_lock:
+                items = list(playnow.torrent_statuses.values())
+            names, ids = services.completed()
+            return self._send({"items": items, "completedNames": names, "completedTmdbIds": ids,
+                               "playNowProgress": store.progress()})
+        if path.startswith("/stream/"):
+            return self._stream(path, token)
+        return self._send({"error": "not_found"}, 404)
+
+    def _post(self, path, token):
+        store, services = self.server.store, self.server.services
+        if path.startswith("/api/import/"):
+            provider = path.removeprefix("/api/import/")
+            if provider not in SOURCES:
+                return self._send({"error": "not_found"}, 404)
+            run = import_history(store, provider, self._body(provider), self.server.tmdb.resolve)
+            return self._send({"ok": True, **run})
+        data = self._body()
+        if path == "/api/releases/score":
+            releases = data.get("releases")
+            if releases is None:
+                return self._send(score_release(data.get("release", data),
+                                                data.get("preset", "4k_compact"),
+                                                data.get("preferHdr", True)))
+            if not isinstance(releases, list) or not all(isinstance(release, dict) for release in releases):
+                raise ValueError("Expected a list of release objects")
+            rated = [score_release(release, data.get("preset", "4k_compact"),
+                                   data.get("preferHdr", True)) for release in releases]
+            return self._send({"releases": sorted(rated, key=lambda x: (x["blocked"], -x["score"]))})
+        if path == "/api/download/smart":
+            return self._send(services.smart_download(data))
+        if path == "/api/preferences/device":
+            return self._send(store.save_preference(str(data.get("deviceId") or "").strip(),
+                                                    data.get("hdr")))
+        if path == "/api/playback/plan":
+            preference = store.preference(str(data.get("deviceId") or ""))
+            return self._send(plan_playback(data.get("media") or {}, data.get("device") or {},
+                                            preference["hdr"], data.get("subtitles")))
+        if path == "/api/telemetry":
+            data["ts"] = time.time()
+            with self.server.telemetry_lock:
+                self.server.telemetry.append(data)
+            return self._send({"ok": True})
+        if path.startswith("/api/handoff/"):
+            return self._send(*self.server.handoff.post(path, data, token))
+        if path == "/api/history/watched":
+            media_id = str(data.get("tmdbId") or "").strip()
+            kind = str(data.get("mediaType") or "movie").strip()
+            title = str(data.get("title") or "").strip()
+            item_id = str(data.get("itemId") or "").strip()
+            watched = bool(data.get("watched", True))
+            store.record({"ts": timestamp(), "source": "manual_watched", "tmdbId": media_id,
+                          "mediaType": kind, "title": title, "itemId": item_id or None,
+                          "watched": watched, "completed": watched, "played": watched})
+            services.sync_watched(token, kind, media_id, item_id, watched)
+            return self._send({"ok": True, "tmdbId": media_id, "watched": watched})
+        if path == "/api/playnow/progress":
+            torrent_hash = str(data.get("hash") or "").strip()
+            title = str(data.get("title") or "").strip()
+            key = torrent_hash or title.lower()
+            pos, duration = (float(data.get(field) or 0)
+                             for field in ("positionSeconds", "durationSeconds"))
+            if not math.isfinite(pos) or not math.isfinite(duration):
+                raise ValueError("Invalid progress")
+            if key and pos > 0:
+                store.save_progress(key, {"hash": torrent_hash, "tmdbId": data.get("tmdbId"),
+                                          "title": title, "positionSeconds": round(pos, 2),
+                                          "durationSeconds": round(duration, 2) if duration > 0 else None,
+                                          "updatedAt": time.time()})
+            return self._send({"ok": True})
+        if path == "/api/tv/download-episodes":
+            try:
+                return self._send(services.download_episodes(data))
+            except APIError as exc:
+                if exc.status == 503:
+                    raise APIError("Sonarr API key not configured", 500) from exc
+                raise
+            except OSError as exc:
+                raise APIError("Sonarr episode download failed", 500) from exc
+        if path == "/api/library/delete":
+            return self._send(services.delete(store, token, data))
+        return self._send({"error": "not_found"}, 404)
+
+    def _stream(self, path, token):
+        parts = path.split("/")
+        if len(parts) != 4 or not re.fullmatch(r"[\w-]+\.(?:m3u8|ts)", parts[3]):
+            return self._send({"error": "not_found"}, 404)
+        torrent_hash, filename = parts[2:]
+        with playnow.state_lock:
+            info = playnow.torrent_statuses.get(torrent_hash) or {}
+            session = playnow.hls_sessions.get(torrent_hash) or {}
+            file_path = info.get("filePath") or session.get("file_path")
+        if not file_path:
+            return self._send({"error": "not_found"}, 404)
+        out_dir = playnow.ensure_hls_session(torrent_hash, file_path)
+        target = (out_dir / filename).resolve()
+        if not target.is_relative_to(out_dir.resolve()) or not target.is_file():
+            return self._send({"error": "not_found"}, 404)
+        data = target.read_bytes()
+        content_type = "video/mp2t"
+        if filename.endswith(".m3u8"):
+            query = urlencode({"api_key": token})
+            lines = data.decode("utf-8", errors="replace").splitlines()
+            data = ("\n".join(f"{line}?{query}" if line.endswith(".ts") and not line.startswith("#")
+                              else line for line in lines) + "\n").encode()
+            content_type = "application/vnd.apple.mpegurl"
+        return self._send(data, content_type=content_type, cache_control="no-cache")
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    path = Path(os.environ.get("CINERA_DB_PATH", "/data/playnow/cinera.db"))
+    history = os.environ.get("WATCH_HISTORY_PATH")
+    progress = os.environ.get("PLAYNOW_PROGRESS_PATH")
+    store = Store(path, Path(history) if history else None, Path(progress) if progress else None)
+    address = os.environ.get("CINERA_HOST", "0.0.0.0"), int(os.environ.get("CINERA_PORT", "8097"))
+    stop = threading.Event()
+    with CineraServer(address, store) as server:
+        if playnow.QBIT_URL:
+            threading.Thread(target=playnow.poller_loop, args=(stop,), daemon=True).start()
+        logging.info("Cinera Server listening on port %s", server.server_port)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop.set()

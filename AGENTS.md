@@ -6,6 +6,7 @@ Jellyfin, Seerr, and the NAS `playnow` gateway. Apple bundle ID
 
 ## Repo map
 
+- `CineraServer/` — self-hosted Python gateway, SQLite watch history, and Compose stack.
 - `.github/` — GitHub Actions CI (`ios-ci.yml`).
 - `SeerrClient/` — iOS app and shared Apple models, services (`JellyfinService`, `PlayNowService`, `HandoffManager`, `TVSeerrService`, `SeerrDownloadSupport`), and playback.
 - `SeerrClient.xcodeproj/` — generated Xcode project for all Apple targets.
@@ -27,6 +28,7 @@ with Xcode and the needed SDKs for Apple builds. Use `--wait` to return the
 command's exit status. The iOS test example uses an iPhone 17 Pro. If the worker
 has a different simulator model, use its name or run the iOS job in CI.
 
+- Cinera Server tests: `myce run --wait -- python3 -m unittest discover -s CineraServer/tests -v`
 - iOS build (Release): `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClient -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`
 - iOS tests: `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClient -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=latest' -only-testing:SeerrClientTests CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES test`
 - tvOS build (Release): `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClientTV -configuration Release -destination 'generic/platform=tvOS Simulator' CODE_SIGNING_ALLOWED=NO build`
