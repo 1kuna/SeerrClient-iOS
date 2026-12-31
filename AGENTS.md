@@ -51,7 +51,8 @@ Set `SCHEME` to `SeerrClient`, `SeerrClientTV`, or `SeerrClientMac` and
 `EXPORT_OPTIONS` to local paths outside the repo.
 
 - Archive: `xcodebuild -project SeerrClient.xcodeproj -scheme "$SCHEME" -configuration Release -destination "$DESTINATION" -archivePath "$ARCHIVE" DEVELOPMENT_TEAM=A74G8926JQ CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates archive`
-- Upload: `xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$EXPORT_DIR" -exportOptionsPlist "$EXPORT_OPTIONS" -allowProvisioningUpdates`
+- Upload (uses a per-run `TMPDIR` cleaned up on exit so `XcodeDistPipeline.~~~*` and `.xcdistributionlogs` don't leak in `/var/folders`):
+  `EXPORT_TMP="$(mktemp -d)" && trap 'rm -rf "$EXPORT_TMP"' EXIT && TMPDIR="$EXPORT_TMP" xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$EXPORT_DIR" -exportOptionsPlist "$EXPORT_OPTIONS" -allowProvisioningUpdates`
 
 The export plist uses `method=app-store-connect`, `destination=upload`,
 `signingStyle=automatic`, and `teamID=A74G8926JQ`. Export uploads directly
