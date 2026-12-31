@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - Discover Tab
 
 struct MacDiscoverTab: View {
+    @Environment(JellyfinService.self) private var jellyfin
     @Environment(TVSeerrService.self) private var seerr
     let onSelect: (TVMediaItem) -> Void
     let onHandoffTakeover: () -> Void
@@ -20,6 +21,9 @@ struct MacDiscoverTab: View {
                         .padding(.horizontal, 36)
                 }
 
+                ForEach(Array(CineraServerClient.shared.shelves.enumerated()), id: \.offset) { _, shelf in
+                    MacSeerrShelf(title: shelf.title, items: shelf.items.map(\.tvMediaItem), onSelect: onSelect)
+                }
                 if !seerr.trending.isEmpty {
                     MacSeerrShelf(title: "Trending Now", items: seerr.trending, onSelect: onSelect)
                 }
@@ -47,6 +51,9 @@ struct MacDiscoverTab: View {
             }
             .padding(.top, 28)
             .padding(.bottom, 48)
+        }
+        .task(id: jellyfin.accessToken) {
+            await CineraServerClient.shared.refreshRecommendations(jellyfin: jellyfin)
         }
         .task {
             if seerr.trending.isEmpty {
@@ -147,7 +154,7 @@ private struct MacSeerrShelf: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 20) {
-                    ForEach(items) { item in
+                    ForEach(items, id: \.self) { item in
                         MacPosterCard(
                             imageURL: item.posterURL,
                             title: item.displayTitle,

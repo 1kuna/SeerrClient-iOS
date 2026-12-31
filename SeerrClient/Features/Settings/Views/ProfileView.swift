@@ -89,6 +89,13 @@ struct ProfileView: View {
 
             RequestQualityPreferencesSection(preferences: requestPreferences)
 
+            Section {
+                NavigationLink("Import Watch History") {
+                    Form { WatchHistoryImportView() }
+                        .navigationTitle("Import Watch History")
+                }
+            }
+
             NotificationPreferencesSection(preferences: requestPreferences)
 
             AppearanceSection(

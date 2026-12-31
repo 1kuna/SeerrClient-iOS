@@ -30,6 +30,7 @@
 		2C959B9C1A49CFA96D1EB7BC /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C1CA9D6B752429F46BDF6A3 /* LibraryView.swift */; };
 		2D2D768987761922D2B813E2 /* MacBrowseTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = B75C405EC6FD48DCFBF3D6D3 /* MacBrowseTabs.swift */; };
 		2D532E27BE8FF1399DA2A3BF /* DiscoverMediaItemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0E8AF893654BCD6C39AC12 /* DiscoverMediaItemTests.swift */; };
+		2D8FFFCF053236215D43ECE6 /* WatchHistoryImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E46F3E845265905F306C421C /* WatchHistoryImportView.swift */; };
 		33A190A8A3D8C96D0AD93BAE /* RequestCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F9CACE529E1925DFDD5CF20 /* RequestCardView.swift */; };
 		34CEF5218E263CBBFF100346 /* AppStateNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88A731EEAB1D70AA7683A49C /* AppStateNavigationTests.swift */; };
 		3677B811CF68DBF8B285C3EB /* DownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBD50BD6F47ACF0448D3C988 /* DownloadsView.swift */; };
@@ -45,8 +46,10 @@
 		4A53C4364D7148F2F1325FC0 /* ProfileHeaderSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BB8BDD36E7E8BA1633E119B /* ProfileHeaderSection.swift */; };
 		4C7C52B874F8ADB62D37FB1F /* WatchlistViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 487D98B554FDDAA3F90661D4 /* WatchlistViewModelTests.swift */; };
 		4D7B10249E5F020CA9F95E68 /* HandoffManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4629382F36F0F114D9F22CFA /* HandoffManager.swift */; };
+		4E7B5D949815DDA415489F39 /* WatchHistoryImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E46F3E845265905F306C421C /* WatchHistoryImportView.swift */; };
 		50A385491AC7DE95CA94A5B8 /* CastCarouselView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA4D80AE934D8EE61E68CC5F /* CastCarouselView.swift */; };
 		5836E1B8DF927AD0FF62F670 /* DiscoverSliderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF2F9EE06CCC51F03BC5B4F6 /* DiscoverSliderView.swift */; };
+		5862A0B734C92FAAB89A797E /* CineraServerClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF35AA670224EBFB78786365 /* CineraServerClient.swift */; };
 		5959E5206D53D3F00FDD0479 /* DownloadModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D971516AA26BE4B9BDB0636F /* DownloadModels.swift */; };
 		5975F1292098B706A0F912CC /* RequestListViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E94315F99401F4011D8525FB /* RequestListViewModelTests.swift */; };
 		5A239FC7485D1E6856CDA523 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3A39CAB390F901F405228BCE /* Assets.xcassets */; };
@@ -82,6 +85,7 @@
 		8F59C875CEBBBEBED7087067 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64C47E6800275508DB03C916 /* ContentView.swift */; };
 		904A35C863CBE48F8DC6ADC7 /* ServerDetectionResultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66E1E51275191AF431112E6C /* ServerDetectionResultTests.swift */; };
 		90A14736E1D13B3C56831BB9 /* EpisodeListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D817ADAEC73E667AF2AACDDB /* EpisodeListView.swift */; };
+		91D4C8AD21A80F3BE195BE22 /* CineraServerClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF35AA670224EBFB78786365 /* CineraServerClient.swift */; };
 		96C066C75C2CBF615B50285E /* KeychainManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81677D5A77C4A46EED374C39 /* KeychainManager.swift */; };
 		979EA7945E2D6859688CE6FA /* VTTSubtitleParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8D8D8EF9D0916A15C3C549 /* VTTSubtitleParser.swift */; };
 		9984D7327D96E96DF674D6E2 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B80980E75F51890E352DE28 /* ProfileView.swift */; };
@@ -107,6 +111,7 @@
 		C12BC64A10A3EABA1E60330A /* PreferencesSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20ED935D15FD5F032B512695 /* PreferencesSections.swift */; };
 		C2A217200D4DFDD4FD190506 /* PlayNowService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF8649A19160BB008F3050F3 /* PlayNowService.swift */; };
 		C5A02404FE40B77A70EDCD9C /* PlayNowService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF8649A19160BB008F3050F3 /* PlayNowService.swift */; };
+		C5D462E73BCF12A5D1AC7577 /* CineraServerClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF35AA670224EBFB78786365 /* CineraServerClient.swift */; };
 		C81ACF65AEC85C2BE17AD7C8 /* MediaHorizontalRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52CACE715F2E81DB7F34E04B /* MediaHorizontalRowView.swift */; };
 		CA475D1D61AFE1CABBC9FC6B /* VTTSubtitleParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8D8D8EF9D0916A15C3C549 /* VTTSubtitleParser.swift */; };
 		CA8605D14239CC1AEA63810E /* APIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFC276DA8E190B9425423E1A /* APIError.swift */; };
@@ -135,6 +140,7 @@
 		E993B77992A98112EF184EF9 /* SearchFiltersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8691565367C74E25BBCE6CCA /* SearchFiltersView.swift */; };
 		EC8FF0FE880AC023DF8143C9 /* TrustManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0A21FB0924B241FDC4D8DC9 /* TrustManager.swift */; };
 		F0EA0C332F429674B0BD38F3 /* TvShowDetailViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C8F1D3BB4C54F0F6C79EC2F /* TvShowDetailViewModel.swift */; };
+		F12D9354F63CBC73267F9977 /* CineraServerClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21401ED1579C49E46DFD20EB /* CineraServerClientTests.swift */; };
 		F5E75B8DCEA4839422965BF1 /* APIEndpoints.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BA9BC8FEC91C03F2E9EF262 /* APIEndpoints.swift */; };
 		F75BA0AEB4BB680F1972D8BE /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6030A9DE0605079E246316FF /* NotificationManager.swift */; };
 		F93A91ED05D30FE65F02B9CC /* JellyfinModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18DCF91DBC1D2942B2AEB7C6 /* JellyfinModels.swift */; };
@@ -166,6 +172,7 @@
 		1C8F1D3BB4C54F0F6C79EC2F /* TvShowDetailViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TvShowDetailViewModel.swift; sourceTree = "<group>"; };
 		1D03BFDAA57BCFD1563B4547 /* AddServerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddServerView.swift; sourceTree = "<group>"; };
 		20ED935D15FD5F032B512695 /* PreferencesSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesSections.swift; sourceTree = "<group>"; };
+		21401ED1579C49E46DFD20EB /* CineraServerClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CineraServerClientTests.swift; sourceTree = "<group>"; };
 		22A2961EE205355F2D6C8DD8 /* TVBrowseTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVBrowseTabs.swift; sourceTree = "<group>"; };
 		24D8E93C23D9F12AF575DAA1 /* JellyfinService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyfinService.swift; sourceTree = "<group>"; };
 		26D69FF0243FC2E2CB88283B /* QBittorrentService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QBittorrentService.swift; sourceTree = "<group>"; };
@@ -234,6 +241,7 @@
 		B81A65B98733587C3A7EB12E /* DownloadMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadMonitor.swift; sourceTree = "<group>"; };
 		BC8D8D8EF9D0916A15C3C549 /* VTTSubtitleParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VTTSubtitleParser.swift; sourceTree = "<group>"; };
 		BF2F9EE06CCC51F03BC5B4F6 /* DiscoverSliderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverSliderView.swift; sourceTree = "<group>"; };
+		BF35AA670224EBFB78786365 /* CineraServerClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CineraServerClient.swift; sourceTree = "<group>"; };
 		BF8649A19160BB008F3050F3 /* PlayNowService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayNowService.swift; sourceTree = "<group>"; };
 		C4FE6055B66B1402A9BA91C3 /* ServerSetupViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerSetupViewModel.swift; sourceTree = "<group>"; };
 		C8BC76BF1804DBE874A3B3C7 /* JellyfinAndTelemetryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyfinAndTelemetryTests.swift; sourceTree = "<group>"; };
@@ -256,6 +264,7 @@
 		DBEB581AA47ACD7AC2BF46A2 /* ServerConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerConfiguration.swift; sourceTree = "<group>"; };
 		DFC5117590DD72AE3D81042E /* CastCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CastCardView.swift; sourceTree = "<group>"; };
 		E418DBD74F0261757BAE65C2 /* SeerrClient.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SeerrClient.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E46F3E845265905F306C421C /* WatchHistoryImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchHistoryImportView.swift; sourceTree = "<group>"; };
 		E4E772FA7B51A7222166D1DA /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		E64979A476B83BBC55926763 /* AppearanceSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceSection.swift; sourceTree = "<group>"; };
 		E69B950886B50BE2637AA796 /* TMDBImageURL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TMDBImageURL.swift; sourceTree = "<group>"; };
@@ -452,6 +461,7 @@
 		4E0E8D3B40AAB08036D179D7 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				BF35AA670224EBFB78786365 /* CineraServerClient.swift */,
 				B81A65B98733587C3A7EB12E /* DownloadMonitor.swift */,
 				4629382F36F0F114D9F22CFA /* HandoffManager.swift */,
 				24D8E93C23D9F12AF575DAA1 /* JellyfinService.swift */,
@@ -636,6 +646,7 @@
 				9BB8BDD36E7E8BA1633E119B /* ProfileHeaderSection.swift */,
 				6B80980E75F51890E352DE28 /* ProfileView.swift */,
 				B636B641B400144C5B4A9D6E /* ServerInfoSection.swift */,
+				E46F3E845265905F306C421C /* WatchHistoryImportView.swift */,
 				0008919C3BEB59A2D341CC18 /* WatchlistView.swift */,
 			);
 			path = Views;
@@ -793,6 +804,7 @@
 				3382CBACDCC430B31FF6B8B5 /* Models */,
 				78FA1B1F81C77921CDA259C2 /* ViewModels */,
 				88A731EEAB1D70AA7683A49C /* AppStateNavigationTests.swift */,
+				21401ED1579C49E46DFD20EB /* CineraServerClientTests.swift */,
 				D8955FC62E115BC14F7F5F62 /* HandoffSyncTests.swift */,
 			);
 			path = SeerrClientTests;
@@ -943,6 +955,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5862A0B734C92FAAB89A797E /* CineraServerClient.swift in Sources */,
 				E8932CA1185C88BEF52FAC36 /* HandoffManager.swift in Sources */,
 				0F4FE49F6125F70CB18337C9 /* JellyfinModels.swift in Sources */,
 				755440E03F1EF5D78872F302 /* JellyfinPlayerView.swift in Sources */,
@@ -959,6 +972,7 @@
 				DF7BB4FA012C6171A4343BE6 /* SharePlayManager.swift in Sources */,
 				9C329381D87F1E62986EDC40 /* TVSeerrService.swift in Sources */,
 				CA475D1D61AFE1CABBC9FC6B /* VTTSubtitleParser.swift in Sources */,
+				4E7B5D949815DDA415489F39 /* WatchHistoryImportView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -966,6 +980,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C5D462E73BCF12A5D1AC7577 /* CineraServerClient.swift in Sources */,
 				144FC45A2E72AE4978D05967 /* HandoffManager.swift in Sources */,
 				F93A91ED05D30FE65F02B9CC /* JellyfinModels.swift in Sources */,
 				11E95F114109472A8CD9CD36 /* JellyfinPlayerView.swift in Sources */,
@@ -999,6 +1014,7 @@
 				16D82132E6DC3882931D2C5C /* AuthViewModel.swift in Sources */,
 				B4D887908584618E9FC565BE /* CastCardView.swift in Sources */,
 				50A385491AC7DE95CA94A5B8 /* CastCarouselView.swift in Sources */,
+				91D4C8AD21A80F3BE195BE22 /* CineraServerClient.swift in Sources */,
 				3FE227C9394972D1A3363925 /* CollectionDetailView.swift in Sources */,
 				B1DA17D729954999F017920C /* CollectionDetailViewModel.swift in Sources */,
 				8F59C875CEBBBEBED7087067 /* ContentView.swift in Sources */,
@@ -1072,6 +1088,7 @@
 				F0EA0C332F429674B0BD38F3 /* TvShowDetailViewModel.swift in Sources */,
 				1F1ED67C740C5C90822E0EFC /* URLNormalizer.swift in Sources */,
 				979EA7945E2D6859688CE6FA /* VTTSubtitleParser.swift in Sources */,
+				2D8FFFCF053236215D43ECE6 /* WatchHistoryImportView.swift in Sources */,
 				0D2AAA4FFBC176FD640845F2 /* WatchlistView.swift in Sources */,
 				19430E3E200CE53AC7BB72DF /* WatchlistViewModel.swift in Sources */,
 			);
@@ -1082,6 +1099,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				34CEF5218E263CBBFF100346 /* AppStateNavigationTests.swift in Sources */,
+				F12D9354F63CBC73267F9977 /* CineraServerClientTests.swift in Sources */,
 				0C1B92BF51DFBB032B75A5AB /* CollectionDetailViewModelTests.swift in Sources */,
 				2D532E27BE8FF1399DA2A3BF /* DiscoverMediaItemTests.swift in Sources */,
 				A5F710DF3041140B595D226E /* DownloadModelsTests.swift in Sources */,

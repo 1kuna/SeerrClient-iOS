@@ -155,7 +155,16 @@ struct MacSettingsTab: View {
                     Toggle("Prefer 4K HDR on this Mac", isOn: $preferHDR)
                         .onChange(of: preferHDR) { _, newValue in
                             QualityPreset.preferHDR = newValue
+                            CineraServerClient.shared.syncDeviceHDR(preferHDR: newValue, jellyfin: jellyfin)
                         }
+                }
+                .padding(20)
+                .background(macCardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Import Watch History")
+                        .font(.headline)
+                    WatchHistoryImportView()
                 }
                 .padding(20)
                 .background(macCardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))

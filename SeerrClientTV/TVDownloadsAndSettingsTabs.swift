@@ -136,6 +136,7 @@ struct TVSettingsTab: View {
                 Toggle("Prefer 4K HDR on Apple TV", isOn: $preferHDR)
                     .onChange(of: preferHDR) { _, newValue in
                         QualityPreset.preferHDR = newValue
+                        CineraServerClient.shared.syncDeviceHDR(preferHDR: newValue, jellyfin: jellyfin)
                     }
             }
 

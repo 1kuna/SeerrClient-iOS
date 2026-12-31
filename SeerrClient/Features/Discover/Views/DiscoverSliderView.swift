@@ -17,11 +17,19 @@ import SwiftUI
 /// ```
 struct DiscoverSliderView: View {
 
-    /// The resolved content for this slider row.
-    let content: SliderContent
+    let title: String
+    let items: [DiscoverMediaItem]
+    var cardSize: MediaCardSize
 
-    /// Size of the media cards in this row.
-    var cardSize: MediaCardSize = .medium
+    init(content: SliderContent, cardSize: MediaCardSize = .medium) {
+        self.init(title: content.displayTitle, items: content.items, cardSize: cardSize)
+    }
+
+    init(title: String, items: [DiscoverMediaItem], cardSize: MediaCardSize) {
+        self.title = title
+        self.items = items
+        self.cardSize = cardSize
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -34,7 +42,7 @@ struct DiscoverSliderView: View {
 
     @ViewBuilder
     private var headerSection: some View {
-        Text(content.displayTitle)
+        Text(title)
             .font(.title3.bold())
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -47,7 +55,7 @@ struct DiscoverSliderView: View {
     private var cardScrollView: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 12) {
-                ForEach(content.items) { item in
+                ForEach(items, id: \.self) { item in
                     if item.isMovie {
                         NavigationLink(value: MovieNavDestination(id: item.id, title: item.displayTitle)) {
                             MediaCardView(item: item, size: cardSize)

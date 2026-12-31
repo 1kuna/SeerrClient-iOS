@@ -10,6 +10,7 @@ import UserNotifications
 // MARK: - RequestQualityPreferencesSection
 
 struct RequestQualityPreferencesSection: View {
+    @Environment(JellyfinService.self) private var jellyfin
     @Bindable var preferences: RequestPreferencesStore
 
     var body: some View {
@@ -22,6 +23,9 @@ struct RequestQualityPreferencesSection: View {
             }
 
             Toggle("Prefer 4K HDR on This Device", isOn: $preferences.preferHDR)
+                .onChange(of: preferences.preferHDR) { _, newValue in
+                    CineraServerClient.shared.syncDeviceHDR(preferHDR: newValue, jellyfin: jellyfin)
+                }
 
             HStack(spacing: 10) {
                 Image(systemName: preferences.defaultPreset.systemImage)

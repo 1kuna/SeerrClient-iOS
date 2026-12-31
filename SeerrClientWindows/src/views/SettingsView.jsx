@@ -7,11 +7,47 @@ const QUALITY_OPTIONS = [
   { id: '1080p', label: '1080p HD (Space Saver)' },
 ];
 
+const IMPORT_SOURCES = [
+  { id: 'netflix', label: 'Netflix CSV' },
+  { id: 'letterboxd', label: 'Letterboxd CSV' },
+  { id: 'trakt', label: 'Trakt JSON' },
+  { id: 'simkl', label: 'Simkl JSON' },
+];
+
 export default function SettingsView({
-  cfg, setCfg, loginUsername, handleSignOut, showSettingsAdvanced, setShowSettingsAdvanced,
+  cfg, setCfg, loginUsername, handleSignOut, onHistoryImported, showSettingsAdvanced, setShowSettingsAdvanced,
 }) {
   const [qualityPreset, setQualityPreset] = useState(() => localStorage.getItem('cinera_quality_preset') || '4k_compact');
-  const [hdrMode, setHdrMode] = useState(() => localStorage.getItem('cinera_hdr_mode') || 'auto');
+  const [preferHDR, setPreferHDR] = useState(() => localStorage.getItem('cinera_hdr_mode') !== 'off');
+  const [provider, setProvider] = useState('netflix');
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState('');
+
+  async function importWatchHistory(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > 32 * 1024 * 1024) {
+      setImportMessage('Choose a watch history export no larger than 32 MB.');
+      return;
+    }
+    setImporting(true);
+    setImportMessage('Importing watch history…');
+    try {
+      const content = await file.text();
+      const result = await window.kunaAPI.cinera?.importHistory({ provider, content });
+      if (result?.ok) {
+        setImportMessage(`Imported ${result.imported} titles (${result.skipped} skipped)`);
+        onHistoryImported();
+      } else {
+        setImportMessage(result?.error || 'Watch history import is unavailable on this server.');
+      }
+    } catch (_) {
+      setImportMessage('The export could not be imported. Check the file and your connection, then try again.');
+    } finally {
+      setImporting(false);
+    }
+  }
 
   return (
     <div style={{ maxWidth: 520, display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -40,28 +76,46 @@ export default function SettingsView({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 6, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 13.5 }}>HDR on this PC</div>
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>Prefer HDR when available, or stick to SDR on this display.</div>
-          </div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            {['auto', 'off'].map((m) => (
-              <button
-                key={m}
-                type="button"
-                className={hdrMode === m ? 'btn-primary' : 'btn-secondary'}
-                style={{ padding: '6px 12px', fontSize: 12 }}
-                onClick={() => {
-                  setHdrMode(m);
-                  try { localStorage.setItem('cinera_hdr_mode', m); } catch (_) {}
-                }}
-              >
-                {m === 'auto' ? 'Auto' : 'Off (SDR)'}
-              </button>
-            ))}
-          </div>
-        </div>
+        <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+          <span>Prefer 4K HDR on this PC</span>
+          <input
+            type="checkbox"
+            role="switch"
+            style={{ accentColor: '#3b82f6' }}
+            checked={preferHDR}
+            onChange={(event) => {
+              const next = event.target.checked;
+              const hdr = next ? 'on' : 'off';
+              setPreferHDR(next);
+              try { localStorage.setItem('cinera_hdr_mode', hdr); } catch (_) {}
+              window.kunaAPI.cinera?.saveDevicePrefs({ hdr }).catch(() => {});
+            }}
+          />
+        </label>
+      </div>
+
+      <div className="glass-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>Import Watch History</div>
+        <label htmlFor="history-source">Source</label>
+        <select
+          id="history-source"
+          className="input"
+          value={provider}
+          disabled={importing}
+          onChange={(event) => {
+            setProvider(event.target.value);
+            setImportMessage('');
+          }}
+        >
+          {IMPORT_SOURCES.map((source) => (
+            <option key={source.id} value={source.id} style={{ background: '#0b0f19', color: '#f8fafc' }}>
+              {source.label}
+            </option>
+          ))}
+        </select>
+        <label htmlFor="history-export">Export file</label>
+        <input id="history-export" className="input" type="file" accept=".csv,.json" disabled={importing} onChange={importWatchHistory} />
+        <div role="status" style={{ fontSize: 13, color: 'var(--muted)' }}>{importMessage}</div>
       </div>
 
       <div className="glass-card" style={{ padding: 20, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
