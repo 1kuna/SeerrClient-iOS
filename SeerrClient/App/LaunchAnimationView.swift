@@ -38,7 +38,11 @@ private struct LaunchFrame: View {
 
     private let gold = Color(red: 229/255, green: 184/255, blue: 92/255)
     private let ivory = Color(red: 1, green: 244/255, blue: 214/255)
-    private let mark = Image("BrandMascotTransparent").resizable()
+    // Resolve the catalog's 1x-only PNG once, including on Retina displays.
+    private static let artwork = UIImage(named: "BrandMascotTransparent")
+    private var mark: Image {
+        Image(uiImage: Self.artwork ?? UIImage()).resizable()
+    }
 
     var body: some View {
         GeometryReader { proxy in
