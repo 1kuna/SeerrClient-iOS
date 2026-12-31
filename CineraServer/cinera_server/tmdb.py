@@ -55,7 +55,8 @@ class TMDB:
             result = {"genres": result}
         if not isinstance(result, dict):
             return {}
-        self.store.cache_put(cache_key, result)
+        self.store.cache_put(cache_key, result, ttl=6 * 3600 if path.startswith("trending/")
+                             else 7 * 86400)
         return result
 
     @staticmethod
@@ -70,23 +71,36 @@ class TMDB:
             return "genres/movie", {}
         if path == "genre/tv/list":
             return "genres/tv", {}
-        return path, params
+        if path.startswith("trending/"):
+            return "discover/trending", {"mediaType": path.split("/")[1], "timeWindow": "week", "page": 1}
+        if path.startswith("discover/"):
+            kind = path.split("/")[1]
+            keys = {"with_genres": "genre", "with_keywords": "keywords",
+                    "vote_average.gte": "voteAverageGte", "vote_count.gte": "voteCountGte",
+                    "with_companies": "studio"}
+            query = {keys[key]: value for key, value in params.items() if key in keys}
+            if kind == "tv":
+                query.pop("studio", None)
+            return f"discover/{'movies' if kind == 'movie' else 'tv'}", {"page": 1, **query}
+        return path, {key: value for key, value in params.items() if key != "append_to_response"}
 
     @staticmethod
     def _item(kind: str, item: dict, genre_names=None) -> dict:
         date = (item.get("release_date") or item.get("first_air_date")
                 or item.get("releaseDate") or item.get("firstAirDate") or "")
-        genres = [genre["name"] for genre in item.get("genres", []) if isinstance(genre, dict) and genre.get("name")]
-        raw_genre_ids = item.get("genre_ids") or item.get("genreIds") or []
+        genres = [genre["name"] for genre in (item.get("genres") or []) if isinstance(genre, dict) and genre.get("name")]
+        raw_genre_ids = item.get("genre_ids") or item.get("genreIds") or [genre["id"] for genre in item.get("genres") or []
+                                                    if isinstance(genre, dict) and "id" in genre]
         if genre_names and raw_genre_ids:
             genres = [genre_names[key] for key in raw_genre_ids if key in genre_names]
         return {"mediaType": kind, "tmdbId": item.get("id"),
                 "title": item.get("title") or item.get("name"), "year": date[:4] or None,
                 "releaseDate": date or None,
-                "genres": genres,
+                "genres": genres, "genreIds": raw_genre_ids,
                 "posterPath": item.get("poster_path") or item.get("posterPath"),
                 "backdropPath": item.get("backdrop_path") or item.get("backdropPath"),
                 "voteAverage": item.get("vote_average") if item.get("vote_average") is not None else item.get("voteAverage"),
+                "voteCount": item.get("vote_count") if item.get("vote_count") is not None else item.get("voteCount"),
                 "overview": item.get("overview")}
 
     def resolve(self, kind: str, title: str, year: int | None) -> dict | None:
@@ -101,16 +115,49 @@ class TMDB:
                  and (not year or str(year) == item["year"])]
         return exact[0] if len(exact) == 1 else None
 
-    def metadata(self, kind: str, tmdb_id: int) -> dict:
-        item = self._get(f"{kind}/{tmdb_id}")
-        return self._item(kind, item) if item else {}
+    @staticmethod
+    def _named(rows: list[dict]) -> list[dict]:
+        return list({row["id"]: {"id": row["id"], "name": row.get("name")}
+                     for row in rows if row.get("id")}.values())
 
-    def _list(self, kind: str, path: str) -> list[dict]:
-        results = self._get(path).get("results", [])
+    def metadata(self, kind: str, tmdb_id: int) -> dict:
+        item = self._get(f"{kind}/{tmdb_id}", append_to_response="credits,keywords")
+        if not item:
+            return {}
+        credits = item.get("credits") or {}
+        crew = credits.get("crew") or []
+        cast = sorted(credits.get("cast") or [], key=lambda row: row.get("order") or 0)
+        keywords = item.get("keywords") or []
+        if isinstance(keywords, dict):
+            keywords = keywords.get("keywords") or keywords.get("results") or []
+        collection = item.get("belongs_to_collection") or item.get("collection") or {}
+        episode_runtime = item.get("episode_run_time") or item.get("episodeRunTime") or []
+        return {
+            **self._item(kind, item),
+            "directors": self._named([row for row in crew if row.get("job") == "Director"]),
+            "writers": self._named([row for row in crew if row.get("department") == "Writing"
+                                    or row.get("job") in {"Writer", "Screenplay", "Story", "Showrunner"}]),
+            "creators": self._named(item.get("created_by") or item.get("createdBy") or []),
+            "cast": self._named(cast)[:6],
+            "keywords": self._named(keywords),
+            "productionCompanies": self._named(item.get("production_companies")
+                                                or item.get("productionCompanies") or []),
+            "networks": self._named(item.get("networks") or []),
+            "collectionId": collection.get("id"),
+            "collectionName": collection.get("name"),
+            "runtime": item.get("runtime") or next(iter(episode_runtime), None),
+        }
+
+    def _genre_names(self, kind: str) -> dict:
+        return {genre["id"]: genre["name"]
+                for genre in self._get(f"genre/{kind}/list").get("genres", [])}
+
+    def _list(self, kind: str, path: str, **params) -> list[dict]:
+        results = [row for row in self._get(path, **params).get("results", [])
+                   if (row.get("media_type") or row.get("mediaType") or kind) == kind]
         if not results:
             return []
-        genres = self._get(f"genre/{kind}/list").get("genres", [])
-        names = {genre["id"]: genre["name"] for genre in genres}
+        names = self._genre_names(kind)
         return [self._item(kind, item, names) for item in results]
 
     def related(self, kind: str, tmdb_id: int) -> list[dict]:
@@ -118,3 +165,35 @@ class TMDB:
 
     def popular(self, kind: str) -> list[dict]:
         return self._list(kind, f"{kind}/popular")
+
+    def person_credits(self, person_id: int) -> list[dict]:
+        result = self._get(f"person/{person_id}/combined_credits")
+        items = {}
+        names = {}
+        for row in [*(result.get("cast") or []), *(result.get("crew") or [])]:
+            kind = row.get("media_type") or row.get("mediaType")
+            if kind not in ("movie", "tv") or not row.get("id"):
+                continue
+            if kind not in names:
+                names[kind] = self._genre_names(kind)
+            items[kind, row["id"]] = self._item(kind, row, names[kind])
+        return sorted(items.values(), key=lambda item: item.get("voteCount") or 0, reverse=True)
+
+    def discover(self, kind: str, *, genre_ids=None, keyword_ids=None, company_ids=None) -> list[dict]:
+        params = {"vote_average.gte": 5.8, "vote_count.gte": 20}
+        for key, values in (("with_genres", genre_ids), ("with_keywords", keyword_ids),
+                            ("with_companies", company_ids)):
+            if values:
+                params[key] = ",".join(sorted({str(value) for value in values}))
+        results = self._list(kind, f"discover/{kind}", **params)
+        # Seerr's TV discovery cannot query production companies.
+        if company_ids and kind == "tv" and not self.key and self.seerr_url:
+            expected = set(map(str, company_ids))
+            results = [item for item in results if expected <= {
+                str(company["id"]) for company in
+                self.metadata(kind, item["tmdbId"]).get("productionCompanies", [])
+            }]
+        return results
+
+    def trending(self, kind: str) -> list[dict]:
+        return self._list(kind, f"trending/{kind}/week")

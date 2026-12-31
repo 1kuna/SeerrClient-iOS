@@ -170,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(services.subtitles())
         if path == "/api/history":
             history = store.history()
-            return self._send({key: history[key] for key in ("entries", "watchedTmdbIds")})
+            return self._send({key: history[key] for key in ("entries", "watchedTmdbIds", "ratings", "ratingsByTmdbId")})
         if path == "/api/handoff/current":
             return self._send(self.server.handoff.current(user_id))
         if path == "/api/telemetry":
@@ -223,6 +223,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send({"ok": True})
         if path.startswith("/api/handoff/"):
             return self._send(*self.server.handoff.post(path, data, token, user_id))
+        if path == "/api/history/rating":
+            if "tier" not in data or not isinstance(data.get("markWatched", False), bool):
+                raise ValueError("A tier and optional boolean markWatched are required")
+            mark_watched = data.get("markWatched", False)
+            item_id = str(data.get("itemId") or "").strip()
+            rating = store.rate(data.get("mediaType"), str(data.get("tmdbId") or "").strip(),
+                                str(data.get("title") or "").strip(), data["tier"],
+                                mark_watched=mark_watched, item_id=item_id or None)
+            if mark_watched:
+                services.sync_watched(token, rating["mediaType"], rating["tmdbId"], item_id, True)
+            return self._send({"ok": True, **rating})
         if path == "/api/history/watched":
             media_id = str(data.get("tmdbId") or "").strip()
             kind = str(data.get("mediaType") or "movie").strip()

@@ -250,6 +250,82 @@ class HTTPTests(unittest.TestCase):
         delete_torrents.assert_called_once_with("/api/v2/torrents/delete",
                                                 {"hashes": "0|1|2|3", "deleteFiles": "true"})
 
+    def test_rating_round_trip_preserves_manual_unwatch_and_survives_restart(self):
+        data = {"tmdbId": 121, "mediaType": "movie", "title": "Example"}
+        self.call("/api/history/watched", {**data, "watched": False})
+        for tier in ("dislike", "like", "love", None, "dislike", "none"):
+            with self.subTest(tier=tier):
+                expected = None if tier == "none" else tier
+                response = self.call("/api/history/rating", {**data, "tier": tier})
+                self.assertEqual(response["tier"], expected)
+                history = self.call("/api/history")
+                self.assertEqual(history["ratings"], {"movie-121": tier} if expected else {})
+                self.assertEqual(history["ratingsByTmdbId"], {"121": tier} if expected else {})
+                self.assertEqual(history["watchedTmdbIds"], [])
+                self.assertEqual(history["entries"][-1]["source"], "manual_rating")
+                self.assertEqual(history["entries"][-1]["tier"], expected)
+        self.call("/api/history/rating", {**data, "tier": "love", "markWatched": True})
+        self.call("/api/history/rating", {**data, "tier": "like"})
+        self.server.store = Store(self.root / "cinera.db")
+        history = self.call("/api/history")
+        self.assertEqual(history["watchedTmdbIds"], [121])
+        self.assertEqual(history["ratings"], {"movie-121": "like"})
+        self.call("/api/history/rating", {**data, "mediaType": "tv", "tier": "love"})
+        history = self.call("/api/history")
+        self.assertEqual(history["ratings"], {"movie-121": "like", "tv-121": "love"})
+        self.assertEqual(history["ratingsByTmdbId"], {"121": "love"})
+
+    def test_rating_rejects_invalid_and_unauthenticated_updates(self):
+        data = {"tmdbId": 121, "mediaType": "movie", "tier": "like"}
+        self.call("/api/history/rating", data, auth=False, expected=401)
+        for invalid in ({"tier": "bad"}, {"tier": []}, {"mediaType": "show"}, {"tmdbId": -5},
+                        {"markWatched": "false"}):
+            self.call("/api/history/rating", {**data, **invalid}, expected=400)
+        self.call("/api/history/rating", {"tmdbId": 121, "mediaType": "movie"}, expected=400)
+        self.assertEqual(self.call("/api/history")["entries"], [])
+
+    def test_recommendations_http_excludes_disliked_titles_and_anchors(self):
+        liked = {"tmdbId": 500, "mediaType": "movie", "title": "Favorite"}
+        disliked = {**liked, "tmdbId": 501, "title": "Disliked"}
+        candidate = {**liked, "tmdbId": 502, "title": "Related"}
+        self.call("/api/history/rating", {**liked, "tier": "love"})
+        self.call("/api/history/rating", {**disliked, "tier": "dislike"})
+
+        with (
+            patch.object(self.server.fetcher, "related", return_value=[disliked, candidate]) as related,
+            patch.object(self.server.fetcher, "trending", return_value=[]),
+        ):
+            shelves = self.call("/api/recommendations")["shelves"]
+            related.assert_called_once_with("movie", 500)
+        self.assertEqual([shelf["title"] for shelf in shelves],
+                         ["Top Picks For You", "Because You Watched Favorite"])
+        for shelf in shelves:
+            self.assertEqual([(item["tmdbId"], item["reason"]) for item in shelf["items"]],
+                             [(502, "Because you loved Favorite")])
+
+    def test_heartbeat_records_partial_playback_for_recommendations(self):
+        enriched = threading.Event()
+        enrich = self.store.enrich_event
+
+        def finish(*args):
+            try:
+                enrich(*args)
+            finally:
+                enriched.set()
+
+        with patch.object(self.store, "enrich_event", side_effect=finish):
+            data = {"deviceId": "client", "title": "Example", "itemId": "local-film",
+                    "positionSeconds": 35, "durationSeconds": 100}
+            self.call("/api/handoff/heartbeat", data)
+            self.assertTrue(enriched.wait(2))
+            self.call("/api/handoff/heartbeat", data)
+        history = self.call("/api/history")
+        self.assertEqual(history["watchedTmdbIds"], [])
+        self.assertEqual(len(history["entries"]), 1)
+        event = history["entries"][0]
+        self.assertEqual((event["source"], event["tmdbId"], event["watchedPercent"]),
+                         ("watch_progress", "121", 35.0))
+
     def test_history_progress_telemetry_and_delete(self):
         self.call("/api/history/watched", {"tmdbId": 121, "title": "Example", "itemId": "local-film"})
         self.call("/api/playnow/progress", {"hash": "sample", "title": "Example",

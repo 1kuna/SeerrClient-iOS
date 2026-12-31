@@ -34,43 +34,53 @@ class Handoff:
         self.services = services
         self.lock = threading.Lock()
         self.sessions = {}
-        self.completions = set()
+        self.playback = {}
 
-    def _complete(self, data, item_id, progress, token, user_id):
+    def _track_playback(self, data, item_id, progress, token, user_id, now):
         key = user_id, item_id
+        stage = int(progress >= 0.25) + int(progress > 0.55) + int(progress >= 0.85)
         with self.lock:
-            if key in self.completions:
+            previous = self.playback.pop(key, None)
+            self.playback[key] = (stage, now)
+            if len(self.playback) > 2048:
+                self.playback.pop(next(iter(self.playback)))
+            if (previous is None and stage == 0 and not data.get("seriesName")) or (
+                previous and previous[0] == stage and (stage == 3 or now - previous[1] < 6 * 3600)
+            ):
                 return
-            self.completions.add(key)
+
         event = {
-            "ts": timestamp(), "source": "watched_complete", "itemId": item_id,
+            "ts": timestamp(), "source": "watched_complete" if stage == 3 else "watch_progress",
+            "itemId": item_id,
             "userId": user_id, "title": data.get("seriesName") or data.get("title") or "",
             "episodeTitle": data.get("title") if data.get("seriesName") else None,
             "mediaType": "tv" if data.get("seriesName") else "movie",
-            "watchedPercent": round(progress * 100, 1), "completed": True,
+            "watchedPercent": round(progress * 100, 1) if stage == 3 else min(progress * 100, 84.9),
+            "completed": stage == 3,
         }
 
-        def record_completion():
+        def record_playback():
             try:
                 event_id = self.store.record_event(event)
             except Exception as exc:
                 with self.lock:
-                    self.completions.discard(key)
-                logging.warning("Could not record playback completion (%s)", type(exc).__name__)
+                    if self.playback.get(key) == (stage, now):
+                        self.playback.pop(key)
+                logging.warning("Could not record playback event (%s)", type(exc).__name__)
                 return
             try:
                 details = self.services.completion_details(token, item_id)
                 if details.get("tmdbId"):
                     self.store.enrich_event(event_id, details)
             except Exception as exc:
-                logging.warning("Could not enrich playback completion (%s)", type(exc).__name__)
+                logging.warning("Could not enrich playback event (%s)", type(exc).__name__)
 
-        worker = threading.Thread(target=record_completion, daemon=True)
+        worker = threading.Thread(target=record_playback, daemon=True)
         try:
             worker.start()
         except RuntimeError:
             with self.lock:
-                self.completions.discard(key)
+                self.playback.pop(key, None)
             raise
 
     def current(self, user_id):
@@ -122,8 +132,8 @@ class Handoff:
                         "updatedAt": now,
                     }
             item_id = str(data.get("itemId") or "")
-            if item_id and item_id != "playnow" and duration > 60 and pos / duration >= 0.85:
-                self._complete(data, item_id, pos / duration, token, user_id)
+            if item_id and item_id != "playnow" and duration > 60 and pos > 0:
+                self._track_playback(data, item_id, min(1, pos / duration), token, user_id, now)
             return response({"ok": True, "shouldPause": False})
 
         if p == "/api/handoff/takeover":

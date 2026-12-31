@@ -153,11 +153,14 @@ class Services:
                 f"/Users/{uid}/Items/{urllib.parse.quote(str(item_id), safe='')}", token, timeout=5
             )
             kind = "tv" if item.get("Type") in ("Series", "Episode") else "movie"
+            episode = {}
             if item.get("Type") == "Episode" and item.get("SeriesId"):
+                episode = {"seasonNumber": item.get("ParentIndexNumber"),
+                           "episodeNumber": item.get("IndexNumber")}
                 series = urllib.parse.quote(str(item["SeriesId"]), safe="")
                 item = self.jellyfin(f"/Users/{uid}/Items/{series}", token, timeout=5)
             return {"tmdbId": tmdb_id(item), "mediaType": kind,
-                    "genres": item.get("Genres") or [], "year": item.get("ProductionYear")}
+                    "genres": item.get("Genres") or [], "year": item.get("ProductionYear"), **episode}
         except (OSError, ValueError):
             return {}
 

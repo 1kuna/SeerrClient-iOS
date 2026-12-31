@@ -11,6 +11,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+RATING_TIERS = ("dislike", "like", "love")
+
+
+def is_watched(event: dict) -> bool:
+    return bool(event.get("completed") or event.get("played")
+                or float(event.get("watchedPercent") or 0) >= 85)
+
+
 def timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -39,6 +47,11 @@ class Store:
                 CREATE TABLE IF NOT EXISTS watched_state (
                     kind TEXT NOT NULL, media_id TEXT NOT NULL, watched INTEGER NOT NULL,
                     PRIMARY KEY(kind, media_id)
+                );
+                CREATE TABLE IF NOT EXISTS ratings (
+                    kind TEXT NOT NULL, media_id TEXT NOT NULL,
+                    tier TEXT NOT NULL CHECK(tier IN ('dislike', 'like', 'love')),
+                    updated_at TEXT NOT NULL, PRIMARY KEY(kind, media_id)
                 );
                 CREATE TABLE IF NOT EXISTS import_runs (
                     id INTEGER PRIMARY KEY, source TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -73,8 +86,7 @@ class Store:
             return
         if event.get("source") == "manual_watched":
             watched = bool(event.get("watched", True))
-        elif (event.get("completed") or event.get("played")
-              or float(event.get("watchedPercent") or 0) >= 85):
+        elif is_watched(event):
             watched = True
         else:
             return
@@ -175,6 +187,31 @@ class Store:
             row = conn.execute("SELECT id, payload FROM watch_events WHERE id=?", (event_id,)).fetchone()
             self._enrich(conn, row, details, backfill=False)
 
+    def rate(self, kind: str, media_id: str, title: str, tier: str | None,
+             *, mark_watched: bool = False, item_id: str | None = None) -> dict:
+        if tier == "none":
+            tier = None
+        if (kind not in ("movie", "tv") or not media_id.isascii() or not media_id.isdigit()
+                or int(media_id) <= 0 or tier not in (*RATING_TIERS, None)):
+            raise ValueError("Invalid rating")
+        media_id = str(int(media_id))
+        with self._connection(write=True) as conn:
+            now = timestamp()
+            event = {"ts": now, "tmdbId": media_id, "mediaType": kind, "title": title}
+            if tier is None:
+                conn.execute("DELETE FROM ratings WHERE kind=? AND media_id=?", (kind, media_id))
+            else:
+                conn.execute(
+                    "INSERT INTO ratings VALUES (?, ?, ?, ?) ON CONFLICT(kind, media_id) "
+                    "DO UPDATE SET tier=excluded.tier, updated_at=excluded.updated_at",
+                    (kind, media_id, tier, now),
+                )
+            self._record(conn, {**event, "source": "manual_rating", "tier": tier})
+            if mark_watched:
+                self._record(conn, {**event, "source": "manual_watched", "itemId": item_id,
+                                    "watched": True, "completed": True, "played": True})
+        return {"tmdbId": media_id, "mediaType": kind, "tier": tier}
+
     def history(self) -> dict:
         with self._connection() as conn:
             conn.execute("BEGIN")
@@ -184,6 +221,12 @@ class Store:
             watched = {(row[0], row[1]) for row in conn.execute(
                 "SELECT kind, media_id FROM watched_state WHERE watched=1"
             )}
+            rating_rows = conn.execute(
+                "SELECT kind, media_id, tier FROM ratings ORDER BY updated_at, rowid"
+            ).fetchall()
+        # The flat map uses the most recently updated tier when types share an ID.
+        ratings = {f"{kind}-{media_id}": tier for kind, media_id, tier in rating_rows}
+        ratings_by_id = {media_id: tier for _, media_id, tier in rating_rows}
         # Replay the original cross-type ordering for the legacy flat ID list.
         legacy = {}
         for event in entries:
@@ -192,16 +235,14 @@ class Store:
                 continue
             if event.get("source") == "manual_watched":
                 legacy[int(media_id)] = bool(event.get("watched", True))
-            elif event.get("completed") or event.get("played") or float(
-                event.get("watchedPercent") or 0
-            ) >= 85:
+            elif is_watched(event):
                 if event.get("source") in ("netflix", "letterboxd", "simkl", "trakt"):
                     legacy.setdefault(int(media_id), True)
                 else:
                     legacy[int(media_id)] = True
         return {"entries": entries, "watchedTmdbIds": sorted(
             media_id for media_id, done in legacy.items() if done
-        ), "watched": watched}
+        ), "watched": watched, "ratings": ratings, "ratingsByTmdbId": ratings_by_id}
 
     def import_events(self, source: str, events: list[tuple[str, dict]]) -> dict:
         with self._connection(write=True) as conn:
