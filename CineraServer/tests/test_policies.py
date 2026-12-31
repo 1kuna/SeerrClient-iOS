@@ -3,9 +3,11 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from cinera_server import playnow
 from cinera_server.db import Store
 from cinera_server.playback_profile import plan_playback, select_subtitle
 from cinera_server.recommendations import recommend
@@ -38,6 +40,15 @@ class ReleaseScorerTests(unittest.TestCase):
         for title in titles:
             with self.subTest(title=title):
                 self.assertTrue(score_release({"title": title, "seeders": 30})["blocked"])
+
+    def test_transport_stream_extension_is_not_a_capture_tag(self):
+        stem = "Example.2020.1080p.WEB-DL.x264"
+        for extension in ("mkv", "mp4", "m4v", "avi", "ts", "webm", "TS"):
+            with self.subTest(extension=extension):
+                result = score_release({"title": f"{stem}-NTb.{extension}"})
+                self.assertFalse(result["blocked"])
+                self.assertEqual((result["source"], result["group"]), ("WEB-DL", "ntb"))
+        self.assertTrue(score_release({"title": f"{stem}.TS.mkv"})["blocked"])
 
     def test_clean_release_tags(self):
         titles = [
@@ -100,6 +111,13 @@ class PlaybackTests(unittest.TestCase):
         self.assertFalse(plan_playback({"hdr": False}, {}, "off")["toneMap"])
         self.assertEqual(plan_playback(media, {"supportsDirectPlay": False}, "on")["mode"], "transcode")
 
+    def test_forced_hdr_tone_maps_on_an_explicit_sdr_device(self):
+        result = plan_playback({"hdr": "HDR10"}, {"supportsHdr": False}, "on")
+        self.assertEqual(result["mode"], "transcode")
+        self.assertTrue(result["toneMap"])
+        self.assertFalse(result["outputHdr"])
+        self.assertTrue(plan_playback({"hdr": "HDR10"}, {}, "on")["outputHdr"])
+
     def test_subtitle_precedence(self):
         embedded = {"Language": "eng", "Codec": "mov_text", "IsDefault": True}
         other = {"language": "fr", "external": True, "codec": "srt"}
@@ -112,6 +130,41 @@ class PlaybackTests(unittest.TestCase):
 
 def item(media_id, title, kind="movie", year=2020, genres=("Drama",)):
     return {"tmdbId": media_id, "title": title, "mediaType": kind, "year": year, "genres": list(genres)}
+
+
+class PlayNowTests(unittest.TestCase):
+    def test_exited_hls_restarts_during_download_and_reuses_after_completion(self):
+        torrent_hash = "a" * 40
+        with (
+            tempfile.TemporaryDirectory(dir=".") as root,
+            patch.object(playnow, "HLS_ROOT", Path(root)),
+            patch.dict(playnow.hls_sessions, clear=True),
+            patch.dict(playnow.torrent_statuses, {torrent_hash: {"progress": 0.5}}, clear=True),
+        ):
+            out_dir = Path(root) / torrent_hash
+            out_dir.mkdir()
+            playlist = out_dir / "index.m3u8"
+            playlist.write_text("stale playlist")
+            old_segment = out_dir / "seg_00000.ts"
+            old_segment.touch()
+            playnow.hls_sessions[torrent_hash] = {
+                "file_path": "input.mkv", "proc": Mock(poll=Mock(return_value=0)),
+            }
+
+            def start(file_path, directory, target):
+                self.assertFalse(old_segment.exists())
+                self.assertFalse(target.exists())
+                target.write_text("new playlist")
+                return Mock(poll=Mock(return_value=None))
+
+            with patch.object(playnow, "_start_hls", side_effect=start) as ffmpeg:
+                self.assertEqual(playnow.ensure_hls_session(torrent_hash, "input.mkv"), out_dir)
+                self.assertEqual(playlist.read_text(), "new playlist")
+                playnow.ensure_hls_session(torrent_hash, "input.mkv")
+                playnow.torrent_statuses[torrent_hash]["progress"] = 0.999
+                playnow.hls_sessions[torrent_hash]["proc"].poll.return_value = 0
+                playnow.ensure_hls_session(torrent_hash, "input.mkv")
+                ffmpeg.assert_called_once_with("input.mkv", out_dir, playlist)
 
 
 class SampleFetcher:

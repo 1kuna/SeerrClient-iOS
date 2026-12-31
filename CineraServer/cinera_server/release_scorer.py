@@ -48,10 +48,12 @@ def score_release(release: dict, preset: str = "4k_compact",
         raise ValueError("Expected a release object and a Boolean HDR preference")
     target, minimum, maximum = PRESETS[preset]
     title = str(release.get("title") or "").replace("_", ".")
+    release_name = re.sub(r"\.(?:mkv|mp4|m4v|avi|ts|webm)$", "", title.rstrip(), flags=re.I)
     # Start at the technical suffix when it can be located. A title such as
     # Cam (2018) or R5 (2020) should not be classified as a capture.
-    release_marker = re.search(r"\b(?:19\d{2}|20\d{2}|S\d{2}(?:E\d{2})*)\b", title, re.I)
-    tags = title[release_marker.end():] if release_marker and title[release_marker.end():].strip(". -[]()") else title
+    release_marker = re.search(r"\b(?:19\d{2}|20\d{2}|S\d{2}(?:E\d{2})*)\b", release_name, re.I)
+    suffix = release_name[release_marker.end():] if release_marker else ""
+    tags = suffix if suffix.strip(". -[]()") else release_name
     junk = JUNK.search(tags)
     raw_seeds = release.get("seeders")
     seeds = int(raw_seeds) if raw_seeds is not None else None

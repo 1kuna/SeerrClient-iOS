@@ -60,6 +60,19 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.history()["watchedTmdbIds"], [7])
         self.assertEqual(len(store.history()["entries"]), 2)
 
+    def test_completion_enrichment_respects_manual_watch_event_order(self):
+        store = Store(self.path)
+        unwatched = {"source": "manual_watched", "tmdbId": 7, "watched": False}
+        completion = {"source": "watched_complete", "title": "Example", "completed": True}
+        store.record(unwatched)
+        store.enrich_event(store.record_event(completion), {"tmdbId": 7})
+        self.assertIn(("movie", "7"), store.history()["watched"])
+        pending = store.record_event(completion)
+        store.record(unwatched)
+        store.enrich_event(pending, {"tmdbId": 7})
+        self.assertEqual(store.history()["watchedTmdbIds"], [])
+        self.assertNotIn(("movie", "7"), store.history()["watched"])
+
     def test_concurrent_import_is_deduplicated(self):
         store = Store(self.path)
         data = "Title,Date\nExample,12/18/25\n"
@@ -119,6 +132,42 @@ class ImportTests(unittest.TestCase):
         movie, show = self.verify_import("trakt", json.dumps(payload), 2)
         self.assertEqual((movie["ts"], movie["rating"]), ("2024-12-30T14:00:00+00:00", 8))
         self.assertEqual((show["tmdbId"], show["mediaType"]), (222, "tv"))
+
+    def test_trakt_ratings_only_do_not_count_as_watches(self):
+        rows = [
+            {"rating": 9, "rated_at": "2025-01-01T00:00:00Z", "plays": "0"},
+            {"rating": 7},
+            {"rated_at": "2025-01-02T00:00:00Z", "plays": -1},
+            {"rating": 9, "watched_at": "2025-01-03T00:00:00Z"},
+            {"rating": 8, "plays": "2"},
+        ]
+        for media_id, row in enumerate(rows, 1):
+            row["movie"] = {"title": f"Movie {media_id}", "ids": {"tmdb": media_id}}
+        run = import_history(self.store, "trakt", rows)
+        self.assertEqual(run["imported"], 5)
+        result = self.store.history()
+        self.assertEqual([item["completed"] for item in result["entries"]],
+                         [False, False, False, True, True])
+        self.assertEqual(result["watchedTmdbIds"], [4, 5])
+        self.assertEqual(result["entries"][0]["rating"], 9)
+
+    def test_reimport_enriches_offline_row_in_place(self):
+        csv = "Title,Date\nExample,1/1/26\n"
+        self.assertEqual(import_history(self.store, "netflix", csv)["imported"], 1)
+        self.assertIsNone(self.store.history()["entries"][0].get("tmdbId"))
+
+        def resolve(kind, title, year):
+            return {"tmdbId": 31, "year": 2020}
+
+        enriched = import_history(self.store, "netflix", csv, resolve)
+        self.assertEqual((enriched["imported"], enriched["skipped"]), (1, 0))
+        history = self.store.history()
+        self.assertEqual(len(history["entries"]), 1)
+        self.assertEqual(history["entries"][0]["tmdbId"], 31)
+        self.assertEqual(history["watchedTmdbIds"], [31])
+        self.assertIn(("movie", "31"), history["watched"])
+        rerun = import_history(self.store, "netflix", csv, resolve)
+        self.assertEqual((rerun["imported"], rerun["skipped"]), (0, 1))
 
     def test_simkl_wrapped_items_and_user_ratings(self):
         payload = {"data": {"movies": [{"title": "Movie", "ids": {"tmdb": "10"},

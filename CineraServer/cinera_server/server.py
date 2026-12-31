@@ -1,6 +1,7 @@
 """Cinera's authenticated HTTP gateway."""
 
 import csv
+import hashlib
 import json
 import logging
 import math
@@ -93,11 +94,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send({"ok": True})
             query = parse_qs(url.query)
             token = self._token(query)
-            if not self.server.token_validator(token):
+            user = self.server.token_validator(token)
+            if user is not True and not isinstance(user, dict):
                 return self._send({"error": "unauthorized"}, 401)
+            if post and url.path == "/api/library/delete" and user is not True:
+                if ({"isAdmin", "canDelete"} & user.keys()
+                        and not (user.get("isAdmin") or user.get("canDelete"))):
+                    return self._send({"error": "forbidden"}, 403)
+            user_id = (user.get("id") or user.get("Id")) if isinstance(user, dict) else None
+            if not user_id:
+                # Boolean overrides can authenticate fixture tokens without a Jellyfin account.
+                user_id = hashlib.sha256(token.encode()).hexdigest()
             if post:
-                return self._post(url.path, token)
-            return self._get(url.path, token, query)
+                return self._post(url.path, token, user_id)
+            return self._get(url.path, token, query, user_id)
         except APIError as exc:
             return self._send({"ok": False, "error": str(exc)}, exc.status)
         except (ValueError, TypeError, OverflowError, csv.Error) as exc:
@@ -136,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Nonfinite JSON value")
         return number
 
-    def _get(self, path, token, query):
+    def _get(self, path, token, query, user_id):
         store, services = self.server.store, self.server.services
         if path == "/api/server/info":
             return self._send({"name": "Cinera Server", "version": VERSION,
@@ -157,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
             history = store.history()
             return self._send({key: history[key] for key in ("entries", "watchedTmdbIds")})
         if path == "/api/handoff/current":
-            return self._send(self.server.handoff.current())
+            return self._send(self.server.handoff.current(user_id))
         if path == "/api/telemetry":
             with self.server.telemetry_lock:
                 events = list(self.server.telemetry)[-50:]
@@ -172,7 +182,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._stream(path, token)
         return self._send({"error": "not_found"}, 404)
 
-    def _post(self, path, token):
+    def _post(self, path, token, user_id):
         store, services = self.server.store, self.server.services
         if path.startswith("/api/import/"):
             provider = path.removeprefix("/api/import/")
@@ -207,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.telemetry.append(data)
             return self._send({"ok": True})
         if path.startswith("/api/handoff/"):
-            return self._send(*self.server.handoff.post(path, data, token))
+            return self._send(*self.server.handoff.post(path, data, token, user_id))
         if path == "/api/history/watched":
             media_id = str(data.get("tmdbId") or "").strip()
             kind = str(data.get("mediaType") or "movie").strip()

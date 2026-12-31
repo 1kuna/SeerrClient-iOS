@@ -1,8 +1,12 @@
 """PlayNow handoff session and completion events."""
 
+from __future__ import annotations
+
+import logging
 import math
 import threading
 import time
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from .db import timestamp
 
@@ -11,39 +15,68 @@ def response(payload, status=200):
     return payload, status
 
 
+def strip_stream_credentials(url: str | None) -> str | None:
+    if url is None:
+        return None
+    if not isinstance(url, str):
+        raise ValueError("streamURL must be a string")
+    parts = urlsplit(url)
+    query = "&".join(
+        field for field in parts.query.split("&")
+        if unquote_plus(field.partition("=")[0]).casefold() not in {"apikey", "api_key", "token"}
+    )
+    return urlunsplit(parts._replace(query=query))
+
+
 class Handoff:
     def __init__(self, store, services):
         self.store = store
         self.services = services
         self.lock = threading.Lock()
-        self.state = {"active": None, "pauseTargetDeviceId": None, "pauseByDeviceName": None,
-                      "pauseSeq": 0, "reuseStream": False}
+        self.sessions = {}
         self.completions = set()
 
-    def _complete(self, data, item_id, progress, token):
+    def _complete(self, data, item_id, progress, token, user_id):
+        key = user_id, item_id
         with self.lock:
-            if item_id in self.completions:
+            if key in self.completions:
                 return
-            self.completions.add(item_id)
+            self.completions.add(key)
+        event = {
+            "ts": timestamp(), "source": "watched_complete", "itemId": item_id,
+            "userId": user_id, "title": data.get("seriesName") or data.get("title") or "",
+            "episodeTitle": data.get("title") if data.get("seriesName") else None,
+            "mediaType": "tv" if data.get("seriesName") else "movie",
+            "watchedPercent": round(progress * 100, 1), "completed": True,
+        }
+
+        def record_completion():
+            try:
+                event_id = self.store.record_event(event)
+            except Exception as exc:
+                with self.lock:
+                    self.completions.discard(key)
+                logging.warning("Could not record playback completion (%s)", type(exc).__name__)
+                return
+            try:
+                details = self.services.completion_details(token, item_id)
+                if details.get("tmdbId"):
+                    self.store.enrich_event(event_id, details)
+            except Exception as exc:
+                logging.warning("Could not enrich playback completion (%s)", type(exc).__name__)
+
+        worker = threading.Thread(target=record_completion, daemon=True)
         try:
-            extra = self.services.completion_details(token, item_id)
-            self.store.record({
-                "ts": timestamp(), "source": "watched_complete", "itemId": item_id,
-                "title": data.get("seriesName") or data.get("title") or "",
-                "episodeTitle": data.get("title") if data.get("seriesName") else None,
-                "mediaType": "tv" if data.get("seriesName") else "movie",
-                "watchedPercent": round(progress * 100, 1), "completed": True,
-                **extra,
-            })
-        except Exception:
+            worker.start()
+        except RuntimeError:
             with self.lock:
-                self.completions.discard(item_id)
+                self.completions.discard(key)
             raise
 
-    def current(self):
+    def current(self, user_id):
         now = time.time()
         with self.lock:
-            active = self.state["active"]
+            active = self.sessions.get(user_id, {}).get("active")
             if not active or now - active["updatedAt"] > 60:
                 return {"active": None, "serverTime": now}
             out = dict(active)
@@ -52,23 +85,28 @@ class Handoff:
                 out["positionSeconds"] = round(out["positionSeconds"] + elapsed, 2)
             return {"active": out, "serverTime": now}
 
-    def post(self, p, data, token):
+    def post(self, p, data, token, user_id):
         if p == "/api/handoff/heartbeat":
             dev_id = data.get("deviceId", "")
             pos = float(data.get("positionSeconds") or 0)
             duration = float(data.get("durationSeconds") or 0)
             if not math.isfinite(pos) or not math.isfinite(duration):
                 raise ValueError("Invalid playback position or duration")
+            stream_url = strip_stream_credentials(data.get("streamURL"))
             now = time.time()
             with self.lock:
-                if dev_id and self.state["pauseTargetDeviceId"] == dev_id:
-                    by_name = self.state["pauseByDeviceName"] or "another device"
-                    reuse = bool(self.state["reuseStream"])
-                    self.state["pauseTargetDeviceId"] = None
+                state = self.sessions.setdefault(user_id, {
+                    "active": None, "pauseTargetDeviceId": None, "pauseByDeviceName": None,
+                    "reuseStream": False,
+                })
+                if dev_id and state["pauseTargetDeviceId"] == dev_id:
+                    by_name = state["pauseByDeviceName"] or "another device"
+                    reuse = bool(state["reuseStream"])
+                    state["pauseTargetDeviceId"] = None
                     return response({"ok": True, "shouldPause": True, "handedOffTo": by_name, "preserveEncoding": reuse})
-                active = self.state["active"]
+                active = state["active"]
                 if active is None or active.get("deviceId") == dev_id or (now - active.get("updatedAt", 0)) > 12 or data.get("force"):
-                    self.state["active"] = {
+                    state["active"] = {
                         "itemId": data.get("itemId", ""),
                         "mediaSourceId": data.get("mediaSourceId", ""),
                         "title": data.get("title", ""),
@@ -79,13 +117,13 @@ class Handoff:
                         "deviceId": dev_id,
                         "deviceName": data.get("deviceName", "Another Device"),
                         "platform": data.get("platform", "unknown"),
-                        "streamURL": data.get("streamURL"),
+                        "streamURL": stream_url,
                         "streamCodec": data.get("streamCodec", "h264"),
                         "updatedAt": now,
                     }
             item_id = str(data.get("itemId") or "")
             if item_id and item_id != "playnow" and duration > 60 and pos / duration >= 0.85:
-                self._complete(data, item_id, pos / duration, token)
+                self._complete(data, item_id, pos / duration, token, user_id)
             return response({"ok": True, "shouldPause": False})
 
         if p == "/api/handoff/takeover":
@@ -95,8 +133,9 @@ class Handoff:
             reuse_stream = bool(data.get("reuseStream", False))
             now = time.time()
             with self.lock:
-                active = self.state["active"]
-                if not active:
+                state = self.sessions.get(user_id, {})
+                active = state.get("active")
+                if not active or now - active["updatedAt"] > 60:
                     return response({"ok": False, "error": "no_active_session"}, 404)
                 out = dict(active)
                 if out.get("isPlaying"):
@@ -104,11 +143,10 @@ class Handoff:
                     out["positionSeconds"] = round(out.get("positionSeconds", 0) + elapsed, 2)
                 old_dev_id = active.get("deviceId")
                 if old_dev_id and old_dev_id != new_dev_id:
-                    self.state["pauseTargetDeviceId"] = old_dev_id
-                    self.state["pauseByDeviceName"] = new_dev_name
-                    self.state["pauseSeq"] += 1
-                    self.state["reuseStream"] = reuse_stream
-                self.state["active"] = {
+                    state["pauseTargetDeviceId"] = old_dev_id
+                    state["pauseByDeviceName"] = new_dev_name
+                    state["reuseStream"] = reuse_stream
+                state["active"] = {
                     **out,
                     "deviceId": new_dev_id,
                     "deviceName": new_dev_name,
@@ -120,9 +158,10 @@ class Handoff:
         if p == "/api/handoff/clear":
             dev_id = data.get("deviceId", "")
             with self.lock:
-                active = self.state["active"]
+                state = self.sessions.get(user_id, {})
+                active = state.get("active")
                 if active and (not dev_id or active.get("deviceId") == dev_id):
-                    self.state["active"] = None
+                    state["active"] = None
                 return response({"ok": True})
 
         return response({"error": "not_found"}, 404)

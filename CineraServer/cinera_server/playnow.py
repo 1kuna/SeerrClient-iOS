@@ -283,8 +283,12 @@ def ensure_hls_session(h: str, file_path: str) -> Path:
         existing = hls_sessions.get(h)
         out_dir = HLS_ROOT / h
         playlist = out_dir / "index.m3u8"
+        # The poller retains only active downloads. A missing status can mean
+        # the torrent finished while an existing playlist is still in use.
+        status = torrent_statuses.get(h) or {}
+        downloading = status.get("progress", 1.0) < 0.999
         reusable = existing and existing["file_path"] == file_path and (
-            existing["proc"].poll() is None or playlist.is_file()
+            existing["proc"].poll() is None or (not downloading and playlist.is_file())
         )
         if reusable:
             proc = existing["proc"]

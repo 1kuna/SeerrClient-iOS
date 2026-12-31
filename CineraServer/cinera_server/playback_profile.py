@@ -23,7 +23,8 @@ def plan_playback(media: dict, device: dict, hdr: str = "auto",
     if hdr not in ("auto", "on", "off"):
         raise ValueError("Unknown HDR preference")
     source_hdr = str(media.get("hdr") or "sdr").lower() not in ("sdr", "false", "none")
-    hdr_enabled = hdr == "on" or (hdr == "auto" and bool(device.get("supportsHdr")))
+    supports_hdr = device.get("supportsHdr")
+    hdr_enabled = supports_hdr is not False and (hdr == "on" or (hdr == "auto" and bool(supports_hdr)))
     tone_map = source_hdr and not hdr_enabled
     direct = bool(device.get("supportsDirectPlay", True)) and not tone_map
     return {"mode": "direct_play" if direct else "transcode", "hdr": hdr,

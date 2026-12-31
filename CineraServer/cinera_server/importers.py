@@ -74,14 +74,14 @@ def _letterboxd(raw: str):
                "ts": _date(watched), "rating": rating, "completed": True}
 
 
-def _external(data):
+def _external(data, source):
     if isinstance(data, str):
         data = json.loads(data.lstrip("\ufeff"))
     if isinstance(data, list):
         items = [(None, item) for item in data]
     elif isinstance(data, dict):
         if "data" in data and isinstance(data["data"], (dict, list)):
-            yield from _external(data["data"])
+            yield from _external(data["data"], source)
             return
         groups = {"movies": "movie", "shows": "tv", "tv": "tv", "anime": "tv",
                   "history": None, "ratings": None, "watched": None}
@@ -102,15 +102,20 @@ def _external(data):
         if not isinstance(media, dict):
             continue
         ids = media.get("ids") or {}
-        when = _date(row.get("last_watched_at") or row.get("watched_at") or row.get("rated_at"))
-        rating = _rating(row.get("rating") or row.get("user_rating"), 10)
+        watched_at = row.get("last_watched_at") or row.get("watched_at")
+        when = _date(watched_at or row.get("rated_at"))
+        raw_rating = row.get("rating") if row.get("rating") is not None else row.get("user_rating")
+        rating = _rating(raw_rating, 10)
         status = row.get("status")
+        completed = bool(when or row.get("plays") or status in (None, "completed", "watching"))
+        if source == "trakt" and (row.get("rated_at") or raw_rating is not None):
+            completed = bool(watched_at or _int(row.get("plays")))
         if status in ("plantowatch", "plan_to_watch", "hold", "dropped") and not when:
             continue
         yield {"title": media.get("title") or media.get("name"), "mediaType": kind,
                "tmdbId": _int(ids.get("tmdb")) if isinstance(ids, dict) else None,
                "year": _int(media.get("year")), "ts": when, "rating": rating,
-               "completed": bool(when or row.get("plays") or status in (None, "completed", "watching"))}
+               "completed": completed}
 
 
 def import_history(store: Store, source: str, data, resolver=None) -> dict:
@@ -122,7 +127,7 @@ def import_history(store: Store, source: str, data, resolver=None) -> dict:
             raise ValueError("Expected CSV text")
         events = (_netflix if source == "netflix" else _letterboxd)(data)
     else:
-        events = _external(data)
+        events = _external(data, source)
     normalized = []
     matches = {}
     for event in events:

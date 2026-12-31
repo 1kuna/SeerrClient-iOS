@@ -1,5 +1,7 @@
 """Jellyfin, Radarr, Sonarr, Bazarr and optional Seerr API adapters."""
 
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -37,8 +39,35 @@ def tmdb_id(item: dict) -> str:
 
 
 def norm_title(title: str) -> str:
-    return " ".join(word for word in re.findall(r"\w+", (title or "").casefold())
+    return " ".join(word for word in re.findall(r"[^\W_]+", (title or "").casefold())
                     if word not in ("the", "and"))
+
+
+def matches_torrent(name: str, title: str, kind: str, year) -> bool:
+    # Preserve a year in brackets while dropping release groups and quality tags.
+    release = re.sub(r"\[(\d{4})\]", r" \1 ", name.replace("_", "."))
+    release = re.sub(r"\.(?:mkv|mp4|m4v|avi|mov|webm|ts)$", "", release, flags=re.I)
+    clean = norm_title(playnow.clean_release_title(release))
+    if kind == "tv":
+        return bool(re.fullmatch(
+            re.escape(title) + r"(?: \d{4})?"
+            r"(?: (?:s\d{1,3}(?:\s*e\d{1,4})*|season \d{1,3}|\d{1,3}x\d{1,4}|episode \d{1,4})\b.*)?",
+            clean,
+        ))
+    if not re.fullmatch(re.escape(title) + r"(?: \d{4})?", clean):
+        return False
+    # Check years beyond the title itself, even if a release group puts the
+    # year after a quality tag. Digits inside the movie title are preserved.
+    raw = norm_title(re.sub(r"\[[^\]]*\]", " ", release))
+    years = re.findall(r"\b\d{4}\b", raw[len(title):])
+    return not years or set(years) == {str(year)}
+
+
+def episode_numbers(episode):
+    try:
+        return int(episode["seasonNumber"]), int(episode["episodeNumber"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
 
 
 class APIError(Exception):
@@ -74,13 +103,17 @@ class Services:
             self.token_cache[token] = (now + 300, user)
         return user
 
-    def validate_token(self, token: str) -> bool:
+    def validate_token(self, token: str) -> dict | None:
         if not token or any(character in token for character in '\r\n"'):
-            return False
+            return None
         try:
-            return bool(self.user(token))
+            user = self.user(token)
         except (OSError, ValueError):
-            return False
+            return None
+        policy = user.get("Policy") or {}
+        return {"id": str(user["Id"]), "name": user.get("Name", ""),
+                "isAdmin": policy.get("IsAdministrator") is True,
+                "canDelete": policy.get("EnableContentDeletion") is True}
 
     def jellyfin_items(self, token, kind=None):
         uid = urllib.parse.quote(str(self.user(token)["Id"]), safe="")
@@ -92,9 +125,10 @@ class Services:
     def jellyfin_match(self, token, kind, media_id, title=""):
         items = self.jellyfin_items(token, kind)
         match = next((item for item in items if media_id and tmdb_id(item) == str(media_id)), None)
-        if match is None and title:
-            match = next((item for item in items if str(item.get("Name") or "").casefold()
-                          == title.casefold()), None)
+        if not media_id and title:
+            matches = [item for item in items if str(item.get("Name") or "").casefold()
+                       == title.casefold()]
+            match = matches[0] if len(matches) == 1 else None
         return match
 
     def sync_watched(self, token, kind, media_id, item_id, watched):
@@ -170,9 +204,8 @@ class Services:
 
     def download_episodes(self, data: dict) -> dict:
         tmdb, tvdb = data.get("tmdbId"), data.get("tvdbId")
-        wanted = {(int(ep["seasonNumber"]), int(ep["episodeNumber"]))
-                  for ep in data.get("episodes") or []
-                  if isinstance(ep, dict) and "seasonNumber" in ep and "episodeNumber" in ep}
+        wanted = {episode_numbers(ep) for ep in data.get("episodes") or []}
+        wanted.discard(None)
         if not wanted:
             raise APIError("No episodes specified", 400)
         rows = self.arr("tv", "series")
@@ -207,7 +240,7 @@ class Services:
         if not episodes:
             time.sleep(1.2)
             episodes = self.arr("tv", f"episode?seriesId={sid}")
-        ids = [ep["id"] for ep in episodes if (ep.get("seasonNumber"), ep.get("episodeNumber")) in wanted]
+        ids = [ep["id"] for ep in episodes if episode_numbers(ep) in wanted]
         if not ids:
             raise APIError("Matching episodes not found in Sonarr", 404)
         self.arr("tv", "episode/monitor", method="PUT", payload={"episodeIds": ids, "monitored": True})
@@ -271,11 +304,13 @@ class Services:
         kind = "tv" if str(data.get("mediaType") or "").lower() == "tv" else "movie"
         title = str(data.get("title") or "").strip()
         media_id = str(data.get("tmdbId") or "").strip()
+        movie_year = None
         deleted = {"arr": False, "qbit": 0, "seerr": False, "jellyfinRefreshed": False}
 
         try:
             match = self.jellyfin_match(token, kind, media_id, title)
             if match:
+                movie_year = match.get("ProductionYear")
                 user = self.user(token)
                 play = match.get("UserData") or {}
                 pct = float(play.get("PlayedPercentage") or (100 if play.get("Played") else 0))
@@ -295,10 +330,11 @@ class Services:
         try:
             rows = self.arr(kind, endpoint)
             match = next((item for item in rows if media_id and str(item.get("tmdbId")) == media_id), None)
-            if match is None and title and norm_title(title):
+            if not media_id and title and norm_title(title):
                 matches = [item for item in rows if norm_title(item.get("title")) == norm_title(title)]
                 match = matches[0] if len(matches) == 1 else None
             if match:
+                movie_year = match.get("year") or movie_year
                 query = "deleteFiles=true" + ("&addImportExclusion=false" if kind == "movie" else "")
                 self.arr(kind, f"{endpoint}/{int(match['id'])}?{query}", method="DELETE", timeout=15)
                 deleted["arr"] = True
@@ -312,8 +348,7 @@ class Services:
                 clean = norm_title(title)
                 hashes = []
                 for item in playnow.qbit_get("/api/v2/torrents/info"):
-                    release_title = norm_title(playnow.clean_release_title(item.get("name") or ""))
-                    if release_title == clean or re.fullmatch(re.escape(clean) + r" \d{4}", release_title):
+                    if matches_torrent(item.get("name") or "", clean, kind, movie_year):
                         hashes.append(item["hash"])
                 if hashes:
                     if not playnow.qbit_post("/api/v2/torrents/delete",

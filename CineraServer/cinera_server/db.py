@@ -67,28 +67,52 @@ class Store:
             yield conn
 
     @staticmethod
-    def _record(conn, event: dict, key: str | None = None) -> bool:
-        inserted = conn.execute(
+    def _set_watched(conn, event: dict, *, backfill: bool = False):
+        kind, media_id = media_identity(event)
+        if not media_id:
+            return
+        if event.get("source") == "manual_watched":
+            watched = bool(event.get("watched", True))
+        elif (event.get("completed") or event.get("played")
+              or float(event.get("watchedPercent") or 0) >= 85):
+            watched = True
+        else:
+            return
+        # A backfill preserves a watched decision already in the store.
+        update = "DO NOTHING" if backfill else "DO UPDATE SET watched=excluded.watched"
+        conn.execute(
+            "INSERT INTO watched_state VALUES (?, ?, ?) "
+            f"ON CONFLICT(kind, media_id) {update}", (kind, media_id, watched)
+        )
+
+    def _record(self, conn, event: dict, key: str | None = None) -> int | None:
+        cursor = conn.execute(
             "INSERT INTO watch_events(dedupe_key, payload) VALUES (?, ?) "
             "ON CONFLICT(dedupe_key) DO NOTHING", (key, json.dumps(event))
-        ).rowcount
-        kind, media_id = media_identity(event)
-        if inserted and media_id:
-            if event.get("source") == "manual_watched":
-                watched = bool(event.get("watched", True))
-            elif (event.get("completed") or event.get("played")
-                  or float(event.get("watchedPercent") or 0) >= 85):
-                watched = True
-            else:
-                return True
-            # Backfills preserve an explicit manual decision already in the store.
-            update = ("DO NOTHING" if key and key.startswith("import:") else
-                      "DO UPDATE SET watched=excluded.watched")
-            conn.execute(
-                "INSERT INTO watched_state VALUES (?, ?, ?) "
-                f"ON CONFLICT(kind, media_id) {update}", (kind, media_id, watched)
-            )
-        return bool(inserted)
+        )
+        if cursor.rowcount:
+            self._set_watched(conn, event, backfill=bool(key and key.startswith("import:")))
+            return cursor.lastrowid
+        return None
+
+    def _enrich(self, conn, row, details: dict, *, backfill: bool) -> bool:
+        if row is None or not details.get("tmdbId"):
+            return False
+        event = json.loads(row["payload"])
+        enriched = {**event, **details}
+        identity = media_identity(enriched)
+        if media_identity(event)[1].isdigit() or not identity[1].isdigit():
+            return False
+        conn.execute("UPDATE watch_events SET payload=? WHERE id=?",
+                     (json.dumps(enriched), row["id"]))
+        if not backfill:
+            # A manual update made while enrichment was pending takes precedence.
+            for later in conn.execute("SELECT payload FROM watch_events WHERE id > ?", (row["id"],)):
+                later_event = json.loads(later["payload"])
+                if later_event.get("source") == "manual_watched" and media_identity(later_event) == identity:
+                    return True
+        self._set_watched(conn, enriched, backfill=backfill)
+        return True
 
     def _migrate_history(self, path: Path):
         with self._connection(write=True) as conn:
@@ -128,8 +152,16 @@ class Store:
             conn.execute("INSERT INTO migrations VALUES ('legacy-progress')")
 
     def record(self, event: dict, key: str | None = None) -> bool:
+        return self.record_event(event, key) is not None
+
+    def record_event(self, event: dict, key: str | None = None) -> int | None:
         with self._connection(write=True) as conn:
             return self._record(conn, event, key)
+
+    def enrich_event(self, event_id: int, details: dict):
+        with self._connection(write=True) as conn:
+            row = conn.execute("SELECT id, payload FROM watch_events WHERE id=?", (event_id,)).fetchone()
+            self._enrich(conn, row, details, backfill=False)
 
     def history(self) -> dict:
         with self._connection() as conn:
@@ -161,7 +193,16 @@ class Store:
 
     def import_events(self, source: str, events: list[tuple[str, dict]]) -> dict:
         with self._connection(write=True) as conn:
-            imported = sum(self._record(conn, event, f"import:{key}") for key, event in events)
+            imported = 0
+            for key, event in events:
+                dedupe_key = f"import:{key}"
+                if self._record(conn, event, dedupe_key):
+                    imported += 1
+                elif event.get("tmdbId"):
+                    row = conn.execute("SELECT id, payload FROM watch_events WHERE dedupe_key=?",
+                                       (dedupe_key,)).fetchone()
+                    details = {"tmdbId": event["tmdbId"], "year": event.get("year")}
+                    imported += self._enrich(conn, row, details, backfill=True)
             run = {"source": source, "createdAt": timestamp(), "imported": imported,
                    "skipped": len(events) - imported}
             run["id"] = conn.execute(

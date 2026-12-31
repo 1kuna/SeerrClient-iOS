@@ -23,11 +23,10 @@ class LocalServices(Services):
         super().__init__()
         self.calls = []
 
-    def user(self, token):
-        return {"Id": "local-user", "Name": "Local viewer"}
-
     def jellyfin(self, path, token, **options):
         self.calls.append(("jellyfin", path, options))
+        if path == "/Users/Me":
+            return {"Id": "local-user", "Name": "Local viewer", "Policy": {}}
         if "/Items?" in path:
             return {"Items": [{"Id": "local-film", "Name": "Example", "Type": "Movie",
                                "ProviderIds": {"Tmdb": "121"}, "Genres": ["Drama"],
@@ -43,7 +42,9 @@ class LocalServices(Services):
         if path == "series":
             return [{"id": 7, "tmdbId": 15, "tvdbId": 16}]
         if path == "episode?seriesId=7":
-            return [{"id": 32, "seasonNumber": 1, "episodeNumber": 2}]
+            return [{"id": 32, "seasonNumber": "1", "episodeNumber": "2"},
+                    {"id": 33, "seasonNumber": "1", "episodeNumber": "20"},
+                    {"id": 34, "seasonNumber": None}]
         if path.startswith("release?"):
             return [
                 {"title": "Example.2020.2160p.HDTS.x265", "seeders": 1000,
@@ -60,7 +61,7 @@ class LocalServices(Services):
 
 class HTTPTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
+        temp = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.store = Store(self.root / "cinera.db")
@@ -115,13 +116,13 @@ class HTTPTests(unittest.TestCase):
         query = urllib.parse.urlencode({"ApiKey": self.token})
         self.assertEqual(self.call("/api/status?" + query, auth=False)["completedTmdbIds"], ["movie-121"])
 
-    def test_handoff_takeover_and_completion(self):
+    def test_handoff_takeover(self):
         self.call("/api/handoff/takeover", {"deviceId": "other"}, expected=404)
         heartbeat = {"deviceId": "client", "title": "Example", "itemId": "local-film",
-                     "positionSeconds": 99, "durationSeconds": 100, "isPlaying": False}
+                     "positionSeconds": 79, "durationSeconds": 100, "isPlaying": False}
         self.assertFalse(self.call("/api/handoff/heartbeat", heartbeat)["shouldPause"])
         current = self.call("/api/handoff/current")["active"]
-        self.assertEqual((current["deviceId"], current["positionSeconds"]), ("client", 99))
+        self.assertEqual((current["deviceId"], current["positionSeconds"]), ("client", 79))
         handoff = {"deviceId": "other", "deviceName": "TV", "reuseStream": True}
         self.assertEqual(self.call("/api/handoff/takeover", handoff)["session"]["deviceId"], "client")
         pause = self.call("/api/handoff/heartbeat", heartbeat)
@@ -129,7 +130,124 @@ class HTTPTests(unittest.TestCase):
                          (True, True, "TV"))
         self.call("/api/handoff/clear", {"deviceId": "other"})
         self.assertIsNone(self.call("/api/handoff/current")["active"])
-        self.assertEqual(self.call("/api/history")["watchedTmdbIds"], [121])
+
+    def test_handoff_is_isolated_by_jellyfin_user_and_strips_stream_credentials(self):
+        tokens = {"a": "user-1", "b": "user-2", "a-second-device": "user-1"}
+        self.server.token_validator = lambda token: {"id": tokens[token]} if token in tokens else None
+
+        def handoff(path, token, body=None, expected=200):
+            return self.call(f"/api/handoff/{path}", body, auth=False, expected=expected,
+                             headers={"Authorization": f"Bearer {token}"})
+
+        url = "https://media/stream?ApiKey=secret&profile=HD%20TV&api_key=old&%74oken=key&profile=SD#part"
+        handoff("heartbeat", "a", {"deviceId": "shared-device-id", "streamURL": url})
+        clean = "https://media/stream?profile=HD%20TV&profile=SD#part"
+        self.assertEqual(handoff("current", "a-second-device")["active"]["streamURL"], clean)
+        self.assertIsNone(handoff("current", "b")["active"])
+        handoff("takeover", "b", {"deviceId": "other"}, expected=404)
+        handoff("clear", "b", {"deviceId": "shared-device-id"})
+        taken = handoff("takeover", "a-second-device", {"deviceId": "other"})
+        self.assertEqual(taken["session"]["streamURL"], clean)
+        self.assertFalse(handoff("heartbeat", "b", {"deviceId": "shared-device-id"})["shouldPause"])
+        self.assertTrue(handoff("heartbeat", "a", {"deviceId": "shared-device-id"})["shouldPause"])
+        self.assertEqual(handoff("current", "a")["active"]["deviceId"], "other")
+        self.assertNotIn("pauseSeq", self.server.handoff.sessions["user-1"])
+
+    def test_completion_heartbeat_returns_while_metadata_is_blocked(self):
+        lookup_started = threading.Event()
+        release_lookup = threading.Event()
+        enrichment_done = threading.Event()
+        enrich = self.store.enrich_event
+
+        def get_details(token, item_id):
+            lookup_started.set()
+            if not release_lookup.wait(5):
+                return {}
+            return {"tmdbId": "121", "mediaType": "movie"}
+
+        def enrich_event(*args):
+            try:
+                enrich(*args)
+            finally:
+                enrichment_done.set()
+
+        heartbeat = {"deviceId": "client", "title": "Example", "itemId": "local-film",
+                     "positionSeconds": 85, "durationSeconds": 100}
+        with patch.object(self.services, "completion_details", side_effect=get_details) as lookup:
+            with patch.object(self.store, "enrich_event", side_effect=enrich_event):
+                try:
+                    self.assertTrue(self.call("/api/handoff/heartbeat", heartbeat)["ok"])
+                    self.assertTrue(lookup_started.wait(2))
+                    history = self.call("/api/history")
+                    self.assertEqual(len(history["entries"]), 1)
+                    self.assertTrue(history["entries"][0]["completed"])
+                    self.assertEqual(history["watchedTmdbIds"], [])
+                    self.call("/api/handoff/heartbeat", heartbeat)
+                    lookup.assert_called_once_with(self.token, "local-film")
+                finally:
+                    release_lookup.set()
+                    self.assertTrue(enrichment_done.wait(2))
+        history = self.call("/api/history")
+        self.assertEqual(len(history["entries"]), 1)
+        self.assertEqual(history["watchedTmdbIds"], [121])
+
+    def test_delete_requires_jellyfin_delete_permission(self):
+        self.server.token_validator = self.services.validate_token
+        payload = {"tmdbId": 121, "title": "Example"}
+        self.assertEqual(self.call("/api/library/delete", payload, expected=403)["error"], "forbidden")
+        self.assertEqual(self.services.validate_token(self.token),
+                         {"id": "local-user", "name": "Local viewer", "isAdmin": False, "canDelete": False})
+        self.assertEqual([call[1] for call in self.services.calls], ["/Users/Me"])
+        for policy in ({"IsAdministrator": True}, {"EnableContentDeletion": True}):
+            with self.subTest(policy=policy), patch.object(
+                self.services, "user", return_value={"Id": "local-user", "Policy": policy}
+            ):
+                self.assertTrue(self.call("/api/library/delete", payload)["deleted"]["arr"])
+        self.server.token_validator = lambda token: {"isAdmin": False, "canDelete": False}
+        self.call("/api/library/delete", payload, expected=403)
+        self.server.token_validator = lambda token: {"id": "test-user"}
+        self.assertTrue(self.call("/api/library/delete", payload)["deleted"]["arr"])
+
+    def test_movie_torrent_deletion_matches_year_from_arr_or_jellyfin(self):
+        torrents = [
+            {"hash": "original", "name": "Example.1990.1080p.WEB-DL"},
+            {"hash": "original-bracketed", "name": "Example.[1990].1080p.WEB-DL"},
+            {"hash": "original-suffix", "name": "Example.1080p.WEB-DL.1990"},
+            {"hash": "remake", "name": "Example.2020.1080p.WEB-DL"},
+            {"hash": "yearless", "name": "Example.1080p.WEB-DL"},
+        ]
+        for source in ("arr", "jellyfin", None):
+            result = {"id": 9, "tmdbId": 121, "title": "Example"}
+            match = {"Id": "local-film", "Name": "Example", "ProductionYear": 2020}
+            if source == "arr":
+                result["year"] = 2020
+            with (
+                self.subTest(source=source),
+                patch.object(self.services, "arr", side_effect=[[result], None]),
+                patch.object(self.services, "jellyfin_match", return_value=match if source == "jellyfin" else None),
+                patch.object(playnow, "QBIT_URL", "fixture"),
+                patch.object(playnow, "qbit_get", return_value=torrents),
+                patch.object(playnow, "qbit_post", return_value=True) as delete_torrents,
+            ):
+                hashes = "remake|yearless" if source else "yearless"
+                deleted = self.call("/api/library/delete", {"title": "Example", "tmdbId": 121})["deleted"]
+                self.assertEqual(deleted["qbit"], len(hashes.split("|")))
+                delete_torrents.assert_called_once_with("/api/v2/torrents/delete",
+                                                        {"hashes": hashes, "deleteFiles": "true"})
+
+    def test_tv_torrent_deletion_matches_episodes_and_season_packs(self):
+        names = ["Example.S02E05.1080p.WEB-DL", "Example_S02_1080p", "Example.Season.2.720p",
+                 "Example.2020.2x05.1080p", "Example.Other.Show.S02E05.1080p"]
+        torrents = [{"name": name, "hash": str(index)} for index, name in enumerate(names)]
+        with (
+            patch.object(playnow, "QBIT_URL", "fixture"),
+            patch.object(playnow, "qbit_get", return_value=torrents),
+            patch.object(playnow, "qbit_post", return_value=True) as delete_torrents,
+        ):
+            result = self.call("/api/library/delete", {"title": "Example", "tmdbId": 15, "mediaType": "tv"})
+        self.assertEqual(result["deleted"]["qbit"], 4)
+        delete_torrents.assert_called_once_with("/api/v2/torrents/delete",
+                                                {"hashes": "0|1|2|3", "deleteFiles": "true"})
 
     def test_history_progress_telemetry_and_delete(self):
         self.call("/api/history/watched", {"tmdbId": 121, "title": "Example", "itemId": "local-film"})
@@ -150,7 +268,7 @@ class HTTPTests(unittest.TestCase):
 
     def test_legacy_episode_download_and_smart_release_fallback(self):
         result = self.call("/api/tv/download-episodes", {
-            "tvdbId": 16, "episodes": [{"seasonNumber": 1, "episodeNumber": 2}],
+            "tvdbId": 16, "episodes": [{"seasonNumber": "01", "episodeNumber": "02"}],
         })
         self.assertEqual(result["episodeCount"], 1)
         self.assertIn(("tv", "command", {"method": "POST",
