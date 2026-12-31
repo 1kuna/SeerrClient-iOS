@@ -44,23 +44,26 @@ def norm_title(title: str) -> str:
 
 
 def matches_torrent(name: str, title: str, kind: str, year) -> bool:
+    # Strip trailing video file extension before normalizing underscores so "_TS" stays a tag.
+    stripped = re.sub(r"\.(?:mkv|mp4|m4v|avi|mov|webm|ts)$", "", (name or "").rstrip(), flags=re.I)
     # Preserve a year in brackets while dropping release groups and quality tags.
-    release = re.sub(r"\[(\d{4})\]", r" \1 ", name.replace("_", "."))
-    release = re.sub(r"\.(?:mkv|mp4|m4v|avi|mov|webm|ts)$", "", release, flags=re.I)
+    release = re.sub(r"\[(\d{4})\]", r" \1 ", stripped.replace("_", "."))
     clean = norm_title(playnow.clean_release_title(release))
     if kind == "tv":
-        return bool(re.fullmatch(
+        matched = bool(re.fullmatch(
             re.escape(title) + r"(?: \d{4})?"
             r"(?: (?:s\d{1,3}(?:\s*e\d{1,4})*|season \d{1,3}|\d{1,3}x\d{1,4}|episode \d{1,4})\b.*)?",
             clean,
         ))
-    if not re.fullmatch(re.escape(title) + r"(?: \d{4})?", clean):
+    else:
+        matched = bool(re.fullmatch(re.escape(title) + r"(?: \d{4})?", clean))
+    if not matched:
         return False
     # Check years beyond the title itself, even if a release group puts the
-    # year after a quality tag. Digits inside the movie title are preserved.
+    # year after a quality tag. Digits inside the title are preserved.
     raw = norm_title(re.sub(r"\[[^\]]*\]", " ", release))
-    years = re.findall(r"\b\d{4}\b", raw[len(title):])
-    return not years or set(years) == {str(year)}
+    years = re.findall(r"\b(?:19\d{2}|20\d{2})\b", raw[len(title):])
+    return not years or (year is not None and set(years) == {str(year)})
 
 
 def episode_numbers(episode):

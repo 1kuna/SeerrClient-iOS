@@ -78,20 +78,20 @@ def _external(data, source):
     if isinstance(data, str):
         data = json.loads(data.lstrip("\ufeff"))
     if isinstance(data, list):
-        items = [(None, item) for item in data]
+        items = [(None, None, item) for item in data]
     elif isinstance(data, dict):
         if "data" in data and isinstance(data["data"], (dict, list)):
             yield from _external(data["data"], source)
             return
         groups = {"movies": "movie", "shows": "tv", "tv": "tv", "anime": "tv",
                   "history": None, "ratings": None, "watched": None}
-        items = [(groups[key], item) for key, rows in data.items()
+        items = [(key, groups[key], item) for key, rows in data.items()
                  if key in groups and isinstance(rows, list) for item in rows]
         if not items and not any(key in data for key in groups):
             raise ValueError("Unrecognized JSON export")
     else:
         raise ValueError("Expected a JSON object or list")
-    for default, row in items:
+    for group_name, default, row in items:
         if not isinstance(row, dict):
             continue
         kind = row.get("type") or default
@@ -108,7 +108,7 @@ def _external(data, source):
         rating = _rating(raw_rating, 10)
         status = row.get("status")
         completed = bool(when or row.get("plays") or status in (None, "completed", "watching"))
-        if source == "trakt" and (row.get("rated_at") or raw_rating is not None):
+        if source == "trakt" and (group_name == "ratings" or row.get("rated_at") or raw_rating is not None):
             completed = bool(watched_at or _int(row.get("plays")))
         if status in ("plantowatch", "plan_to_watch", "hold", "dropped") and not when:
             continue

@@ -197,3 +197,12 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual([entry["tmdbId"] for entry in rows[0]["items"]], [4, 6, 7])
         self.assertGreater(results["profile"]["genres"]["Drama"], 1)
         self.assertIn(2020, results["profile"]["decades"])
+
+    def test_release_scorer_blocks_underscore_ts_and_tv_year_mismatch(self):
+        from cinera_server.integrations import matches_torrent
+        underscored = score_release({"title": "Example.2020.1080p_TS", "size": 2_000_000_000, "seeders": 25})
+        self.assertTrue(underscored["blocked"])
+        self.assertIn("TS", underscored["blockReasons"])
+        self.assertTrue(matches_torrent("The.Office.2005.S01E01.1080p.WEB-DL", "office", "tv", 2005))
+        self.assertFalse(matches_torrent("The.Office.2001.S01E01.1080p.WEB-DL", "office", "tv", 2005))
+        self.assertTrue(matches_torrent("The.Office.S01E01.1080p.WEB-DL", "office", "tv", 2005))

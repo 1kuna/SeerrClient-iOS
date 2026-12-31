@@ -166,6 +166,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(history["entries"][0]["tmdbId"], 31)
         self.assertEqual(history["watchedTmdbIds"], [31])
         self.assertIn(("movie", "31"), history["watched"])
+        self.assertNotIn(("movie", "example"), history["watched"])
         rerun = import_history(self.store, "netflix", csv, resolve)
         self.assertEqual((rerun["imported"], rerun["skipped"]), (0, 1))
 
@@ -183,6 +184,14 @@ class ImportTests(unittest.TestCase):
         import_history(self.store, "trakt", [{"title": "Example", "ids": {"tmdb": 43}}])
         self.assertEqual(self.store.history()["watchedTmdbIds"], [])
         self.assertNotIn(("movie", "43"), self.store.history()["watched"])
+
+    def test_trakt_ratings_group_without_watch_metadata_not_watched(self):
+        payload = {"ratings": [{"movie": {"title": "Unseen", "ids": {"tmdb": 77}}}]}
+        run = import_history(self.store, "trakt", payload)
+        self.assertEqual(run["imported"], 1)
+        history = self.store.history()
+        self.assertFalse(history["entries"][0]["completed"])
+        self.assertEqual(history["watchedTmdbIds"], [])
 
     def test_tmdb_offline_does_not_prevent_import_or_cache_use(self):
         with patch("cinera_server.tmdb.urllib.request.urlopen", side_effect=OSError) as request:

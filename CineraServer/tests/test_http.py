@@ -237,9 +237,10 @@ class HTTPTests(unittest.TestCase):
 
     def test_tv_torrent_deletion_matches_episodes_and_season_packs(self):
         names = ["Example.S02E05.1080p.WEB-DL", "Example_S02_1080p", "Example.Season.2.720p",
-                 "Example.2020.2x05.1080p", "Example.Other.Show.S02E05.1080p"]
+                 "Example.2020.2x05.1080p", "Example.2001.S01E01.1080p", "Example.Other.Show.S02E05.1080p"]
         torrents = [{"name": name, "hash": str(index)} for index, name in enumerate(names)]
         with (
+            patch.object(self.services, "arr", side_effect=[[{"id": 9, "tmdbId": 15, "year": 2020}], None]),
             patch.object(playnow, "QBIT_URL", "fixture"),
             patch.object(playnow, "qbit_get", return_value=torrents),
             patch.object(playnow, "qbit_post", return_value=True) as delete_torrents,

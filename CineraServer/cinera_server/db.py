@@ -99,12 +99,24 @@ class Store:
         if row is None or not details.get("tmdbId"):
             return False
         event = json.loads(row["payload"])
+        old_identity = media_identity(event)
         enriched = {**event, **details}
         identity = media_identity(enriched)
-        if media_identity(event)[1].isdigit() or not identity[1].isdigit():
+        if old_identity[1].isdigit() or not identity[1].isdigit():
             return False
         conn.execute("UPDATE watch_events SET payload=? WHERE id=?",
                      (json.dumps(enriched), row["id"]))
+        # Remove the stale title-only watched_state key if no remaining events still use it.
+        if old_identity[1]:
+            still_used = any(
+                media_identity(json.loads(r["payload"])) == old_identity
+                for r in conn.execute("SELECT payload FROM watch_events")
+            )
+            if not still_used:
+                conn.execute(
+                    "DELETE FROM watched_state WHERE kind=? AND media_id=?",
+                    old_identity,
+                )
         if not backfill:
             # A manual update made while enrichment was pending takes precedence.
             for later in conn.execute("SELECT payload FROM watch_events WHERE id > ?", (row["id"],)):
