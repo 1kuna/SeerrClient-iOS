@@ -1,238 +1,196 @@
-// LaunchAnimationView.swift
-// SeerrClient
-//
-// Full-screen animated launch/loading screen shown while session state is being
-// resolved (cookie restore + /auth/me probe). Uses the BrandMascotTransparent
-// image with the same dark-navy background as the AppIcon.
-
 import SwiftUI
 
-// MARK: - LaunchAnimationView
-
-/// Animated splash screen displayed during auth session restoration.
-///
-/// Plays a continuous float + glow animation on the brand mascot and cycles
-/// three loading dots below it. The background colour is sampled from the
-/// app icon's dark-navy fill so the transition from the iOS launch screen
-/// feels seamless.
+/// ContentView mounts this both as a loading screen and as a timed overlay.
+/// Fade away early only when there's a destination behind the glass.
 struct LaunchAnimationView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppState.self) private var appState: AppState?
+    @State private var start = Date()
+    @State private var settled = false
 
-    // MARK: - Animation State
-
-    @State private var isFloating   = false
-    @State private var glowPulse    = false
-    @State private var shimmerPhase = false
-    @State private var appeared     = false
-    @State private var dotIndex     = 0
-
-    // MARK: - Constants
-
-    /// Deep obsidian background matching the Cinera app icon (#070a0f).
-    private let bgColor = Color(red: 0.02745, green: 0.03922, blue: 0.05882)
-
-    /// Warm cinema champagne-gold accent matching the icon specular highlights.
-    private let cinemaGold = Color(red: 0.90, green: 0.72, blue: 0.36)
-
-    /// Crisp frosted silver-white rim accent.
-    private let glassSilver = Color.white.opacity(0.75)
-
-    // MARK: - Body
+    private var dismissed: Bool {
+        guard settled, let appState else { return false }
+        return appState.showServerSetup || appState.showLogin || appState.showMainInterface
+    }
 
     var body: some View {
-        ZStack {
-            backgroundLayer
-            contentStack
+        TimelineView(.animation(paused: settled)) { clock in
+            LaunchFrame(time: settled ? 1.45 : clock.date.timeIntervalSince(start), reduced: reduceMotion)
         }
-        .onAppear {
-            startAnimations()
-        }
-    }
-
-    // MARK: - Background
-
-    @ViewBuilder
-    private var backgroundLayer: some View {
-        ZStack {
-            bgColor.ignoresSafeArea()
-
-            // Soft radial glow centred behind the Cinera mark — subtle studio depth.
-            RadialGradient(
-                colors: [
-                    cinemaGold.opacity(glowPulse ? 0.14 : 0.05),
-                    .clear
-                ],
-                center: .center,
-                startRadius: 0,
-                endRadius: 280
-            )
-            .ignoresSafeArea()
-            .scaleEffect(glowPulse ? 1.12 : 0.88)
+        .ignoresSafeArea()
+        .opacity(dismissed ? 0 : 1)
+        .animation(.easeInOut(duration: 0.24), value: dismissed)
+        .allowsHitTesting(!dismissed)
+        .accessibilityHidden(dismissed)
+        .task(id: reduceMotion) {
+            start = Date()
+            do {
+                try await Task.sleep(for: .milliseconds(reduceMotion ? 420 : 1450))
+                settled = true
+            } catch { return }
         }
     }
+}
 
-    // MARK: - Content Stack
+private struct LaunchFrame: View {
+    let time: Double
+    let reduced: Bool
 
-    @ViewBuilder
-    private var contentStack: some View {
-        VStack(spacing: 0) {
-            Spacer()
+    private let gold = Color(red: 229/255, green: 184/255, blue: 92/255)
+    private let ivory = Color(red: 1, green: 244/255, blue: 214/255)
+    private let mark = Image("BrandMascotTransparent").resizable()
 
-            mascotSection
-
-            Spacer().frame(height: 36)
-
-            labelSection
-
-            Spacer().frame(height: 28)
-
-            dotsSection
-
-            Spacer()
-        }
-    }
-
-    // MARK: - Mascot
-
-    @ViewBuilder
-    private var mascotSection: some View {
-        ZStack {
-            // Outer glow ring — pulses in sync with float.
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            cinemaGold.opacity(glowPulse ? 0.24 : 0.07),
-                            .clear
-                        ],
-                        center: .center,
-                        startRadius: 10,
-                        endRadius: 120
-                    )
-                )
-                .frame(width: 240, height: 240)
-                .scaleEffect(glowPulse ? 1.10 : 0.90)
-
-            // Inner lens shimmer ring — crisp silver/gold specular halo.
-            Circle()
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            glassSilver.opacity(shimmerPhase ? 0.45 : 0.10),
-                            cinemaGold.opacity(shimmerPhase ? 0.32 : 0.06),
-                            .clear
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.5
-                )
-                .frame(width: 168, height: 168)
-                .rotationEffect(.degrees(shimmerPhase ? 60 : -60))
-
-            // Cinera aperture mark — floats vertically and breathes in scale.
-            Image("BrandMascotTransparent")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 148, height: 148)
-                .offset(y: isFloating ? -10 : 10)
-                .scaleEffect(isFloating ? 1.04 : 0.96)
-                .shadow(
-                    color: cinemaGold.opacity(0.32),
-                    radius: isFloating ? 24 : 14,
-                    x: 0,
-                    y: isFloating ? 10 : 4
-                )
-        }
-    }
-
-    // MARK: - Label
-
-    @ViewBuilder
-    private var labelSection: some View {
-        VStack(spacing: 5) {
-            Text("Cinera")
-                .font(.title2.weight(.bold))
-                .foregroundStyle(.white.opacity(0.94))
-                .tracking(1.2)
-
-            Text("Loading your cinema…")
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.42))
-                .tracking(0.3)
-        }
-        .opacity(appeared ? 1 : 0)
-        .offset(y: appeared ? 0 : 8)
-    }
-
-    // MARK: - Dots
-
-    @ViewBuilder
-    private var dotsSection: some View {
-        HStack(spacing: 7) {
-            ForEach(0..<3, id: \.self) { i in
-                Capsule()
-                    .fill(dotColor(for: i))
-                    .frame(
-                        width: dotIndex == i ? 18 : 7,
-                        height: 7
-                    )
-                    .opacity(dotIndex == i ? 1.0 : 0.25)
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            let side = min(324, min(size.width, size.height) * 0.82)
+            let title = reduced ? ease(0, 0.24) : ease(0.88, 1.28)
+            ZStack {
+                Color(red: 7/255, green: 10/255, blue: 15/255)
+                aperture(side: side, width: size.width)
+                    .frame(width: side, height: side)
+                    .offset(y: -30)
+                    .accessibilityHidden(true)
+                Text("Cinera")
+                    .font(.system(size: 32, weight: .semibold))
+                    .tracking(1.4)
+                    .foregroundStyle(.white.opacity(0.96))
+                    .blur(radius: reduced ? 0 : 3 * (1 - title))
+                    .opacity(title)
+                    .offset(y: side * 0.27 + 13 + (reduced ? 0 : 7 * (1 - title)))
             }
+            .frame(width: size.width, height: size.height)
+            .clipped()
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: dotIndex)
-        .opacity(appeared ? 1 : 0)
     }
 
-    private func dotColor(for index: Int) -> Color {
-        dotIndex == index ? cinemaGold : Color.white.opacity(0.45)
-    }
-
-    // MARK: - Animation Control
-
-    private func startAnimations() {
-        // Fade-in text + dots.
-        withAnimation(.easeOut(duration: 0.55).delay(0.15)) {
-            appeared = true
-        }
-
-        // Mascot float (matches glow so they're in sync).
-        withAnimation(
-            .easeInOut(duration: 2.2)
-            .repeatForever(autoreverses: true)
-        ) {
-            isFloating = true
-        }
-
-        // Background + outer glow pulse (slightly slower for depth).
-        withAnimation(
-            .easeInOut(duration: 2.2)
-            .repeatForever(autoreverses: true)
-        ) {
-            glowPulse = true
-        }
-
-        // Inner shimmer ring — slower rotation cycle.
-        withAnimation(
-            .easeInOut(duration: 3.6)
-            .repeatForever(autoreverses: true)
-        ) {
-            shimmerPhase = true
-        }
-
-        // Loading dots — cycle every 420 ms via a background Task.
-        Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 420_000_000)
-                await MainActor.run {
-                    dotIndex = (dotIndex + 1) % 3
+    private func aperture(side: CGFloat, width: CGFloat) -> some View {
+        let lock = reduced ? ease(0, 0.24) : ease(0.81, 0.92)
+        return ZStack {
+            if !reduced && lock < 1 {
+                ForEach(Blade.flight.indices, id: \.self) { index in
+                    blade(Blade.flight[index], index: index, side: side, width: width)
                 }
+                .opacity(1 - lock)
+            }
+            mark.opacity(lock)
+            if !reduced && time > 0.85 && time < 1.35 {
+                reflections(side: side)
             }
         }
     }
+
+    private func blade(_ blade: Blade, index: Int, side: CGFloat, width: CGFloat) -> some View {
+        let delay = Double(index) * 0.04
+        let travel = max(0, 1 - max(0, time - delay) / 0.70)
+        let depth = travel * travel
+        let tilt = 1 - ease(delay, delay + 0.68)
+        let pivot = blade.pivot
+        return mark
+            .clipShape(blade)
+            .rotationEffect(.degrees(blade.roll * tilt), anchor: pivot)
+            .rotation3DEffect(.degrees(blade.pitch * tilt), axis: (1, 0, 0), anchor: pivot, perspective: 0.55)
+            .rotation3DEffect(.degrees(blade.yaw * tilt), axis: (0, 1, 0), anchor: pivot, perspective: 0.55)
+            .scaleEffect(1 + blade.zoom * tilt, anchor: pivot)
+            .blur(radius: 2.6 * depth)
+            .opacity(ease(delay, delay + 0.09))
+            .offset(x: width * blade.distance * depth, y: side * blade.lift * tilt)
+    }
+
+    private func reflections(side: CGFloat) -> some View {
+        let phase = (time - 0.85) / 0.5
+        return ZStack {
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: gold.opacity(0.22), location: 0.39),
+                .init(color: ivory.opacity(0.52), location: 0.48),
+                .init(color: .white, location: 0.50),
+                .init(color: ivory.opacity(0.32), location: 0.52),
+                .init(color: .clear, location: 1)
+            ], startPoint: .leading, endPoint: .trailing)
+            .frame(width: side * 0.24, height: side)
+            .rotationEffect(.degrees(24))
+            .offset(x: side * (phase - 0.5))
+
+            // Catch the upper bevel first, then the bottom return of the C.
+            glint(side, x: -0.15, y: -0.217, peak: 0.98)
+            glint(side, x: 0.165, y: 0.204, peak: 1.22)
+        }
+        .frame(width: side, height: side)
+        .mask(mark)
+        .blendMode(.plusLighter)
+    }
+
+    private func glint(_ side: CGFloat, x: CGFloat, y: CGFloat, peak: Double) -> some View {
+        RadialGradient(colors: [ivory, gold.opacity(0.6), .clear],
+                       center: .center, startRadius: 0, endRadius: side * 0.08)
+            .opacity(ease(peak - 0.09, peak) - ease(peak, peak + 0.13))
+            .offset(x: side * x, y: side * y)
+    }
+
+    private func ease(_ from: Double, _ to: Double) -> Double {
+        let t = min(1, max(0, (time - from) / (to - from)))
+        return t * t * (3 - 2 * t)
+    }
 }
 
-// MARK: - Preview
+/// Clip the original bevels in the artwork's 1024-point coordinate space.
+/// Each short terminal facet travels with its neighbor to keep six moving pieces.
+private struct Blade: Shape {
+    let pivot: UnitPoint
+    let distance, lift, zoom, pitch, yaw, roll: Double
+    let outline: Path
 
-#Preview {
-    LaunchAnimationView()
+    func path(in rect: CGRect) -> Path {
+        outline.applying(.init(scaleX: rect.width / 1024, y: rect.height / 1024))
+    }
+
+    static let flight: [Blade] = [
+        Blade(pivot: .init(x: 0.32, y: 0.48), distance: 0.67, lift: -0.18, zoom: 1.25,
+              pitch: -36, yaw: 53, roll: -64, outline: Path { p in
+            p.move(to: .init(x: 248, y: 434))
+            p.addQuadCurve(to: .init(x: 522, y: 395), control: .init(x: 370, y: 350))
+            p.addQuadCurve(to: .init(x: 267, y: 637), control: .init(x: 323, y: 431))
+            p.addQuadCurve(to: .init(x: 248, y: 434), control: .init(x: 211, y: 548))
+        }),
+        Blade(pivot: .init(x: 0.34, y: 0.62), distance: 0.77, lift: 0.25, zoom: 0.94,
+              pitch: 48, yaw: -32, roll: 76, outline: Path { p in
+            p.move(to: .init(x: 270, y: 644))
+            p.addQuadCurve(to: .init(x: 438, y: 421), control: .init(x: 302, y: 489))
+            p.addQuadCurve(to: .init(x: 426, y: 774), control: .init(x: 311, y: 591))
+            p.addQuadCurve(to: .init(x: 270, y: 644), control: .init(x: 317, y: 741))
+        }),
+        Blade(pivot: .init(x: 0.41, y: 0.33), distance: 0.84, lift: -0.31, zoom: 1.13,
+              pitch: 38, yaw: 45, roll: 53, outline: Path { p in
+            p.move(to: .init(x: 248, y: 431))
+            p.addQuadCurve(to: .init(x: 388, y: 266), control: .init(x: 280, y: 320))
+            p.addQuadCurve(to: .init(x: 603, y: 438), control: .init(x: 539, y: 301))
+            p.addQuadCurve(to: .init(x: 248, y: 431), control: .init(x: 433, y: 310))
+        }),
+        Blade(pivot: .init(x: 0.46, y: 0.69), distance: 0.89, lift: 0.31, zoom: 1.31,
+              pitch: -42, yaw: -50, roll: -72, outline: Path { p in
+            p.move(to: .init(x: 429, y: 777))
+            p.addQuadCurve(to: .init(x: 395, y: 504), control: .init(x: 345, y: 643))
+            p.addQuadCurve(to: .init(x: 634, y: 762), control: .init(x: 432, y: 704))
+            p.addQuadCurve(to: .init(x: 429, y: 777), control: .init(x: 539, y: 813))
+        }),
+        Blade(pivot: .init(x: 0.57, y: 0.33), distance: 0.98, lift: -0.22, zoom: 0.87,
+              pitch: -50, yaw: 37, roll: -58, outline: Path { p in
+            p.move(to: .init(x: 392, y: 265))
+            p.addQuadCurve(to: .init(x: 758, y: 388), control: .init(x: 628, y: 170))
+            p.addLine(to: .init(x: 747, y: 429))
+            p.addLine(to: .init(x: 618, y: 482))
+            p.addQuadCurve(to: .init(x: 392, y: 265), control: .init(x: 564, y: 310))
+        }),
+        Blade(pivot: .init(x: 0.59, y: 0.65), distance: 1.09, lift: 0.16, zoom: 1.19,
+              pitch: 41, yaw: -48, roll: 68, outline: Path { p in
+            p.move(to: .init(x: 421, y: 586))
+            p.addQuadCurve(to: .init(x: 659, y: 552), control: .init(x: 550, y: 682))
+            p.addLine(to: .init(x: 775, y: 594))
+            p.addQuadCurve(to: .init(x: 636, y: 759), control: .init(x: 736, y: 708))
+            p.addQuadCurve(to: .init(x: 421, y: 586), control: .init(x: 484, y: 720))
+        })
+    ]
 }
+
+#Preview { LaunchAnimationView() }
