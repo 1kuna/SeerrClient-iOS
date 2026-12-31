@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld('kunaAPI', {
   resolvePlayback: (opts) => ipcRenderer.invoke('jellyfin:resolvePlayback', opts),
   prefetchHeader: (url) => ipcRenderer.invoke('jellyfin:prefetchHeader', url),
   deleteFromLibrary: (payload) => ipcRenderer.invoke('library:delete', payload),
+  history: {
+    get: () => ipcRenderer.invoke('history:get'),
+    setWatched: (payload) => ipcRenderer.invoke('history:setWatched', payload),
+  },
   playNowStatus: () => ipcRenderer.invoke('playnow:status'),
   savePlayNowProgress: (payload) => ipcRenderer.invoke('playnow:saveProgress', payload),
   downloadEpisodes: (payload) => ipcRenderer.invoke('tv:downloadEpisodes', payload),

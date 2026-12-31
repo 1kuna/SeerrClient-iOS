@@ -275,11 +275,11 @@ public final class ServerSetupViewModel {
             )
         case .invalidURL:
             detectionState = .failed(
-                "The URL you entered is not valid. Try a format like \"192.168.1.50:5055\" or \"https://seerr.example.com\"."
+                "The URL you entered is not valid. Try a format like \"192.168.1.50:5055\" or \"https://cinera.example.com\"."
             )
         case .notFound:
             detectionState = .failed(
-                "The server responded but does not appear to be a Seerr-compatible server. Check the URL."
+                "The server responded but does not appear to be a compatible Cinera server. Check the URL."
             )
         default:
             detectionState = .failed(error.userMessage)

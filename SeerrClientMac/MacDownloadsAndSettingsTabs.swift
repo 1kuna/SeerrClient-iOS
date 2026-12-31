@@ -119,6 +119,8 @@ struct MacSettingsTab: View {
     @Environment(JellyfinService.self) private var jellyfin
     @Environment(NetworkRouteManager.self) private var routeManager
     @State private var showAdvanced = false
+    @State private var qualityPreset: QualityPreset = QualityPreset.preferred
+    @State private var preferHDR: Bool = QualityPreset.preferHDR
 
     var body: some View {
         ScrollView {
@@ -126,6 +128,37 @@ struct MacSettingsTab: View {
                 Text("Settings")
                     .font(.largeTitle.bold())
                     .foregroundStyle(.white)
+
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Playback & Downloads")
+                        .font(.headline)
+                        .foregroundStyle(.white.opacity(0.85))
+
+                    HStack {
+                        Text("Default Quality")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Picker("", selection: $qualityPreset) {
+                            ForEach(QualityPreset.allCases) { preset in
+                                Text(preset.label).tag(preset)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 220)
+                        .onChange(of: qualityPreset) { _, newValue in
+                            QualityPreset.preferred = newValue
+                        }
+                    }
+
+                    Divider().opacity(0.2)
+
+                    Toggle("Prefer 4K HDR on this Mac", isOn: $preferHDR)
+                        .onChange(of: preferHDR) { _, newValue in
+                            QualityPreset.preferHDR = newValue
+                        }
+                }
+                .padding(20)
+                .background(macCardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Account")

@@ -40,9 +40,6 @@ struct CreateRequestView: View {
     @State private var submitTask: Task<Void, Never>?
     @State private var qualityProfiles: [ServiceProfile] = []
     @State private var selectedProfileId: Int? = nil
-    @State private var showAdvancedProfiles = false
-
-    private let primaryPresets: [QualityResolutionPreset] = [.fourKCompact, .hd1080p, .fourKFull]
 
     // MARK: - Init
 
@@ -70,8 +67,6 @@ struct CreateRequestView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    resolutionPickerCard
-
                     if mediaType == .tv {
                         tvSeasonCard
                     }
@@ -134,120 +129,12 @@ struct CreateRequestView: View {
         }
     }
 
-    // MARK: - Resolution & Quality Card
-
-    @ViewBuilder
-    private var resolutionPickerCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Label("Resolution & Quality", systemImage: "4k.tv.fill")
-                    .font(.headline)
-                    .symbolRenderingMode(.hierarchical)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .layoutPriority(1)
-
-                Spacer(minLength: 4)
-
-                if let activeName = resolvedProfileName {
-                    Text(activeName)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.blue)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .liquidGlassPill(tint: .blue.opacity(0.25), interactive: false)
-                }
-            }
-
-            AdaptiveGlassGroup(spacing: 10) {
-                HStack(spacing: 10) {
-                    ForEach(primaryPresets) { preset in
-                        let isSelected = selectedPreset == preset && !showAdvancedProfiles
-                        Button {
-                            withAnimation(.snappy(duration: 0.2)) {
-                                showAdvancedProfiles = false
-                                selectedPreset = preset
-                                applyPreset(preset, using: qualityProfiles)
-                            }
-                        } label: {
-                            VStack(spacing: 5) {
-                                Image(systemName: preset.systemImage)
-                                    .font(.title3)
-                                    .frame(height: 26)
-                                Text(preset.shortTitle)
-                                    .font(.caption.weight(.bold))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                Text(preset.badgeText)
-                                    .font(.caption2)
-                                    .foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(.vertical, 12)
-                            .padding(.horizontal, 6)
-                            .foregroundStyle(isSelected ? .white : .primary)
-                            .liquidGlassCard(
-                                cornerRadius: 16,
-                                tint: isSelected ? .blue : nil,
-                                interactive: true
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Text(selectedPreset.subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if !qualityProfiles.isEmpty {
-                DisclosureGroup("All Server Profiles & Options", isExpanded: $showAdvancedProfiles) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Picker("Quality Profile", selection: $selectedProfileId) {
-                            Text("Server Default").tag(Optional<Int>.none)
-                            ForEach(qualityProfiles, id: \.id) { profile in
-                                Text(profile.name ?? "Profile \(profile.id ?? 0)")
-                                    .tag(Optional(profile.id))
-                            }
-                        }
-                        .pickerStyle(.menu)
-
-                        Toggle("Use Separate 4K Seerr Slot", isOn: $is4KServerSlot)
-                            .font(.subheadline)
-                    }
-                    .padding(.top, 8)
-                }
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            }
-        }
-        .padding(16)
-        .liquidGlassCard(cornerRadius: 22)
-    }
-
-    private var resolvedProfileName: String? {
-        if let selectedProfileId,
-           let matched = qualityProfiles.first(where: { $0.id == selectedProfileId })?.name {
-            return matched
-        }
-        return selectedPreset.badgeText
-    }
-
     private func applyPreset(_ preset: QualityResolutionPreset, using profiles: [ServiceProfile]) {
         if let match = preset.matchingProfile(in: profiles) {
             selectedProfileId = match.id
         } else {
             selectedProfileId = nil
         }
-        // Keep standard Seerr slot so requests don't duplicate between HD and 4K slots
-        // unless the user explicitly toggles the separate 4K slot in Advanced Options.
         is4KServerSlot = false
     }
 
@@ -367,11 +254,11 @@ struct CreateRequestView: View {
         case .partiallyAvailable:
             Label("Partial", systemImage: "circle.lefthalf.filled")
                 .font(.caption)
-                .foregroundStyle(.purple)
+                .foregroundStyle(Color(red: 0.90, green: 0.72, blue: 0.36))
         case .requested:
-            Label("Requested", systemImage: "arrow.triangle.2.circlepath")
+            Label("Queued", systemImage: "arrow.triangle.2.circlepath")
                 .font(.caption)
-                .foregroundStyle(.purple)
+                .foregroundStyle(Color(red: 0.90, green: 0.72, blue: 0.36))
         case .pending:
             Label("Pending", systemImage: "clock.fill")
                 .font(.caption)
@@ -403,7 +290,7 @@ struct CreateRequestView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
             } else {
-                Label("Request · \(resolvedProfileName ?? selectedPreset.shortTitle)", systemImage: "arrow.down.circle.fill")
+                Label("Add to Library", systemImage: "arrow.down.circle.fill")
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)

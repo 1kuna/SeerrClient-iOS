@@ -13,6 +13,8 @@ struct RequestButtonView: View {
     let mediaInfo: MediaInfo?
     var isTvShow: Bool = false
     @Binding var showRequestSheet: Bool
+    var onDirectRequest: (() -> Void)? = nil
+    var isSubmittingDirectRequest: Bool = false
     var activeRequestId: Int? = nil
     var liveDownloads: [DownloadingItem] = []
     var liveEntries: [ActiveDownloadEntry] = []
@@ -51,29 +53,34 @@ struct RequestButtonView: View {
                 }
 
                 if mediaInfo?.status == 5 {
-                    Button {
-                        NotificationManager.shared.openInfuseApp()
-                    } label: {
-                        Label("Watch in Infuse", systemImage: "play.fill")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                    }
-                    .liquidGlassProminentButton(tint: .green)
-                    .accessibilityLabel("Watch in Infuse")
+                    EmptyView()
                 } else if isTvShow || (mediaInfo?.status != 3 && effectiveDownloads.isEmpty) {
                     Button {
                         if config.isActionable {
-                            showRequestSheet = true
+                            if let onDirectRequest, !isTvShow {
+                                onDirectRequest()
+                            } else {
+                                showRequestSheet = true
+                            }
                         }
                     } label: {
-                        Label(config.label, systemImage: config.icon)
+                        if isSubmittingDirectRequest {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text("Adding…")
+                            }
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
+                        } else {
+                            Label(config.label, systemImage: config.icon)
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                        }
                     }
                     .liquidGlassProminentButton(tint: config.tint)
-                    .disabled(!config.isActionable)
+                    .disabled(!config.isActionable || isSubmittingDirectRequest)
                     .accessibilityLabel(config.accessibilityLabel)
                 }
 
@@ -104,11 +111,11 @@ struct RequestButtonView: View {
     private func buttonConfig(for status: Int?) -> ButtonConfig {
         guard let status else {
             return ButtonConfig(
-                label: "Request",
+                label: isTvShow ? "Get Show" : "Add to Library",
                 icon: "plus.circle.fill",
-                tint: .blue,
+                tint: Color(red: 0.90, green: 0.72, blue: 0.36),
                 isActionable: true,
-                accessibilityLabel: "Request this media"
+                accessibilityLabel: "Add to library"
             )
         }
 
@@ -149,11 +156,11 @@ struct RequestButtonView: View {
                 )
             }
             return ButtonConfig(
-                label: effectiveDownloads.isEmpty ? "Requested" : "Downloading…",
+                label: effectiveDownloads.isEmpty ? "Starting Download…" : "Downloading…",
                 icon: effectiveDownloads.isEmpty ? "arrow.triangle.2.circlepath" : "arrow.down.circle.fill",
-                tint: effectiveDownloads.isEmpty ? .purple : .blue,
+                tint: Color(red: 0.90, green: 0.72, blue: 0.36),
                 isActionable: false,
-                accessibilityLabel: "Request is being processed"
+                accessibilityLabel: "Download is in progress"
             )
         case 4:
             return ButtonConfig(
@@ -165,11 +172,11 @@ struct RequestButtonView: View {
             )
         default:
             return ButtonConfig(
-                label: "Request",
+                label: isTvShow ? "Get Show" : "Add to Library",
                 icon: "plus.circle.fill",
-                tint: .blue,
+                tint: Color(red: 0.90, green: 0.72, blue: 0.36),
                 isActionable: true,
-                accessibilityLabel: "Request this media"
+                accessibilityLabel: "Add to library"
             )
         }
     }

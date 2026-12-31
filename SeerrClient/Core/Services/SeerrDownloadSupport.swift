@@ -1,15 +1,45 @@
 import Foundation
 
-enum QualityPreset: CaseIterable {
-    case fourKCompact
-    case hd1080p
-    case fourKMax
+enum QualityPreset: String, CaseIterable, Identifiable {
+    case fourKCompact = "4k_compact"
+    case hd1080p = "1080p"
+    case fourKMax = "4k_max"
+
+    var id: String { rawValue }
+
+    private static let defaultsKey = "Cinera.preferredQualityPreset"
+    private static let preferHDRKey = "Cinera.preferHDR"
+
+    static var preferred: QualityPreset {
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: defaultsKey),
+                  let preset = QualityPreset(rawValue: raw) else {
+                return .fourKCompact
+            }
+            return preset
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
+        }
+    }
+
+    static var preferHDR: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: preferHDRKey) != nil {
+                return UserDefaults.standard.bool(forKey: preferHDRKey)
+            }
+            return false
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: preferHDRKey)
+        }
+    }
 
     var label: String {
         switch self {
-        case .fourKCompact: return "4K"
-        case .hd1080p: return "1080p"
-        case .fourKMax: return "4K Max"
+        case .fourKCompact: return "Balanced (4K)"
+        case .hd1080p: return "1080p HD"
+        case .fourKMax: return "Best Available (4K HDR)"
         }
     }
 

@@ -83,7 +83,7 @@ struct ServerListView: View {
                 Text("No Servers Added")
                     .font(.title2.bold())
 
-                Text("Add your Overseerr, Jellyseerr, or Seerr server to get started.")
+                Text("Add your Cinera server to get started.")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

@@ -14,12 +14,14 @@ struct RequestQualityPreferencesSection: View {
 
     var body: some View {
         Section {
-            Picker("Default Resolution", selection: $preferences.defaultPreset) {
+            Picker("Download Quality", selection: $preferences.defaultPreset) {
                 ForEach(QualityResolutionPreset.allCases) { preset in
                     Text("\(preset.shortTitle) (\(preset.badgeText))")
                         .tag(preset)
                 }
             }
+
+            Toggle("Prefer 4K HDR on This Device", isOn: $preferences.preferHDR)
 
             HStack(spacing: 10) {
                 Image(systemName: preferences.defaultPreset.systemImage)
@@ -29,9 +31,9 @@ struct RequestQualityPreferencesSection: View {
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Text("Request Quality")
+            Text("Playback & Downloads")
         } footer: {
-            Text("Pre-selected whenever you request a movie or TV show. You can still override resolution on any individual request.")
+            Text("Used automatically whenever you tap Add to Library while browsing. HDR preference is saved per device.")
         }
     }
 }
@@ -64,7 +66,7 @@ struct NotificationPreferencesSection: View {
 
             if preferences.notificationsEnabled {
                 Toggle("Notify when download starts", isOn: $preferences.notifyOnDownloadStart)
-                Toggle("Notify when ready in Infuse", isOn: $preferences.notifyOnAvailable)
+                Toggle("Notify when ready to watch", isOn: $preferences.notifyOnAvailable)
 
                 Button {
                     Task {
@@ -85,14 +87,14 @@ struct NotificationPreferencesSection: View {
             }
 
             if notificationManager.authorizationStatus == .denied {
-                Text("Notifications are disabled in iOS Settings. Enable them under Settings → Seerr → Notifications.")
+                Text("Notifications are disabled in iOS Settings. Enable them under Settings → Cinera → Notifications.")
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
         } header: {
             Text("Notifications")
         } footer: {
-            Text("Uses iOS Background App Refresh to check your NAS for newly downloaded titles and offers a 1-tap Watch in Infuse button.")
+            Text("Uses Background App Refresh to notify you when newly downloaded titles are ready to watch in Cinera.")
         }
         .task {
             await notificationManager.refreshAuthorizationStatus()
@@ -126,22 +128,22 @@ struct RemoteAccessPreferencesSection: View {
             }
 
             if routeManager.autoSwitchEnabled {
-                TextField("LAN Seerr URL", text: $routeManager.localSeerrURL)
+                TextField("Local Discovery URL", text: $routeManager.localSeerrURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
 
-                TextField("Remote Funnel Seerr URL", text: $routeManager.remoteSeerrURL)
+                TextField("Remote Discovery URL", text: $routeManager.remoteSeerrURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
 
-                TextField("LAN Jellyfin URL", text: $routeManager.localJellyfinURL)
+                TextField("Local Media URL", text: $routeManager.localJellyfinURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
 
-                TextField("Remote Funnel Jellyfin URL", text: $routeManager.remoteJellyfinURL)
+                TextField("Remote Media URL", text: $routeManager.remoteJellyfinURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)

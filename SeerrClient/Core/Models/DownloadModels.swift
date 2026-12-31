@@ -250,6 +250,7 @@ public final class RequestPreferencesStore {
 
     private enum Keys {
         static let defaultPreset = "SeerrClient.defaultQualityPreset"
+        static let preferHDR = "Cinera.preferHDR"
         static let notificationsEnabled = "SeerrClient.notificationsEnabled"
         static let notifyOnDownloadStart = "SeerrClient.notifyOnDownloadStart"
         static let notifyOnAvailable = "SeerrClient.notifyOnAvailable"
@@ -258,6 +259,12 @@ public final class RequestPreferencesStore {
     public var defaultPreset: QualityResolutionPreset {
         didSet {
             UserDefaults.standard.set(defaultPreset.rawValue, forKey: Keys.defaultPreset)
+        }
+    }
+
+    public var preferHDR: Bool {
+        didSet {
+            UserDefaults.standard.set(preferHDR, forKey: Keys.preferHDR)
         }
     }
 
@@ -283,6 +290,12 @@ public final class RequestPreferencesStore {
         let savedPreset = UserDefaults.standard.string(forKey: Keys.defaultPreset)
             .flatMap(QualityResolutionPreset.init(rawValue:))
         self.defaultPreset = savedPreset ?? .fourKCompact
+
+        if UserDefaults.standard.object(forKey: Keys.preferHDR) != nil {
+            self.preferHDR = UserDefaults.standard.bool(forKey: Keys.preferHDR)
+        } else {
+            self.preferHDR = true
+        }
 
         if UserDefaults.standard.object(forKey: Keys.notificationsEnabled) != nil {
             self.notificationsEnabled = UserDefaults.standard.bool(forKey: Keys.notificationsEnabled)

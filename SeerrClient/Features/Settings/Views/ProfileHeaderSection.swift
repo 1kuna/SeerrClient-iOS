@@ -148,7 +148,7 @@ struct ProfileHeaderSection: View {
         case 2:
             return "Local User"
         case 3:
-            return "Jellyfin User"
+            return "Cinera Member"
         default:
             return "Unknown User"
         }

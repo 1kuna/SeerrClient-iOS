@@ -27,14 +27,14 @@ struct LaunchAnimationView: View {
 
     // MARK: - Constants
 
-    /// Deep-navy background matching the system launch screen (#050D27).
-    private let bgColor = Color(red: 0.01961, green: 0.05098, blue: 0.15294)
+    /// Deep obsidian background matching the Cinera app icon (#070a0f).
+    private let bgColor = Color(red: 0.02745, green: 0.03922, blue: 0.05882)
 
-    /// Purple accent matching the mascot body.
-    private let mascotPurple = Color(red: 0.51, green: 0.33, blue: 0.87)
+    /// Warm cinema champagne-gold accent matching the icon specular highlights.
+    private let cinemaGold = Color(red: 0.90, green: 0.72, blue: 0.36)
 
-    /// Cobalt-blue accent from the binocular lens.
-    private let lensBlue = Color(red: 0.18, green: 0.45, blue: 0.95)
+    /// Crisp frosted silver-white rim accent.
+    private let glassSilver = Color.white.opacity(0.75)
 
     // MARK: - Body
 
@@ -55,10 +55,10 @@ struct LaunchAnimationView: View {
         ZStack {
             bgColor.ignoresSafeArea()
 
-            // Soft radial glow centred behind the mascot — subtle depth.
+            // Soft radial glow centred behind the Cinera mark — subtle studio depth.
             RadialGradient(
                 colors: [
-                    mascotPurple.opacity(glowPulse ? 0.14 : 0.06),
+                    cinemaGold.opacity(glowPulse ? 0.14 : 0.05),
                     .clear
                 ],
                 center: .center,
@@ -101,7 +101,7 @@ struct LaunchAnimationView: View {
                 .fill(
                     RadialGradient(
                         colors: [
-                            mascotPurple.opacity(glowPulse ? 0.28 : 0.08),
+                            cinemaGold.opacity(glowPulse ? 0.24 : 0.07),
                             .clear
                         ],
                         center: .center,
@@ -112,13 +112,13 @@ struct LaunchAnimationView: View {
                 .frame(width: 240, height: 240)
                 .scaleEffect(glowPulse ? 1.10 : 0.90)
 
-            // Inner lens shimmer ring — cobalt halo from binoculars.
+            // Inner lens shimmer ring — crisp silver/gold specular halo.
             Circle()
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            lensBlue.opacity(shimmerPhase ? 0.55 : 0.10),
-                            mascotPurple.opacity(shimmerPhase ? 0.20 : 0.05),
+                            glassSilver.opacity(shimmerPhase ? 0.45 : 0.10),
+                            cinemaGold.opacity(shimmerPhase ? 0.32 : 0.06),
                             .clear
                         ],
                         startPoint: .topLeading,
@@ -129,16 +129,15 @@ struct LaunchAnimationView: View {
                 .frame(width: 168, height: 168)
                 .rotationEffect(.degrees(shimmerPhase ? 60 : -60))
 
-            // Mascot — floats vertically and breathes in scale.
+            // Cinera aperture mark — floats vertically and breathes in scale.
             Image("BrandMascotTransparent")
                 .resizable()
                 .scaledToFit()
                 .frame(width: 148, height: 148)
                 .offset(y: isFloating ? -10 : 10)
                 .scaleEffect(isFloating ? 1.04 : 0.96)
-                // Drop shadow to lift the mascot off the background.
                 .shadow(
-                    color: mascotPurple.opacity(0.45),
+                    color: cinemaGold.opacity(0.32),
                     radius: isFloating ? 24 : 14,
                     x: 0,
                     y: isFloating ? 10 : 4
@@ -151,14 +150,14 @@ struct LaunchAnimationView: View {
     @ViewBuilder
     private var labelSection: some View {
         VStack(spacing: 5) {
-            Text("SeerrClient")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.92))
-                .tracking(0.5)
+            Text("Cinera")
+                .font(.title2.weight(.bold))
+                .foregroundStyle(.white.opacity(0.94))
+                .tracking(1.2)
 
-            Text("Loading your server…")
+            Text("Loading your cinema…")
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.38))
+                .foregroundStyle(.white.opacity(0.42))
                 .tracking(0.3)
         }
         .opacity(appeared ? 1 : 0)
@@ -185,7 +184,7 @@ struct LaunchAnimationView: View {
     }
 
     private func dotColor(for index: Int) -> Color {
-        dotIndex == index ? mascotPurple : mascotPurple.opacity(0.5)
+        dotIndex == index ? cinemaGold : Color.white.opacity(0.45)
     }
 
     // MARK: - Animation Control

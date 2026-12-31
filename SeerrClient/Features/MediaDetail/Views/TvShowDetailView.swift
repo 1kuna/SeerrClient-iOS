@@ -15,6 +15,7 @@ struct TvShowDetailView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(DownloadMonitor.self) private var downloadMonitor
+    @Environment(JellyfinService.self) private var jellyfin
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let tvId: Int
@@ -37,21 +38,43 @@ struct TvShowDetailView: View {
         .navigationTitle(showTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let vm = viewModel, vm.tvShow != nil, vm.allowsWatchlistMutations {
-                ToolbarItem(placement: .navigationBarTrailing) {
+            if let vm = viewModel, let show = vm.tvShow {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    let tmdb = show.id ?? tvId
+                    let watched = HandoffManager.shared.isWatched(tmdbId: tmdb)
                     Button {
-                        vm.toggleWatchlist()
-                    } label: {
-                        if vm.isTogglingWatchlist {
-                            ProgressView()
-                                .scaleEffect(0.8)
-                        } else {
-                            Image(systemName: vm.isOnWatchlist ? "bookmark.fill" : "bookmark")
-                                .symbolRenderingMode(.hierarchical)
+                        let matchId = jellyfin.findItem(tmdbId: tmdb, mediaType: .tv)?.id
+                        Task {
+                            _ = await HandoffManager.shared.setWatched(
+                                tmdbId: tmdb,
+                                mediaType: "tv",
+                                title: show.name ?? showTitle,
+                                watched: !watched,
+                                itemId: matchId,
+                                jellyfin: jellyfin
+                            )
                         }
+                    } label: {
+                        Image(systemName: watched ? "checkmark.circle.fill" : "checkmark.circle")
+                            .foregroundStyle(watched ? Color(red: 0.90, green: 0.72, blue: 0.36) : .primary)
                     }
-                    .accessibilityLabel(vm.isOnWatchlist ? "Remove from Watchlist" : "Add to Watchlist")
-                    .accessibilityIdentifier("tv-detail.watchlist-button")
+                    .accessibilityLabel(watched ? "Mark as Unwatched" : "Mark as Watched")
+
+                    if vm.allowsWatchlistMutations {
+                        Button {
+                            vm.toggleWatchlist()
+                        } label: {
+                            if vm.isTogglingWatchlist {
+                                ProgressView()
+                                    .scaleEffect(0.8)
+                            } else {
+                                Image(systemName: vm.isOnWatchlist ? "bookmark.fill" : "bookmark")
+                                    .symbolRenderingMode(.hierarchical)
+                            }
+                        }
+                        .accessibilityLabel(vm.isOnWatchlist ? "Remove from Watchlist" : "Add to Watchlist")
+                        .accessibilityIdentifier("tv-detail.watchlist-button")
+                    }
                 }
             }
         }

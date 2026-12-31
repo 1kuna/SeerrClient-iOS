@@ -116,9 +116,9 @@ struct SearchView: View {
     @ViewBuilder
     private var idleContent: some View {
         ContentUnavailableView {
-            Label("Search Seerr", systemImage: "magnifyingglass")
+            Label("Search Cinera", systemImage: "magnifyingglass")
         } description: {
-            Text("Search for movies, TV shows, and people to request.")
+            Text("Find movies, TV shows, and cast to watch or add to your library.")
         }
     }
 

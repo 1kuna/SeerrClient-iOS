@@ -1,5 +1,4 @@
 import React from 'react';
-import { Film } from 'lucide-react';
 
 export default function SignInView({
   loginForm, setLoginForm, loginBusy, loginErr, handleSignIn,
@@ -9,9 +8,9 @@ export default function SignInView({
     <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32 }}>
       <form className="glass-card" onSubmit={handleSignIn} style={{ width: '100%', maxWidth: 400, padding: 30, display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 4 }}>
-          <Film size={28} color="#60a5fa" />
+          <img src="./cinera-mark.png" alt="Cinera" style={{ width: 38, height: 38, objectFit: 'contain' }} />
           <div>
-            <div style={{ fontSize: 21, fontWeight: 800 }}>Sign In</div>
+            <div style={{ fontSize: 21, fontWeight: 800 }}>Sign in to Cinera</div>
             <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>One sign-in unlocks your library, watchlist, and downloads.</div>
           </div>
         </div>

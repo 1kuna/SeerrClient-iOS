@@ -1,9 +1,9 @@
 // src/components/RequestModal.jsx
-// Liquid Glass Movie/TV detail + Request modal matching the iOS 3-preset picker
-// (4K Compact 2-20GB, 1080p HD, 4K Full) + TV full-season selector + Watch Now.
+// Clean Apple TV-style Movie/TV detail view with one-tap download (using Settings preset),
+// TV season/episode picker, Watchlist, and Mark as Watched.
 
 import React, { useEffect, useState } from 'react';
-import { X, Play, Download, Tv, Film, Sparkles, CheckCircle2, Loader2, Bookmark, AlertTriangle } from 'lucide-react';
+import { X, Play, Download, CheckCircle2, Loader2, Bookmark, AlertTriangle, Check } from 'lucide-react';
 
 function isTheaterOnlyMovie(det) {
   if (!det || det.numberOfSeasons != null) return false;
@@ -27,15 +27,9 @@ function isTheaterOnlyMovie(det) {
   return ageDays < 90;
 }
 
-const PRESETS = [
-  { id: '4k_compact', title: '4K Compact', badge: '4K · 2–20GB', sub: '2–20 GB · HDR Preferred · Auto 1080p Fallback' },
-  { id: '1080p', title: '1080p HD', badge: '1080p', sub: '2–6 GB · Fast download · 1080p' },
-  { id: '4k_full', title: '4K Full', badge: '4K MAX', sub: 'Unrestricted Ultra-HD · Large files' },
-];
-
-export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlist, onToggleWatchlist, onPlay, onRequested, onClose }) {
+export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlist, onToggleWatchlist, isWatched, onToggleWatched, onPlay, onRequested, onClose }) {
   const isTV = item.mediaType === 'tv' || (!item.title && !!item.name);
-  const [preset, setPreset] = useState('4k_compact');
+  const preset = localStorage.getItem('cinera_quality_preset') || '4k_compact';
   const [details, setDetails] = useState(null);
   const [tvMode, setTvMode] = useState('all'); // 'all' | 'seasons' | 'episodes'
   const [selectedSeasons, setSelectedSeasons] = useState([]);
@@ -45,6 +39,7 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
   const [selectedEpisodes, setSelectedEpisodes] = useState(() => new Set()); // 'S:E'
   const [submitting, setSubmitting] = useState(false);
   const [wlBusy, setWlBusy] = useState(false);
+  const [watchedBusy, setWatchedBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
 
@@ -163,19 +158,29 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
             <p style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--muted)' }}>{item.overview}</p>
           )}
 
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             {jellyfinMatch && jellyfinMatch.Type !== 'Series' && (
               <button className="btn-primary" style={{ flex: 1, background: 'linear-gradient(135deg, #16a34a, #22c55e)', borderColor: 'rgba(74,222,128,0.5)' }} onClick={() => onPlay(jellyfinMatch)}>
-                <Play size={16} fill="white" /> {jellyfinMatch.UserData?.PlaybackPositionTicks > 150000000 ? 'Resume in Player' : 'Watch Now'}
+                <Play size={16} fill="white" /> {jellyfinMatch.UserData?.PlaybackPositionTicks > 150000000 ? 'Resume' : 'Play'}
+              </button>
+            )}
+            {!jellyfinMatch && !isTV && !success && (
+              <button
+                className="btn-primary"
+                style={{ flex: 1 }}
+                disabled={submitting}
+                onClick={handleRequest}
+              >
+                {submitting ? <Loader2 size={16} className="spin" /> : <Download size={16} />}
+                {submitting ? 'Starting…' : 'Add to Library'}
               </button>
             )}
             {onToggleWatchlist && (
               <button
                 className={inWatchlist ? 'btn-primary' : 'btn-secondary'}
                 style={{
-                  flex: jellyfinMatch && jellyfinMatch.Type !== 'Series' ? undefined : 1,
-                  padding: '10px 16px',
-                  ...(inWatchlist ? { background: 'rgba(59,130,246,0.24)', borderColor: 'rgba(96,165,250,0.5)' } : {}),
+                  padding: '10px 14px',
+                  ...(inWatchlist ? { background: 'rgba(229,184,92,0.22)', borderColor: 'rgba(229,184,92,0.5)', color: '#f5d994' } : {}),
                 }}
                 disabled={wlBusy}
                 onClick={async () => {
@@ -184,7 +189,24 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
                 }}
               >
                 <Bookmark size={15} fill={inWatchlist ? 'currentColor' : 'none'} />
-                {inWatchlist ? 'In Watchlist' : 'Save to Watchlist'}
+                {inWatchlist ? 'In Watchlist' : 'Watchlist'}
+              </button>
+            )}
+            {onToggleWatched && (
+              <button
+                className={isWatched ? 'btn-primary' : 'btn-secondary'}
+                style={{
+                  padding: '10px 14px',
+                  ...(isWatched ? { background: 'rgba(229,184,92,0.22)', borderColor: 'rgba(229,184,92,0.5)', color: '#f5d994' } : {}),
+                }}
+                disabled={watchedBusy}
+                onClick={async () => {
+                  setWatchedBusy(true);
+                  try { await onToggleWatched(item, jellyfinMatch?.Id || null); } finally { setWatchedBusy(false); }
+                }}
+              >
+                <Check size={15} />
+                {isWatched ? 'Watched' : 'Mark Watched'}
               </button>
             )}
           </div>
@@ -208,33 +230,12 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
             </div>
           )}
 
+          {error && <div style={{ color: '#f87171', fontSize: 13 }}>{error}</div>}
+
           {!success ? (
-            <div className="glass-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontWeight: 700, fontSize: 15 }}>Resolution & Quality</span>
-                <span className="badge blue">{PRESETS.find((p) => p.id === preset)?.badge}</span>
-              </div>
-
-              <div className="preset-grid">
-                {PRESETS.map((p) => (
-                  <button
-                    key={p.id}
-                    className={`preset-card ${preset === p.id ? 'selected' : ''}`}
-                    onClick={() => setPreset(p.id)}
-                  >
-                    {p.id === '4k_compact' ? <Tv size={18} /> : p.id === '1080p' ? <Sparkles size={18} /> : <Film size={18} />}
-                    <span style={{ fontWeight: 700, fontSize: 13 }}>{p.title}</span>
-                    <span style={{ fontSize: 11, opacity: 0.78 }}>{p.badge}</span>
-                  </button>
-                ))}
-              </div>
-
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                {PRESETS.find((p) => p.id === preset)?.sub}
-              </div>
-
-              {isTV && seasonList.length > 0 && (
-                <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            isTV && seasonList.length > 0 && (
+              <div className="glass-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button className={tvMode === 'all' ? 'btn-primary' : 'btn-secondary'} style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }} onClick={() => setTvMode('all')}>
                       All Seasons ({seasonList.length})
@@ -296,8 +297,8 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
                                 gap: 10,
                                 padding: '7px 10px',
                                 borderRadius: 10,
-                                background: checked ? 'rgba(59, 130, 246, 0.16)' : 'rgba(255,255,255,0.04)',
-                                border: `1px solid ${checked ? 'rgba(96, 165, 250, 0.45)' : 'rgba(255,255,255,0.08)'}`,
+                                background: checked ? 'rgba(229, 184, 92, 0.14)' : 'rgba(255,255,255,0.04)',
+                                border: `1px solid ${checked ? 'rgba(229, 184, 92, 0.45)' : 'rgba(255,255,255,0.08)'}`,
                                 cursor: 'pointer',
                                 fontSize: 12.5,
                               }}
@@ -314,7 +315,7 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
                                   });
                                 }}
                               />
-                              <span style={{ fontWeight: 700, color: '#93c5fd', minWidth: 34 }}>E{String(ep.episodeNumber).padStart(2, '0')}</span>
+                              <span style={{ fontWeight: 700, color: '#f5d994', minWidth: 34 }}>E{String(ep.episodeNumber).padStart(2, '0')}</span>
                               <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ep.name || `Episode ${ep.episodeNumber}`}</span>
                             </label>
                           );
@@ -323,27 +324,25 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
                     </div>
                   )}
                 </div>
-              )}
 
-              {error && <div style={{ color: '#f87171', fontSize: 13 }}>{error}</div>}
-
-              <button
-                className="btn-primary"
-                disabled={
-                  submitting ||
-                  (isTV && tvMode === 'seasons' && selectedSeasons.length === 0) ||
-                  (isTV && tvMode === 'episodes' && selectedEpisodes.size === 0)
-                }
-                onClick={handleRequest}
-              >
-                {submitting ? <Loader2 size={16} /> : <Download size={16} />}
-                {submitting
-                  ? 'Adding…'
-                  : isTV && tvMode === 'episodes'
-                    ? `Download ${selectedEpisodes.size} Episode${selectedEpisodes.size === 1 ? '' : 's'} · ${PRESETS.find((p) => p.id === preset)?.title}`
-                    : `Add to Library · ${PRESETS.find((p) => p.id === preset)?.title}`}
-              </button>
-            </div>
+                <button
+                  className="btn-primary"
+                  disabled={
+                    submitting ||
+                    (tvMode === 'seasons' && selectedSeasons.length === 0) ||
+                    (tvMode === 'episodes' && selectedEpisodes.size === 0)
+                  }
+                  onClick={handleRequest}
+                >
+                  {submitting ? <Loader2 size={16} className="spin" /> : <Download size={16} />}
+                  {submitting
+                    ? 'Starting…'
+                    : tvMode === 'episodes'
+                      ? `Download ${selectedEpisodes.size} Episode${selectedEpisodes.size === 1 ? '' : 's'}`
+                      : 'Add Show to Library'}
+                </button>
+              </div>
+            )
           ) : (
             <div className="glass-card" style={{ padding: 18, display: 'flex', alignItems: 'center', gap: 12, borderColor: 'rgba(74,222,128,0.4)' }}>
               <CheckCircle2 size={24} color="#4ade80" />

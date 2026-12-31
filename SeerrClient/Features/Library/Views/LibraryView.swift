@@ -168,7 +168,7 @@ struct LibraryView: View {
                             } else {
                                 Image(systemName: "play.circle.fill")
                             }
-                            Text(jellyfin.isAuthenticating ? "Connecting…" : "Connect Jellyfin Library")
+                            Text(jellyfin.isAuthenticating ? "Connecting…" : "Sign In to Library")
                         }
                         .font(.headline)
                         .frame(maxWidth: .infinity)
@@ -420,7 +420,7 @@ struct LibraryView: View {
             Text(searchText.isEmpty ? "No Titles in Library Yet" : "No Matching Titles")
                 .font(.headline)
             Text(searchText.isEmpty
-                 ? "Downloaded movies and TV shows appear here automatically as soon as Jellyfin scans them."
+                 ? "Downloaded movies and TV shows appear here automatically as soon as they finish downloading."
                  : "Try a different search term.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -649,7 +649,7 @@ struct LibraryItemDetailSheet: View {
                                 ProgressView()
                                     .frame(maxWidth: .infinity)
                             } else if episodes.isEmpty {
-                                Text("No downloaded episodes found in Jellyfin.")
+                                Text("No downloaded episodes in your library yet.")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             } else {

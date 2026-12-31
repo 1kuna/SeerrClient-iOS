@@ -10,7 +10,6 @@ struct MacSeerrDetailView: View {
     let onClose: () -> Void
     let onPlay: (JellyfinItem) -> Void
 
-    @State private var preset: QualityPreset = .fourKCompact
     @State private var isSubmitting = false
     @State private var statusMessage: String?
 
@@ -73,13 +72,25 @@ struct MacSeerrDetailView: View {
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
                         .disabled(isSubmitting)
-
-                        Button(preset.label) {
-                            preset = preset.next
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
                     }
+
+                    let watched = HandoffManager.shared.isWatched(tmdbId: item.id)
+                    Button {
+                        Task {
+                            _ = await HandoffManager.shared.setWatched(
+                                tmdbId: item.id,
+                                mediaType: item.isTV ? "tv" : "movie",
+                                title: item.displayTitle,
+                                watched: !watched,
+                                itemId: jellyfinMatch?.id,
+                                jellyfin: jellyfin
+                            )
+                        }
+                    } label: {
+                        Label(watched ? "Watched" : "Mark Watched", systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
 
                     Button {
                         Task { await seerr.toggleWatchlist(item) }
@@ -152,7 +163,7 @@ struct MacSeerrDetailView: View {
         isSubmitting = true
         defer { isSubmitting = false }
         do {
-            let pid = preset.resolveProfileId(from: profiles)
+            let pid = QualityPreset.preferred.resolveProfileId(from: profiles)
             try await seerr.requestMedia(item, profileId: pid)
             statusMessage = "Added — downloading to your library."
         } catch {
@@ -218,6 +229,27 @@ struct MacLibraryDetailView: View {
                                     Label("Play Episode 1", systemImage: "play.fill")
                                 }
                                 .buttonStyle(.borderedProminent)
+                                .controlSize(.large)
+                            }
+
+                            if let tmdb = item.tmdbId {
+                                let watched = HandoffManager.shared.isWatched(tmdbId: tmdb)
+                                Button {
+                                    Task {
+                                        _ = await HandoffManager.shared.setWatched(
+                                            tmdbId: tmdb,
+                                            mediaType: item.isSeries ? "tv" : "movie",
+                                            title: item.cleanDisplayName,
+                                            watched: !watched,
+                                            itemId: item.id,
+                                            jellyfin: jellyfin,
+                                            routeManager: routeManager
+                                        )
+                                    }
+                                } label: {
+                                    Label(watched ? "Watched" : "Mark Watched", systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle")
+                                }
+                                .buttonStyle(.bordered)
                                 .controlSize(.large)
                             }
 

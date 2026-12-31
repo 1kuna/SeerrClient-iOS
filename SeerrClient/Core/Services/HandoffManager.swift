@@ -76,6 +76,7 @@ public final class HandoffManager {
 
     public private(set) var remoteSession: HandoffSession?
     public private(set) var isTakingOver: Bool = false
+    public private(set) var watchedTmdbIds: Set<Int> = []
 
     @ObservationIgnored
     public let myDeviceId: String
@@ -272,6 +273,74 @@ public final class HandoffManager {
         req.timeoutInterval = 4
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["deviceId": myDeviceId])
         _ = try? await URLSession.shared.data(for: req)
+    }
+
+    public func isWatched(tmdbId: Int?) -> Bool {
+        guard let tmdbId, tmdbId > 0 else { return false }
+        return watchedTmdbIds.contains(tmdbId)
+    }
+
+    public func refreshWatchedHistory(
+        jellyfin: JellyfinService? = nil,
+        routeManager: NetworkRouteManager? = nil
+    ) async {
+        guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { return }
+        let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
+        guard let url = URL(string: "\(base)/api/history?api_key=\(token)") else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 5
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            if let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let rawIds = obj["watchedTmdbIds"] as? [Any] {
+                var next = Set<Int>()
+                for raw in rawIds {
+                    if let n = raw as? Int { next.insert(n) }
+                    else if let s = raw as? String, let n = Int(s) { next.insert(n) }
+                }
+                watchedTmdbIds = next
+            }
+        } catch {}
+    }
+
+    public func setWatched(
+        tmdbId: Int,
+        mediaType: String,
+        title: String,
+        watched: Bool,
+        itemId: String? = nil,
+        jellyfin: JellyfinService? = nil,
+        routeManager: NetworkRouteManager? = nil
+    ) async -> Bool {
+        let jellyfin = jellyfin ?? .shared
+        guard let token = jellyfin.accessToken, !token.isEmpty else { return false }
+        if watched {
+            watchedTmdbIds.insert(tmdbId)
+        } else {
+            watchedTmdbIds.remove(tmdbId)
+        }
+        let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
+        guard let url = URL(string: "\(base)/api/history/watched?api_key=\(token)") else { return false }
+        var body: [String: Any] = [
+            "tmdbId": tmdbId,
+            "mediaType": mediaType,
+            "title": title,
+            "watched": watched,
+        ]
+        if let itemId, !itemId.isEmpty { body["itemId"] = itemId }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 8
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return false }
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Removes a movie or TV show from the NAS (Radarr/Sonarr files, qBittorrent torrent,

@@ -114,6 +114,7 @@ struct ContentView: View {
                     await downloadMonitor.refreshNow()
                     if jellyfinService.isConnected {
                         await jellyfinService.refreshLibrary()
+                        await HandoffManager.shared.refreshWatchedHistory(jellyfin: jellyfinService)
                     }
                 }
             } else {

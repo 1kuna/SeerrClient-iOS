@@ -128,7 +128,7 @@ struct AddServerView: View {
                     Task { await viewModel.connectToServer() }
                 }
 
-                Text("Enter the address of your Overseerr, Jellyseerr, or Seerr instance. Include the port if it uses a non-standard one.")
+                Text("Enter the address of your Cinera server. Include the port if it uses a non-standard one.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

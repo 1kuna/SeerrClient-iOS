@@ -38,6 +38,7 @@ struct SeerrClientMacApp: App {
                         await seerr.checkExistingSession()
                         if jellyfin.isConnected {
                             await jellyfin.refreshLibrary()
+                            await HandoffManager.shared.refreshWatchedHistory(jellyfin: jellyfin)
                         }
                     }
                 }
@@ -222,6 +223,7 @@ private struct MacRootView: View {
         .animation(.easeInOut(duration: 0.2), value: activePlayback != nil)
         .task(id: jellyfin.isConnected) {
             guard jellyfin.isConnected else { return }
+            await HandoffManager.shared.refreshWatchedHistory(jellyfin: jellyfin)
             while !Task.isCancelled {
                 if !jellyfin.isFullscreenPlaybackActive {
                     await HandoffManager.shared.refresh(jellyfin: jellyfin)
@@ -277,9 +279,11 @@ private struct MacRootView: View {
         .navigationSplitViewColumnWidth(min: 190, ideal: 215, max: 250)
         .safeAreaInset(edge: .top) {
             HStack(spacing: 10) {
-                Image(systemName: "film.stack.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.blue)
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 Text("Cinera")
                     .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(.white)
@@ -366,9 +370,12 @@ private struct MacSignInView: View {
 
     var body: some View {
         VStack(spacing: 24) {
-            Image(systemName: "film.stack.fill")
-                .font(.system(size: 52))
-                .foregroundStyle(.blue)
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 76, height: 76)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
 
             VStack(spacing: 8) {
                 Text("Sign in to Cinera")

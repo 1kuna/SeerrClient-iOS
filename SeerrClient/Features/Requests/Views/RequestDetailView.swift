@@ -118,18 +118,6 @@ struct RequestDetailView: View {
                     InlineDownloadProgressStrip(items: downloads)
                 }
 
-                if request.media?.status == 5 {
-                    Button {
-                        NotificationManager.shared.openInfuseApp()
-                    } label: {
-                        Label("Watch in Infuse", systemImage: "play.fill")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                    }
-                    .liquidGlassProminentButton(tint: .green)
-                }
-
                 VStack(alignment: .leading, spacing: 10) {
                     detailRow(title: "Status", value: RequestPresentation.statusTitle(for: request.status))
                     detailRow(

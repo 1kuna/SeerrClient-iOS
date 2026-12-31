@@ -76,7 +76,7 @@ function activeJellyfinBase() {
 }
 
 function jellyfinAuthHeader(token) {
-  let h = `MediaBrowser Client="Kuna Seerr Windows", Device="Windows PC", DeviceId="${state.deviceId}", Version="1.1.0"`;
+  let h = `MediaBrowser Client="Cinera Windows", Device="Windows PC", DeviceId="${state.deviceId}", Version="1.1.0"`;
   if (token) h += `, Token="${token}"`;
   return h;
 }
@@ -625,6 +625,35 @@ ipcMain.handle('handoff:clear', async () => {
       body: JSON.stringify({ deviceId: state.deviceId }),
     });
     return { ok: true };
+  } catch (_) {
+    return { ok: false };
+  }
+});
+
+// Watch History & Mark as Watched (persisted in Cinera Server watch_history.jsonl)
+ipcMain.handle('history:get', async () => {
+  if (!state.jellyfinToken) return { entries: [], watchedTmdbIds: [] };
+  const base = activePlayNowBase();
+  try {
+    const r = await fetch(`${base}/api/history?api_key=${encodeURIComponent(state.jellyfinToken)}`);
+    if (!r.ok) return { entries: [], watchedTmdbIds: [] };
+    return await r.json();
+  } catch (_) {
+    return { entries: [], watchedTmdbIds: [] };
+  }
+});
+
+ipcMain.handle('history:setWatched', async (_, payload) => {
+  if (!state.jellyfinToken) return { ok: false };
+  const base = activePlayNowBase();
+  try {
+    const r = await fetch(`${base}/api/history/watched?api_key=${encodeURIComponent(state.jellyfinToken)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {}),
+    });
+    if (!r.ok) return { ok: false };
+    return await r.json();
   } catch (_) {
     return { ok: false };
   }

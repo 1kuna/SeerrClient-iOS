@@ -1,12 +1,69 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { LogOut } from 'lucide-react';
+
+const QUALITY_OPTIONS = [
+  { id: '4k_compact', label: 'Balanced (4K · Fast Downloads)' },
+  { id: '4k_full', label: 'Best Available (4K HDR)' },
+  { id: '1080p', label: '1080p HD (Space Saver)' },
+];
 
 export default function SettingsView({
   cfg, setCfg, loginUsername, handleSignOut, showSettingsAdvanced, setShowSettingsAdvanced,
 }) {
+  const [qualityPreset, setQualityPreset] = useState(() => localStorage.getItem('cinera_quality_preset') || '4k_compact');
+  const [hdrMode, setHdrMode] = useState(() => localStorage.getItem('cinera_hdr_mode') || 'auto');
+
   return (
     <div style={{ maxWidth: 520, display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div className="section-title">Settings</div>
+
+      <div className="glass-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>Playback & Downloads</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>DEFAULT DOWNLOAD QUALITY</label>
+          <select
+            className="input"
+            value={qualityPreset}
+            onChange={(e) => {
+              setQualityPreset(e.target.value);
+              try { localStorage.setItem('cinera_quality_preset', e.target.value); } catch (_) {}
+            }}
+          >
+            {QUALITY_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id} style={{ background: '#0b0f19', color: '#f8fafc' }}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+            New downloads start immediately with this preset — no quality prompt while browsing.
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 6, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 13.5 }}>HDR on this PC</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>Prefer HDR when available, or stick to SDR on this display.</div>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {['auto', 'off'].map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={hdrMode === m ? 'btn-primary' : 'btn-secondary'}
+                style={{ padding: '6px 12px', fontSize: 12 }}
+                onClick={() => {
+                  setHdrMode(m);
+                  try { localStorage.setItem('cinera_hdr_mode', m); } catch (_) {}
+                }}
+              >
+                {m === 'auto' ? 'Auto' : 'Off (SDR)'}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
       <div className="glass-card" style={{ padding: 20, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div>
           <div style={{ fontWeight: 700, fontSize: 15 }}>Account</div>

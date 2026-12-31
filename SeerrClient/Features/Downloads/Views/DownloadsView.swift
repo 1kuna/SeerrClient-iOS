@@ -199,17 +199,6 @@ struct DownloadsView: View {
                     .symbolRenderingMode(.hierarchical)
 
                 Spacer()
-
-                if !jellyfin.isConnected {
-                    Button {
-                        NotificationManager.shared.openInfuseApp()
-                    } label: {
-                        Label("Open Infuse", systemImage: "arrow.up.right.square")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .liquidGlassSecondaryButton()
-                    .controlSize(.small)
-                }
             }
 
             AdaptiveGlassGroup(spacing: 12) {
@@ -336,10 +325,10 @@ struct DownloadProgressCardView: View {
                     if let epCode = entry.item.episode?.shortCode {
                         Text(epCode)
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(.purple)
+                            .foregroundStyle(Color(red: 0.90, green: 0.72, blue: 0.36))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .liquidGlassPill(tint: .purple, interactive: false)
+                            .liquidGlassPill(tint: Color(red: 0.90, green: 0.72, blue: 0.36), interactive: false)
                     }
 
                     if entry.is4K {

@@ -199,9 +199,9 @@ struct CollectionDetailView: View {
                     .foregroundStyle(.orange)
                     .accessibilityIdentifier("collection.status.\(movie.id).pending")
             case 3:
-                Label("Requested", systemImage: "arrow.triangle.2.circlepath")
+                Label("Queued", systemImage: "arrow.triangle.2.circlepath")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.purple)
+                    .foregroundStyle(Color(red: 0.90, green: 0.72, blue: 0.36))
                     .accessibilityIdentifier("collection.status.\(movie.id).requested")
             case 4:
                 Label("Partial", systemImage: "circle.lefthalf.filled")

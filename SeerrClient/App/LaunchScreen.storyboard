@@ -18,7 +18,7 @@
                                 <rect key="frame" x="106.5" y="306" width="180" height="180"/>
                             </imageView>
                         </subviews>
-                        <color key="backgroundColor" red="0.01960784314" green="0.05098039216" blue="0.15294117647" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <color key="backgroundColor" red="0.02745098039" green="0.03921568627" blue="0.05882352941" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
                         <constraints>
                             <constraint firstItem="Ycu-hN-yFP" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="moa-c2-u7t"/>
                             <constraint firstItem="Ycu-hN-yFP" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" constant="-30" id="HFa-6n-bfM"/>

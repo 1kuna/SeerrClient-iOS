@@ -43,6 +43,7 @@ export default function App() {
   const [libShows, setLibShows] = useState([]);
   const [libFilter, setLibFilter] = useState('all');
   const [watchlist, setWatchlist] = useState([]);
+  const [watchedIds, setWatchedIds] = useState(() => new Set());
   const [nextEpisode, setNextEpisode] = useState(null);
   const libraryLoadedRef = useRef(false);
   const libraryRef = useRef({ movies: [], shows: [] });
@@ -219,12 +220,52 @@ export default function App() {
     refreshDownloads, moveQueuedToWatchlist, findSavedPlayNowProgress,
   } = useDownloads({ libraryRef, libraryLoadedRef, tmdbCacheRef, refreshWatchlist });
 
+  const refreshWatched = useCallback(async () => {
+    try {
+      const res = await window.kunaAPI.history?.get();
+      if (Array.isArray(res?.watchedTmdbIds)) {
+        setWatchedIds(new Set(res.watchedTmdbIds.map(Number)));
+      }
+    } catch (_) {}
+  }, []);
+
+  const toggleWatched = useCallback(async (item, jellyfinItemId) => {
+    const tmdbId = Number(item.id);
+    if (!Number.isFinite(tmdbId)) return;
+    const nextWatched = !watchedIds.has(tmdbId);
+    const kind = item.mediaType === 'tv' || (!item.title && !!item.name) ? 'tv' : 'movie';
+    setWatchedIds((prev) => {
+      const next = new Set(prev);
+      if (nextWatched) next.add(tmdbId);
+      else next.delete(tmdbId);
+      return next;
+    });
+    try {
+      await window.kunaAPI.history?.setWatched({
+        tmdbId,
+        mediaType: kind,
+        title: item.title || item.name || '',
+        watched: nextWatched,
+        jellyfinItemId: jellyfinItemId || null,
+      });
+      if (jellyfinItemId) refreshLibrary();
+    } catch (_) {
+      setWatchedIds((prev) => {
+        const next = new Set(prev);
+        if (nextWatched) next.delete(tmdbId);
+        else next.add(tmdbId);
+        return next;
+      });
+    }
+  }, [watchedIds, refreshLibrary]);
+
   useEffect(() => {
     if (!signedIn || !cfg) return;
     refreshDiscover();
     refreshLibrary(cfg.jellyfinUserId);
     refreshDownloads();
-  }, [signedIn, cfg?.jellyfinUserId, refreshDiscover, refreshLibrary, refreshDownloads]);
+    refreshWatched();
+  }, [signedIn, cfg?.jellyfinUserId, refreshDiscover, refreshLibrary, refreshDownloads, refreshWatched]);
 
   // Live download polling (every 4s while active, 15s idle) + automatic Library & Discover sync
   useEffect(() => {
@@ -244,6 +285,7 @@ export default function App() {
       refreshLibrary(cfg.jellyfinUserId);
       refreshDownloads();
       refreshWatchlist();
+      refreshWatched();
     };
     window.addEventListener('focus', onFocus);
     return () => {
@@ -393,7 +435,7 @@ export default function App() {
       {/* Custom Windows Titlebar */}
       <div className="titlebar">
         <div className="titlebar-brand">
-          <Film size={17} color="#60a5fa" />
+          <img src="./cinera-mark.png" alt="Cinera" style={{ width: 20, height: 20, objectFit: 'contain' }} />
           <span>Cinera</span>
         </div>
 
@@ -544,6 +586,8 @@ export default function App() {
           profiles={(selectedSeerrItem.mediaType === 'tv' || (!selectedSeerrItem.title && !!selectedSeerrItem.name)) ? tvProfiles : movieProfiles}
           inWatchlist={isInWatchlist(selectedSeerrItem)}
           onToggleWatchlist={toggleWatchlist}
+          isWatched={watchedIds.has(Number(selectedSeerrItem.id))}
+          onToggleWatched={toggleWatched}
           onPlay={(jfItem) => { setSelectedSeerrItem(null); startPlayback(jfItem); }}
           onRequested={() => setTimeout(refreshDownloads, 1500)}
           onClose={() => setSelectedSeerrItem(null)}

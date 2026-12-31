@@ -113,7 +113,7 @@ struct DiscoverView: View {
         ContentUnavailableView {
             Label("No Discover Content", systemImage: "film.stack")
         } description: {
-            Text("No discover sliders are enabled on your server. Ask an admin to configure them in the Seerr web UI.")
+            Text("No discover rows are enabled on your server yet.")
         } actions: {
             Button("Refresh") {
                 Task { await vm.refresh() }

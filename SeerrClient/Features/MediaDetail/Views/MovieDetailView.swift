@@ -25,6 +25,8 @@ struct MovieDetailView: View {
 
     @State private var viewModel: MovieDetailViewModel?
     @State private var playingJellyfinItem: JellyfinItem?
+    @State private var isSubmittingDirect = false
+    @State private var directError: String?
 
     // MARK: - Body
 
@@ -39,21 +41,43 @@ struct MovieDetailView: View {
         .navigationTitle(movieTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let vm = viewModel, vm.movie != nil, vm.allowsWatchlistMutations {
-                ToolbarItem(placement: .navigationBarTrailing) {
+            if let vm = viewModel, let movie = vm.movie {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    let tmdb = movie.id ?? movieId
+                    let watched = HandoffManager.shared.isWatched(tmdbId: tmdb)
                     Button {
-                        vm.toggleWatchlist()
-                    } label: {
-                        if vm.isTogglingWatchlist {
-                            ProgressView()
-                                .scaleEffect(0.8)
-                        } else {
-                            Image(systemName: vm.isOnWatchlist ? "bookmark.fill" : "bookmark")
-                                .symbolRenderingMode(.hierarchical)
+                        let matchId = jellyfin.findItem(tmdbId: tmdb, mediaType: .movie)?.id
+                        Task {
+                            _ = await HandoffManager.shared.setWatched(
+                                tmdbId: tmdb,
+                                mediaType: "movie",
+                                title: movie.title ?? movieTitle,
+                                watched: !watched,
+                                itemId: matchId,
+                                jellyfin: jellyfin
+                            )
                         }
+                    } label: {
+                        Image(systemName: watched ? "checkmark.circle.fill" : "checkmark.circle")
+                            .foregroundStyle(watched ? Color(red: 0.90, green: 0.72, blue: 0.36) : .primary)
                     }
-                    .accessibilityLabel(vm.isOnWatchlist ? "Remove from Watchlist" : "Add to Watchlist")
-                    .accessibilityIdentifier("movieDetail.watchlistButton")
+                    .accessibilityLabel(watched ? "Mark as Unwatched" : "Mark as Watched")
+
+                    if vm.allowsWatchlistMutations {
+                        Button {
+                            vm.toggleWatchlist()
+                        } label: {
+                            if vm.isTogglingWatchlist {
+                                ProgressView()
+                                    .scaleEffect(0.8)
+                            } else {
+                                Image(systemName: vm.isOnWatchlist ? "bookmark.fill" : "bookmark")
+                                    .symbolRenderingMode(.hierarchical)
+                            }
+                        }
+                        .accessibilityLabel(vm.isOnWatchlist ? "Remove from Watchlist" : "Add to Watchlist")
+                        .accessibilityIdentifier("movieDetail.watchlistButton")
+                    }
                 }
             }
         }
@@ -157,10 +181,21 @@ struct MovieDetailView: View {
                             get: { vm.showRequestSheet },
                             set: { vm.showRequestSheet = $0 }
                         ),
+                        onDirectRequest: {
+                            Task { await submitDirectMovieRequest(movie: movie, vm: vm) }
+                        },
+                        isSubmittingDirectRequest: isSubmittingDirect,
                         activeRequestId: activeRequestId,
                         liveDownloads: liveItems,
                         liveEntries: liveEntries
                     )
+
+                    if let directError {
+                        Text(directError)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal)
+                    }
 
                     if let playable = jellyfin.findItem(tmdbId: movie.id ?? movieId, mediaType: .movie) {
                         Button {
@@ -299,6 +334,10 @@ struct MovieDetailView: View {
                             get: { vm.showRequestSheet },
                             set: { vm.showRequestSheet = $0 }
                         ),
+                        onDirectRequest: {
+                            Task { await submitDirectMovieRequest(movie: movie, vm: vm) }
+                        },
+                        isSubmittingDirectRequest: isSubmittingDirect,
                         activeRequestId: activeRequestId,
                         liveDownloads: liveItems,
                         liveEntries: liveEntries
@@ -320,6 +359,42 @@ struct MovieDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal)
+        }
+    }
+
+    // MARK: - One-Tap Direct Movie Download
+
+    private func submitDirectMovieRequest(movie: MovieDetails, vm: MovieDetailViewModel) async {
+        guard !isSubmittingDirect, let client = appState.apiClient else { return }
+        isSubmittingDirect = true
+        directError = nil
+        defer { isSubmittingDirect = false }
+        let repo = RequestRepository(apiClient: client)
+        let preset = RequestPreferencesStore.shared.defaultPreset
+        var resolvedProfileId: Int? = nil
+        if let profiles = try? await repo.fetchRadarrProfiles() {
+            resolvedProfileId = preset.matchingProfile(in: profiles)?.id
+        }
+        let body = MediaRequestBody(
+            mediaType: .movie,
+            mediaId: movie.id ?? movieId,
+            tvdbId: nil,
+            seasons: nil,
+            seasonsAll: nil,
+            is4k: false,
+            serverId: nil,
+            profileId: resolvedProfileId,
+            rootFolder: nil,
+            languageProfileId: nil,
+            userId: nil
+        )
+        do {
+            _ = try await repo.createRequest(body: body)
+            Task { await downloadMonitor.refreshNow() }
+            downloadMonitor.burstPollAfterRequest()
+            await vm.retry()
+        } catch {
+            directError = error.localizedDescription
         }
     }
 

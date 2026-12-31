@@ -118,9 +118,27 @@ struct TVSettingsTab: View {
     @Environment(JellyfinService.self) private var jellyfin
     @Environment(NetworkRouteManager.self) private var routeManager
     @State private var showAdvanced = false
+    @State private var qualityPreset: QualityPreset = QualityPreset.preferred
+    @State private var preferHDR: Bool = QualityPreset.preferHDR
 
     var body: some View {
         List {
+            Section("Playback & Downloads") {
+                Picker("Default Download Quality", selection: $qualityPreset) {
+                    ForEach(QualityPreset.allCases) { preset in
+                        Text(preset.label).tag(preset)
+                    }
+                }
+                .onChange(of: qualityPreset) { _, newValue in
+                    QualityPreset.preferred = newValue
+                }
+
+                Toggle("Prefer 4K HDR on Apple TV", isOn: $preferHDR)
+                    .onChange(of: preferHDR) { _, newValue in
+                        QualityPreset.preferHDR = newValue
+                    }
+            }
+
             Section("Account") {
                 if let user = jellyfin.username, !user.isEmpty {
                     HStack {

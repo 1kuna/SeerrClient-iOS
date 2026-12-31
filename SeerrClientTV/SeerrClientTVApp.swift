@@ -32,6 +32,7 @@ struct SeerrClientTVApp: App {
                         await seerr.checkExistingSession()
                         if jellyfin.isConnected {
                             await jellyfin.refreshLibrary()
+                            await HandoffManager.shared.refreshWatchedHistory(jellyfin: jellyfin)
                         }
                     }
                 }
@@ -83,6 +84,7 @@ struct TVRootView: View {
         }
         .task(id: jellyfin.isConnected) {
             guard jellyfin.isConnected else { return }
+            await HandoffManager.shared.refreshWatchedHistory(jellyfin: jellyfin)
             while !Task.isCancelled {
                 if !jellyfin.isFullscreenPlaybackActive {
                     await HandoffManager.shared.refresh(jellyfin: jellyfin)
