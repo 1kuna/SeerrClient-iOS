@@ -50,6 +50,14 @@ struct TVRootView: View {
     @Environment(NetworkRouteManager.self) private var routeManager
     @Environment(SharePlayManager.self) private var sharePlay
 
+    @State private var pendingPlayback: JellyfinItem?
+
+    private func presentPendingPlayback() {
+        guard let pendingPlayback else { return }
+        self.pendingPlayback = nil
+        playingItem = pendingPlayback
+    }
+
     @State private var playingItem: JellyfinItem?
     @State private var handoffPlayback: (item: JellyfinItem, resumeSeconds: Double, hotURL: URL?)?
     @State private var selectedSeerrItem: TVMediaItem?
@@ -121,22 +129,22 @@ struct TVRootView: View {
                 isGuestPlayback: isGuest
             )
         }
-        .fullScreenCover(item: $selectedSeerrItem) { item in
+        .fullScreenCover(item: $selectedSeerrItem, onDismiss: presentPendingPlayback) { item in
             TVSeerrDetailSheet(
                 item: item,
                 onPlay: { playable in
+                    pendingPlayback = playable
                     selectedSeerrItem = nil
-                    playingItem = playable
                 },
                 onSelectSimilar: { sim in
                     selectedSeerrItem = sim
                 }
             )
         }
-        .fullScreenCover(item: $selectedLibraryItem) { item in
+        .fullScreenCover(item: $selectedLibraryItem, onDismiss: presentPendingPlayback) { item in
             TVLibraryDetailSheet(item: item) { playable in
+                pendingPlayback = playable
                 selectedLibraryItem = nil
-                playingItem = playable
             }
         }
     }
@@ -146,6 +154,7 @@ struct TVRootView: View {
     private var mainTabs: some View {
         TabView {
             TVDiscoverTab(
+                onPlay: { playingItem = $0 },
                 onSelect: { selectedSeerrItem = $0 },
                 onHandoffTakeover: { Task { await claimHandoff() } }
             )

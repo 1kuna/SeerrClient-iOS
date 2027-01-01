@@ -115,7 +115,6 @@ function PosterShelf({ title, items, onSelect }) {
               </div>
             </div>
             <div className="poster-title">{item.title || item.name}</div>
-            {item.reason && <div className="poster-sub poster-reason" title={item.reason}>{item.reason}</div>}
             <div className="poster-sub">{(item.releaseDate || item.firstAirDate || '').slice(0, 4)}</div>
           </div>
         ))}

@@ -32,29 +32,15 @@ struct RequestButtonView: View {
 
         AdaptiveGlassGroup(spacing: 10) {
             VStack(spacing: 10) {
-                if !effectiveDownloads.isEmpty {
-                    InlineDownloadProgressStrip(items: effectiveDownloads, entries: liveEntries)
-                } else if mediaInfo?.status == 3 {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .scaleEffect(0.85)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Searching indexers & queuing download…")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Text("Live progress will appear here automatically")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(12)
-                    .liquidGlassCard(cornerRadius: 14, tint: .blue.opacity(0.18))
-                }
-
                 if mediaInfo?.status == 5 {
                     EmptyView()
-                } else if isTvShow || (mediaInfo?.status != 3 && effectiveDownloads.isEmpty) {
+                } else if isSubmittingDirectRequest || !effectiveDownloads.isEmpty || mediaInfo?.status == 3 {
+                    HStack { ProgressView(); Text("Downloading…") }
+                        .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 16)
+                        .liquidGlassPill(interactive: false)
+                        .accessibilityElement(children: .combine)
+                        .disabled(true)
+                } else {
                     Button {
                         if config.isActionable {
                             if let onDirectRequest, !isTvShow {
@@ -64,20 +50,8 @@ struct RequestButtonView: View {
                             }
                         }
                     } label: {
-                        if isSubmittingDirectRequest {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                Text("Adding…")
-                            }
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                        } else {
-                            Label(config.label, systemImage: config.icon)
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                        }
+                        Label(config.label, systemImage: config.icon)
+                            .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10)
                     }
                     .liquidGlassProminentButton(tint: config.tint)
                     .disabled(!config.isActionable || isSubmittingDirectRequest)
@@ -111,7 +85,7 @@ struct RequestButtonView: View {
     private func buttonConfig(for status: Int?) -> ButtonConfig {
         guard let status else {
             return ButtonConfig(
-                label: isTvShow ? "Get Show" : "Add to Library",
+                label: isTvShow ? "Add Show" : "Add to Library",
                 icon: "plus.circle.fill",
                 tint: Color(red: 0.90, green: 0.72, blue: 0.36),
                 isActionable: true,
@@ -172,7 +146,7 @@ struct RequestButtonView: View {
             )
         default:
             return ButtonConfig(
-                label: isTvShow ? "Get Show" : "Add to Library",
+                label: isTvShow ? "Add Show" : "Add to Library",
                 icon: "plus.circle.fill",
                 tint: Color(red: 0.90, green: 0.72, blue: 0.36),
                 isActionable: true,

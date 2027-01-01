@@ -242,6 +242,10 @@ struct JellyfinPlayerSheet: View {
         activeItem ?? item
     }
 
+    nonisolated static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
     private func startPlayback() async {
         await startPlayback(for: currentPlayingItem, isNextTransition: false)
     }
@@ -413,14 +417,18 @@ struct JellyfinPlayerSheet: View {
                 avPlayer.playImmediately(atRate: 1.0)
             }
 
-            // Once playback starts flowing (~2s), expand forward buffer to 3 min on home LAN or 5 min when remote/cellular
-            // so brief Wi-Fi drops, band switches, or cellular dead zones can't cause stutters.
+            let path = streamURL.path.lowercased()
+            let hls = path.contains("/hls/") || path.hasSuffix(".m3u8")
             bufferUpgradeTask = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(2.0))
-                guard !Task.isCancelled, self.player === avPlayer else { return }
-                let isRemote = NetworkRouteManager.shared.activeRoute == .remote
-                avPlayer.automaticallyWaitsToMinimizeStalling = true
-                playerItem.preferredForwardBufferDuration = isRemote ? 300 : 180
+                for _ in 0..<60 {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled, self.player === avPlayer, avPlayer.currentItem === playerItem else { return }
+                    guard avPlayer.timeControlStatus == .playing, avPlayer.currentTime().seconds > 0.5 else { continue }
+                    let remote = NetworkRouteManager.shared.activeRoute == .remote
+                    playerItem.preferredForwardBufferDuration = hls ? (remote ? 45 : 30) : (remote ? 300 : 180)
+                    avPlayer.automaticallyWaitsToMinimizeStalling = true
+                    return
+                }
             }
 
             // Check if the asset already provides native AVFoundation legible subtitles (embedded tx3g or HLS VTT).
@@ -532,6 +540,7 @@ struct JellyfinPlayerSheet: View {
 
             startOwnedHandoffLoop(item: item, itemId: itemId, sourceId: sourceId, sessionId: sessionId, startSeconds: startSeconds)
         } catch {
+            guard !Task.isCancelled, !Self.isCancellation(error) else { return }
             errorMessage = error.localizedDescription
             PlayNowService.shared.logTelemetry(
                 jellyfin: jellyfin,

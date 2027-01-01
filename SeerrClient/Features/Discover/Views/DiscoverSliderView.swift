@@ -20,17 +20,15 @@ struct DiscoverSliderView: View {
     let title: String
     let items: [DiscoverMediaItem]
     var cardSize: MediaCardSize
-    let reasons: [String: String]
 
     init(content: SliderContent, cardSize: MediaCardSize = .medium) {
         self.init(title: content.displayTitle, items: content.items, cardSize: cardSize)
     }
 
-    init(title: String, items: [DiscoverMediaItem], cardSize: MediaCardSize, reasons: [String: String] = [:]) {
+    init(title: String, items: [DiscoverMediaItem], cardSize: MediaCardSize) {
         self.title = title
         self.items = items
         self.cardSize = cardSize
-        self.reasons = reasons
     }
 
     var body: some View {
@@ -60,16 +58,16 @@ struct DiscoverSliderView: View {
                 ForEach(items, id: \.self) { item in
                     if item.isMovie {
                         NavigationLink(value: MovieNavDestination(id: item.id, title: item.displayTitle)) {
-                            MediaCardView(item: item, size: cardSize, reason: reasons["\(item.mediaType ?? "")-\(item.effectiveTmdbId)"])
+                            MediaCardView(item: item, size: cardSize)
                         }
                         .buttonStyle(MediaCardNavigationStyle())
                     } else if item.isTv {
                         NavigationLink(value: TvNavDestination(id: item.id, title: item.displayTitle)) {
-                            MediaCardView(item: item, size: cardSize, reason: reasons["\(item.mediaType ?? "")-\(item.effectiveTmdbId)"])
+                            MediaCardView(item: item, size: cardSize)
                         }
                         .buttonStyle(MediaCardNavigationStyle())
                     } else {
-                        MediaCardView(item: item, size: cardSize, reason: reasons["\(item.mediaType ?? "")-\(item.effectiveTmdbId)"])
+                        MediaCardView(item: item, size: cardSize)
                     }
                 }
             }

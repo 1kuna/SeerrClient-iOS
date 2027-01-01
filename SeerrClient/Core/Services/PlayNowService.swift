@@ -68,7 +68,8 @@ public struct PlayNowSavedProgress: Codable, Sendable, Hashable {
     }
 }
 
-private struct PlayNowStatusResponse: Codable, Sendable {
+struct PlayNowStatusResponse: Decodable, Sendable {
+    let tvQueues: [TVDownloadQueue]?
     let items: [PlayNowItem]
     let completedNames: [String]?
     let completedTmdbIds: [String]?
@@ -84,6 +85,7 @@ public final class PlayNowService {
     public static let shared = PlayNowService()
     static let requestPollOffsets: [Double] = [1.5, 4, 7, 11, 16]
 
+    private(set) var tvQueues: [TVDownloadQueue] = []
     public private(set) var items: [PlayNowItem] = []
     public private(set) var completedNames: [String] = []
     public private(set) var completedTmdbIds: Set<String> = []
@@ -126,6 +128,7 @@ public final class PlayNowService {
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
             let decoded = try JSONDecoder().decode(PlayNowStatusResponse.self, from: data)
+            tvQueues = decoded.tvQueues ?? []
             items = decoded.items
             completedNames = decoded.completedNames ?? []
             completedTmdbIds = Set(decoded.completedTmdbIds ?? [])
@@ -177,6 +180,63 @@ public final class PlayNowService {
         req.timeoutInterval = 5
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         _ = try? await session.data(for: req)
+    }
+
+    enum QueueError: LocalizedError {
+        case unsupported
+        case rejected(String)
+        var errorDescription: String? {
+            switch self {
+            case .unsupported: return "This server does not support TV queues."
+            case .rejected(let reason): return reason
+            }
+        }
+    }
+
+    func downloadShow(tmdbId: Int, tvdbId: Int? = nil, title: String, posterPath: String? = nil,
+                      profileId: Int? = nil, mode: String? = nil, seasons: [Int]? = nil,
+                      episodes: [(seasonNumber: Int, episodeNumber: Int)]? = nil,
+                      jellyfin: JellyfinService? = nil) async throws {
+        var body: [String: Any] = ["tmdbId": tmdbId, "title": title]
+        body["tvdbId"] = tvdbId
+        body["posterPath"] = posterPath
+        body["profileId"] = profileId
+        body["mode"] = mode
+        body["seasons"] = seasons
+        body["episodes"] = episodes?.map { ["seasonNumber": $0.seasonNumber, "episodeNumber": $0.episodeNumber] }
+        do {
+            try await postQueue("download-show", body: body, jellyfin: jellyfin)
+        } catch QueueError.unsupported where episodes != nil {
+            try await downloadEpisodes(tmdbId: tmdbId, tvdbId: tvdbId, title: title,
+                                       episodes: episodes ?? [], jellyfin: jellyfin)
+        }
+    }
+
+    func cancelTVQueue(tmdbId: Int? = nil, seriesId: Int? = nil, jellyfin: JellyfinService? = nil) async throws {
+        var body: [String: Any] = [:]
+        body["seriesId"] = seriesId
+        if seriesId == nil { body["tmdbId"] = tmdbId }
+        try await postQueue("queue/cancel", body: body, jellyfin: jellyfin)
+    }
+
+    private func postQueue(_ endpoint: String, body: [String: Any], jellyfin: JellyfinService?) async throws {
+        guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { throw URLError(.userAuthenticationRequired) }
+        guard var parts = URLComponents(string: "\(activeBaseURL())/api/tv/\(endpoint)") else { throw URLError(.badURL) }
+        parts.queryItems = [URLQueryItem(name: "api_key", value: token)]
+        guard let url = parts.url else { throw URLError(.badURL) }
+        var request = URLRequest(url: url, timeoutInterval: 45)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await session.data(for: request)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let reason = json?["error"] as? String
+        if status == 404 && reason == "not_found" { throw QueueError.unsupported }
+        guard (200..<300).contains(status), json?["ok"] as? Bool == true else {
+            throw QueueError.rejected(reason ?? "Could not update the TV queue.")
+        }
+        await refresh(jellyfin: jellyfin)
     }
 
     public func downloadEpisodes(

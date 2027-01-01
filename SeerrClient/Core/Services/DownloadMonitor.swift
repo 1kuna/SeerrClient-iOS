@@ -163,7 +163,7 @@ struct PendingDownload: Identifiable {
     static func episodeRelease(_ name: String) -> (series: String, episode: DownloadingEpisode)? {
         let name = name.replacingOccurrences(of: "_", with: " ")
         let pattern = #/(?i)\bS([0-9]{1,2})E([0-9]{1,2})(?![0-9])/#
-        guard let match = name.firstMatch(of: pattern) else { return nil }
+        guard let match = name.firstMatch(of: pattern.wordBoundaryKind(.simple)) else { return nil }
         let series = name[..<match.range.lowerBound].replacingOccurrences(
             of: #"\s*\((?:19|20)\d{2}\)\W*$"#,
             with: "",
@@ -778,5 +778,18 @@ public final class DownloadMonitor {
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
+    }
+}
+
+extension DownloadMonitor {
+    var groupedDownloads: [GroupedDownload] {
+        let sources = activeDownloads.map { entry in
+            let item = PlayNowService.shared.match(releaseTitle: entry.item.title, mediaTitle: entry.title, size: entry.item.size)
+            let release = entry.item.episode?.shortCode.map { entry.title + " " + $0 } ?? entry.item.title ?? item?.name ?? entry.title
+            return GroupedDownload.Source(title: entry.title, release: release,
+                tmdbId: entry.tmdbID, isTV: entry.mediaType == .tv, posterPath: entry.posterPath,
+                progress: entry.effectiveProgress, item: item)
+        }
+        return GroupedDownload.group(queues: PlayNowService.shared.tvQueues, sources: sources)
     }
 }

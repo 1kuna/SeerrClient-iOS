@@ -56,8 +56,6 @@ struct MediaCardView: View {
     /// string such as `"1999"` or a range like `"1999–2007"`.
     var yearOverride: String? = nil
 
-    var reason: String? = nil
-
     /// Action triggered when the card is tapped.
     var onTap: (() -> Void)?
 
@@ -152,13 +150,6 @@ struct MediaCardView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
-
-            if let reason {
-                Text(reason)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
 
             if let year = yearOverride ?? item.year {
                 Text(year)

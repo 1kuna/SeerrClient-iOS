@@ -296,7 +296,7 @@ public final class TVSeerrService {
         searchResults = await fetchPaged("/api/v1/search?query=\(encoded)&page=1")
     }
 
-    public func requestMedia(_ item: TVMediaItem, profileId: Int?) async throws {
+    public func requestMedia(_ item: TVMediaItem, profileId: Int?, seasons: [Int]? = nil) async throws {
         guard let url = URL(string: "\(baseURL)/api/v1/request") else { throw URLError(.badURL) }
         var body: [String: Any] = [
             "mediaType": item.isTV ? "tv" : "movie",
@@ -304,7 +304,7 @@ public final class TVSeerrService {
             "is4k": false
         ]
         if item.isTV {
-            body["seasons"] = "all"
+            if let seasons { body["seasons"] = seasons } else { body["seasons"] = "all" }
         }
         if let profileId {
             body["profileId"] = profileId
@@ -570,5 +570,38 @@ public final class TVSeerrService {
         } catch {
             return existing
         }
+    }
+}
+
+struct TVShowDetails: Decodable {
+    struct Season: Decodable { let seasonNumber: Int }
+    struct ExternalIDs: Decodable { let tvdbId: Int? }
+    let seasons: [Season]?
+    let externalIds: ExternalIDs?
+    let numberOfSeasons: Int?
+}
+
+struct TVEpisodeInfo: Decodable, Identifiable {
+    let episodeNumber: Int
+    let name, overview, stillPath, airDate: String?
+    var id: Int { episodeNumber }
+}
+
+extension TVSeerrService {
+    private func tvResource<T: Decodable>(_ path: String) async -> T? {
+        guard isConnected, let url = URL(string: "\(baseURL)/api/v1/tv/\(path)"),
+              let (data, response) = try? await session.data(for: authorizedRequest(url: url)),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    func fetchTVDetails(tmdbId: Int) async -> TVShowDetails? {
+        await tvResource(String(tmdbId))
+    }
+
+    func fetchSeasonEpisodes(tmdbId: Int, seasonNumber: Int) async -> [TVEpisodeInfo] {
+        struct Season: Decodable { let episodes: [TVEpisodeInfo] }
+        let season: Season? = await tvResource("\(tmdbId)/season/\(seasonNumber)")
+        return season?.episodes ?? []
     }
 }

@@ -49,11 +49,13 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: SeerrClientTV
+      - path: SeerrClient/Core/Views/DownloadGroupView.swift
       - path: SeerrClient/Core/Models/JellyfinModels.swift
       - path: SeerrClient/Core/Services/JellyfinService.swift
       - path: SeerrClient/Core/Services/NetworkRouteManager.swift
       - path: SeerrClient/Core/Services/SharePlayManager.swift
       - path: SeerrClient/Core/Services/PlayNowService.swift
+      - path: SeerrClient/Core/Services/GroupedDownload.swift
       - path: SeerrClient/Core/Services/HandoffManager.swift
       - path: SeerrClient/Core/Services/CineraServerClient.swift
       - path: SeerrClient/Core/Views/CineraRatingControl.swift
@@ -86,6 +88,7 @@ targets:
       - path: SeerrClient/Core/Services/NetworkRouteManager.swift
       - path: SeerrClient/Core/Services/SharePlayManager.swift
       - path: SeerrClient/Core/Services/PlayNowService.swift
+      - path: SeerrClient/Core/Services/GroupedDownload.swift
       - path: SeerrClient/Core/Services/HandoffManager.swift
       - path: SeerrClient/Core/Services/CineraServerClient.swift
       - path: SeerrClient/Core/Views/CineraRatingControl.swift

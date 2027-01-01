@@ -5,7 +5,6 @@ import SwiftUI
 struct TVSeerrDetailSheet: View {
     @Environment(TVSeerrService.self) private var seerr
     @Environment(JellyfinService.self) private var jellyfin
-    @Environment(\.dismiss) private var dismiss
 
     let item: TVMediaItem
     let onPlay: (JellyfinItem) -> Void
@@ -26,48 +25,73 @@ struct TVSeerrDetailSheet: View {
         return jellyfin.movies.first { $0.tmdbId == item.id }
     }
 
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            Color(red: 0.03, green: 0.04, blue: 0.06)
-                .ignoresSafeArea()
+    @State private var details: TVShowDetails?
+    @State private var season = 1
+    @State private var episodes: [TVEpisodeInfo] = []
+    @State private var library: [JellyfinItem] = []
+    @State private var submitted = false
+    @State private var playing: TVDownloadEpisode?
+    @State private var pendingSeason: Int?
+    @State private var pendingEpisode: String?
 
-            // Full-bleed Apple TV+ style backdrop artwork
-            AsyncImage(url: item.backdropURL ?? item.posterURL) { phase in
-                if case .success(let image) = phase {
-                    image
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Color(red: 0.05, green: 0.06, blue: 0.09)
+    private var group: GroupedDownload? {
+        seerr.groupedDownloads.first {
+            $0.isTV == item.isTV && ($0.tmdbId == item.id || ($0.tmdbId == nil && $0.title.localizedCaseInsensitiveCompare(item.displayTitle) == .orderedSame))
+        }
+    }
+
+    private var seasons: [Int] {
+        let list = details?.seasons?.map(\.seasonNumber).filter { $0 > 0 }.sorted() ?? []
+        if list.isEmpty, let count = details?.numberOfSeasons, count > 0 { return Array(1...count) }
+        return list
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 44) {
+                hero
+                if item.isTV && !seasons.isEmpty { seasonShelf }
+                if !similarItems.isEmpty {
+                    TVSeerrShelf(title: item.isTV ? "Similar Shows" : "Similar Movies",
+                                 items: similarItems, onSelect: onSelectSimilar)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .ignoresSafeArea()
+            .padding(.bottom, 90)
+        }
+        .ignoresSafeArea()
+        .background(tvObsidianBackground.ignoresSafeArea())
+        .fullScreenCover(item: $playing) { episode in
+            if let group { DownloadPlayback(group: group, episode: episode) }
+        }
+        .task(id: item.id) {
+            similarItems = await seerr.fetchSimilar(tmdbId: item.id, isTV: item.isTV)
+        }
+        .task(id: item.id) {
+            guard item.isTV else { return }
+            details = await seerr.fetchTVDetails(tmdbId: item.id)
+            season = seasons.first ?? 1
+        }
+        .task(id: jellyfinMatch?.id) {
+            if let match = jellyfinMatch, match.isSeries {
+                library = (try? await jellyfin.fetchEpisodes(seriesId: match.id)) ?? []
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                await PlayNowService.shared.refresh(jellyfin: jellyfin)
+                await seerr.refreshDownloadsOnly()
+                if let group {
+                    submitted = false
+                    if group.episodes.contains(where: { $0.seasonNumber == pendingSeason }) { pendingSeason = nil }
+                    if group.episodes.contains(where: { $0.code == pendingEpisode }) { pendingEpisode = nil }
+                }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
 
-            // Cinema vignette gradients for razor-sharp typography
-            LinearGradient(
-                colors: [
-                    .clear,
-                    Color(red: 0.03, green: 0.04, blue: 0.06).opacity(0.45),
-                    Color(red: 0.03, green: 0.04, blue: 0.06).opacity(0.95)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            LinearGradient(
-                colors: [
-                    Color(red: 0.03, green: 0.04, blue: 0.06).opacity(0.92),
-                    Color(red: 0.03, green: 0.04, blue: 0.06).opacity(0.45),
-                    .clear
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .ignoresSafeArea()
-
+    private var hero: some View {
+        ZStack(alignment: .bottomLeading) {
             // Lower-left editorial stack
             VStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 12) {
@@ -98,27 +122,7 @@ struct TVSeerrDetailSheet: View {
                 }
 
                 HStack(spacing: 20) {
-                    if let match = jellyfinMatch, !match.isSeries {
-                        Button {
-                            onPlay(match)
-                        } label: {
-                            Label(match.hasResumePosition ? "Resume" : "Play", systemImage: "play.fill")
-                        }
-                        .buttonStyle(.borderedProminent)
-                    } else {
-                        Button {
-                            Task { await submitRequest() }
-                        } label: {
-                            if isSubmitting {
-                                ProgressView()
-                            } else {
-                                Label(item.isTV ? "Add Show" : "Add to Library", systemImage: "plus")
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isSubmitting)
-                    }
-
+                    primaryAction
                     let watched = HandoffManager.shared.isWatched(tmdbId: item.id)
                     Button {
                         Task {
@@ -135,7 +139,7 @@ struct TVSeerrDetailSheet: View {
                     } label: {
                         Label(watched ? "Watched" : "Mark Watched", systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle")
                     }
-                    .buttonStyle(.bordered)
+                    .cinemaControl()
 
                     Button {
                         Task { await seerr.toggleWatchlist(item) }
@@ -145,7 +149,7 @@ struct TVSeerrDetailSheet: View {
                             systemImage: seerr.isInWatchlist(item) ? "bookmark.fill" : "bookmark"
                         )
                     }
-                    .buttonStyle(.bordered)
+                    .cinemaControl()
                 }
                 .padding(.top, 8)
 
@@ -154,67 +158,130 @@ struct TVSeerrDetailSheet: View {
                 if let statusMessage {
                     Text(statusMessage)
                         .font(.callout.weight(.medium))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(.red)
                         .padding(.top, 4)
                 }
 
-                if !similarItems.isEmpty {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(item.isTV ? "Similar Shows" : "Similar Movies")
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.9))
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 26) {
-                                ForEach(similarItems) { sim in
-                                    Button {
-                                        onSelectSimilar(sim)
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            AsyncImage(url: sim.posterURL) { phase in
-                                                if case .success(let img) = phase {
-                                                    img.resizable().scaledToFill()
-                                                } else {
-                                                    Color.white.opacity(0.08)
-                                                }
-                                            }
-                                            .frame(width: 150, height: 225)
-                                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                            Text(sim.displayTitle)
-                                                .font(.caption.weight(.medium))
-                                                .foregroundStyle(.white.opacity(0.9))
-                                                .lineLimit(1)
-                                                .frame(width: 150, alignment: .leading)
-                                        }
-                                    }
-                                    .buttonStyle(.card)
-                                }
-                            }
-                            .padding(.vertical, 8)
-                        }
-                    }
-                    .padding(.top, 12)
-                }
             }
-            .padding(.leading, 90)
-            .padding(.trailing, 90)
-            .padding(.bottom, 54)
+            .padding(.horizontal, 90).padding(.bottom, 48)
         }
-        .task(id: "\(item.isTV ? "tv" : "movie")-\(item.id)") {
-            similarItems = []
-            statusMessage = nil
-            similarItems = await seerr.fetchSimilar(tmdbId: item.id, isTV: item.isTV)
+        .frame(maxWidth: .infinity, minHeight: 940, alignment: .bottomLeading)
+        .background(TVHeroArtwork(item: item))
+        .focusSection()
+    }
+
+    @ViewBuilder
+    private var primaryAction: some View {
+        let playable = item.isTV ? library.first { $0.parentIndexNumber == 1 && $0.indexNumber == 1 } : jellyfinMatch
+        if let playable {
+            Button { onPlay(playable) } label: {
+                Label(playable.hasResumePosition ? "Resume" : "Play", systemImage: "play.fill")
+            }.cinemaAction()
+        } else if let ready = group?.episodes.first(where: { $0.readyToStart && $0.streamPath != nil }) {
+            Button { playing = ready } label: { Label("Play Now", systemImage: "play.fill") }
+                .cinemaAction().tint(.green)
+        } else if isSubmitting || submitted || (group?.queue?.active ?? (group != nil)) {
+            HStack { ProgressView(); Text("Downloading…") }
+                .padding(.horizontal, 28).padding(.vertical, 16)
+                .background(.regularMaterial, in: Capsule()).disabled(true)
+        } else {
+            Button { Task { await submitRequest() } } label: {
+                Label(item.isTV ? "Add Show" : "Add to Library", systemImage: "plus")
+            }.cinemaAction()
         }
     }
 
-    private func submitRequest() async {
+    private var seasonShelf: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 42) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 24) {
+                        ForEach(seasons, id: \.self) { number in
+                            Button("Season \(number)") { season = number }
+                                .cinemaControl().tint(number == season ? Color.blue : Color.secondary)
+                                .accessibilityAddTraits(number == season ? .isSelected : [])
+                        }
+                    }.padding(.vertical, 16)
+                }.scrollClipDisabled()
+                let busy = pendingSeason == season || group?.episodes.contains {
+                    $0.seasonNumber == season && ["searching", "downloading", "queued"].contains($0.status)
+                } == true
+                Button { Task { await submitRequest(season: season) } } label: {
+                    if busy { HStack { ProgressView(); Text("Downloading…") } }
+                    else { Label("Download Season \(season)", systemImage: "arrow.down.circle") }
+                }.cinemaControl().disabled(isSubmitting || busy)
+            }.padding(.horizontal, 90)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 44) {
+                    ForEach(episodes) { episode in episodeCard(episode) }
+                }.padding(.horizontal, 90).padding(.vertical, 36)
+            }.scrollClipDisabled()
+        }
+        .focusSection()
+        .task(id: season) {
+            episodes = []
+            let result = await seerr.fetchSeasonEpisodes(tmdbId: item.id, seasonNumber: season)
+            if !Task.isCancelled { episodes = result }
+        }
+    }
+
+    private func episodeCard(_ episode: TVEpisodeInfo) -> some View {
+        let number = episode.episodeNumber
+        let code = String(format: "S%02dE%02d", season, number)
+        let local = library.first { $0.parentIndexNumber == season && $0.indexNumber == number }
+        let queued = group?.episodes.first { $0.code == code }
+        let ready = queued?.readyToStart == true && queued?.streamPath != nil
+        let busy = pendingEpisode == code || (queued != nil && queued?.status != "failed")
+        let label = local != nil ? "In Library" : ready ? "Play Now" : queued?.label ?? (busy ? "Queued" : "Download")
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                if let local { onPlay(local) }
+                else if ready { playing = queued }
+                else if !busy { Task { await submitRequest(season: season, episode: number) } }
+            } label: {
+                AsyncImage(url: episode.stillPath.flatMap { URL(string: "https://image.tmdb.org/t/p/w780" + $0) } ?? item.backdropURL) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() }
+                    else { Color.white.opacity(0.1) }
+                }
+                .frame(width: 380, height: 214).clipped()
+                .overlay(alignment: .bottomLeading) {
+                    Text(label).font(.caption2.bold()).padding(10).background(.regularMaterial, in: Capsule()).padding(14)
+                }.clipShape(RoundedRectangle(cornerRadius: 16))
+            }.buttonStyle(.card)
+            Text(String(format: "E%02d · %@", number, episode.name ?? "Episode")).font(.headline).lineLimit(2)
+            Text(episode.overview ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(3)
+        }.frame(width: 380, alignment: .leading)
+    }
+
+    private func submitRequest(season: Int? = nil, episode: Int? = nil) async {
+        guard !isSubmitting else { return }
         isSubmitting = true
+        statusMessage = nil
         defer { isSubmitting = false }
+        let pid = QualityPreset.preferred.resolveProfileId(from: profiles)
         do {
-            let pid = QualityPreset.preferred.resolveProfileId(from: profiles)
-            try await seerr.requestMedia(item, profileId: pid)
-            statusMessage = "Added — downloading to your library."
+            if item.isTV {
+                let selection = season.map { [$0] }
+                let single = episode.flatMap { number in season.map { [(seasonNumber: $0, episodeNumber: number)] } }
+                if let season, let episode { pendingEpisode = String(format: "S%02dE%02d", season, episode) }
+                else { pendingSeason = season }
+                do {
+                    try await PlayNowService.shared.downloadShow(
+                        tmdbId: item.id, tvdbId: details?.externalIds?.tvdbId, title: item.displayTitle,
+                        posterPath: item.posterPath, profileId: pid, mode: season == nil ? "all" : nil,
+                        seasons: episode == nil ? selection : nil, episodes: single, jellyfin: jellyfin
+                    )
+                } catch PlayNowService.QueueError.unsupported {
+                    try await seerr.requestMedia(item, profileId: pid, seasons: selection)
+                }
+            } else {
+                try await seerr.requestMedia(item, profileId: pid)
+            }
+            submitted = group == nil
         } catch {
-            statusMessage = "Couldn't add title: \(error.localizedDescription)"
+            pendingEpisode = nil
+            pendingSeason = nil
+            statusMessage = error.localizedDescription
         }
     }
 }

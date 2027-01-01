@@ -15,7 +15,26 @@ struct DownloadsView: View {
     @Environment(JellyfinService.self) private var jellyfin
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var playingItem: JellyfinItem?
-    @State private var playNowTarget: (title: String, url: URL, hash: String, tmdbId: Int?, mediaType: String, durationSeconds: Double?, resumeSeconds: Double?)?
+    private var groups: [GroupedDownload] { monitor.groupedDownloads }
+    private var queued: [MediaRequest] {
+        let active = groups
+        var seen = Set<String>()
+        return monitor.queuedRequests.filter { request in
+            guard let id = request.media?.tmdbId else { return true }
+            let tv = request.inferredMediaType == .tv
+            return !active.contains { $0.tmdbId == id && $0.isTV == tv }
+                && seen.insert("\(tv)-\(id)").inserted
+        }
+    }
+
+    private var pending: [PendingDownload] {
+        let active = groups
+        var seen = Set<String>()
+        return monitor.pendingDownloads.filter { entry in
+            !active.contains { $0.tmdbId == entry.tmdbID && $0.isTV == (entry.mediaType == .tv) }
+                && seen.insert("\(entry.mediaType.rawValue)-\(entry.tmdbID)").inserted
+        }
+    }
 
     private var gridColumns: [GridItem] {
         if horizontalSizeClass == .regular {
@@ -30,13 +49,13 @@ struct DownloadsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                if !monitor.activeDownloads.isEmpty {
+                if !groups.isEmpty {
                     activeSection
                 }
-                if !monitor.queuedRequests.isEmpty || !monitor.pendingDownloads.isEmpty {
+                if !queued.isEmpty || !pending.isEmpty {
                     queuedSection
                 }
-                if monitor.activeDownloads.isEmpty && monitor.queuedRequests.isEmpty && monitor.pendingDownloads.isEmpty {
+                if groups.isEmpty && queued.isEmpty && pending.isEmpty {
                     Text("No active downloads")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -53,83 +72,13 @@ struct DownloadsView: View {
         .fullScreenCover(item: $playingItem) { item in
             JellyfinPlayerSheet(item: item, jellyfin: jellyfin)
         }
-        .fullScreenCover(isPresented: Binding(
-            get: { playNowTarget != nil },
-            set: { if !$0 { playNowTarget = nil } }
-        )) {
-            if let target = playNowTarget {
-                let ticks = target.durationSeconds.map { Int64($0 * 10_000_000) }
-                let synthetic = JellyfinItem(id: "playnow", name: target.title, type: "Movie", runTimeTicks: ticks)
-                JellyfinPlayerSheet(
-                    item: synthetic,
-                    jellyfin: jellyfin,
-                    overrideDirectHLSURL: target.url,
-                    initialResumeSeconds: target.resumeSeconds,
-                    playNowHash: target.hash,
-                    playNowTmdbId: target.tmdbId,
-                    playNowMediaType: target.mediaType,
-                    isGuestPlayback: true
-                )
-            }
-        }
     }
 
-    // MARK: - Active Downloads
-
-    @ViewBuilder
     private var activeSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("Downloading", systemImage: "arrow.down.circle.fill")
-                    .font(.title3.bold())
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.primary)
-
-                Spacer()
-
-                if !monitor.activeDownloads.isEmpty {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(.green)
-                            .frame(width: 7, height: 7)
-                        Text("\(monitor.activeDownloads.count) active")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.blue)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .liquidGlassPill(tint: .blue, interactive: false)
-                }
-            }
-
-            AdaptiveGlassGroup(spacing: 14) {
-                LazyVGrid(columns: gridColumns, spacing: 14) {
-                    ForEach(monitor.activeDownloads) { entry in
-                        let pn = PlayNowService.shared.match(
-                            releaseTitle: entry.item.title,
-                            mediaTitle: entry.title,
-                            size: entry.item.size
-                        )
-                        DownloadProgressCardView(
-                            entry: entry,
-                            playNow: pn,
-                            onPlayNow: {
-                                if let pn, let url = PlayNowService.shared.streamURL(for: pn, jellyfin: jellyfin) {
-                                    let saved = PlayNowService.shared.savedProgressFor(hash: pn.hash, tmdbId: entry.tmdbID, title: entry.title)
-                                    playNowTarget = (
-                                        title: entry.title,
-                                        url: url,
-                                        hash: pn.hash,
-                                        tmdbId: entry.tmdbID,
-                                        mediaType: entry.mediaType.rawValue,
-                                        durationSeconds: pn.durationSeconds,
-                                        resumeSeconds: (saved?.positionSeconds ?? 0) > 15 ? saved?.positionSeconds : nil
-                                    )
-                                }
-                            }
-                        )
-                    }
-                }
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Downloading").font(.title2.bold())
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145, maximum: 230), spacing: 18)], spacing: 24) {
+                ForEach(groups) { DownloadPoster(group: $0) }
             }
         }
     }
@@ -144,11 +93,11 @@ struct DownloadsView: View {
 
             AdaptiveGlassGroup(spacing: 12) {
                 LazyVGrid(columns: gridColumns, spacing: 12) {
-                    ForEach(monitor.pendingDownloads) { pending in
+                    ForEach(pending) { pending in
                         HStack(spacing: 12) {
                             ProgressView()
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(pending.displayTitle)
+                                Text(pending.title)
                                     .font(.subheadline.weight(.semibold))
                                 Text("Finding best quality…")
                                     .font(.caption)
@@ -159,7 +108,7 @@ struct DownloadsView: View {
                         .padding(12)
                         .liquidGlassCard(cornerRadius: 16, interactive: false)
                     }
-                    ForEach(monitor.queuedRequests, id: \.id) { req in
+                    ForEach(queued, id: \.id) { req in
                         let mediaType = req.inferredMediaType ?? .movie
                         let meta = monitor.metadata(for: req.media?.tmdbId, mediaType: mediaType)
                         NavigationLink(value: RequestNavDestination(requestID: req.id)) {
@@ -296,150 +245,6 @@ struct DownloadsView: View {
     }
 }
 
-// MARK: - DownloadProgressCardView
-
-/// Sleek iOS 26 Liquid Glass card showing live download percentage, progress bar, size, and ETA.
-struct DownloadProgressCardView: View {
-    let entry: ActiveDownloadEntry
-    var playNow: PlayNowItem? = nil
-    var onPlayNow: (() -> Void)? = nil
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            AsyncImage(url: TMDBImageURL.poster(path: entry.posterPath, size: .w185)) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().aspectRatio(contentMode: .fill)
-                default:
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(.systemGray5))
-                        .overlay {
-                            Image(systemName: "arrow.down.circle")
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                        }
-                }
-            }
-            .frame(width: 64, height: 96)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 6) {
-                    Text(entry.title)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-
-                    Spacer(minLength: 4)
-
-                    Text(entry.exactPercentageText)
-                        .font(.subheadline.weight(.bold).monospacedDigit())
-                        .foregroundStyle(entry.isStalled ? .orange : .blue)
-                }
-
-                HStack(spacing: 6) {
-                    if let epCode = entry.item.episode?.shortCode {
-                        Text(epCode)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(Color(red: 0.90, green: 0.72, blue: 0.36))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .liquidGlassPill(tint: Color(red: 0.90, green: 0.72, blue: 0.36), interactive: false)
-                    }
-
-                    if entry.is4K {
-                        Text("4K")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.blue)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .liquidGlassPill(tint: .blue, interactive: false)
-                    }
-
-                    if let speed = entry.formattedSpeed {
-                        Text(speed)
-                            .font(.caption2.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.green)
-                    } else {
-                        Text(entry.isStalled ? "Paused" : entry.item.friendlyStatus)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(entry.isStalled ? Color.orange : Color.secondary)
-                    }
-                }
-
-                // Progress bar with Xbox-style "Ready to Start" threshold marker
-                GeometryReader { geo in
-                    let pct = min(max(entry.effectiveProgress, 0), 1)
-                    let threshold = min(max(playNow?.readyThreshold ?? 0, 0), 0.98)
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.primary.opacity(0.12))
-                            .frame(height: 6)
-                        Capsule()
-                            .fill(playNow?.readyToStart == true ? Color.green : (entry.isStalled ? Color.orange : Color.blue))
-                            .frame(width: max(6, geo.size.width * pct), height: 6)
-                            .animation(.easeInOut(duration: 0.35), value: pct)
-                        if let playNow, threshold > 0.01 && threshold < 0.95 {
-                            Capsule()
-                                .fill(playNow.readyToStart ? Color.green : Color.white)
-                                .frame(width: 2.5, height: 12)
-                                .offset(x: geo.size.width * threshold)
-                                .shadow(color: .black.opacity(0.45), radius: 2)
-                        }
-                    }
-                    .frame(height: 12)
-                }
-                .frame(height: 12)
-
-                HStack {
-                    if let sizeText = entry.item.formattedSizeProgress {
-                        Text(sizeText)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if let eta = entry.formattedAccurateETA {
-                        Label(eta, systemImage: entry.isStalled ? "exclamationmark.triangle" : "clock")
-                            .font(.caption2.weight(.medium).monospacedDigit())
-                            .foregroundStyle(entry.isStalled ? Color.orange : Color.secondary)
-                    }
-                }
-
-                if let playNow {
-                    if playNow.readyToStart, let onPlayNow {
-                        Button(action: onPlayNow) {
-                            Label("Play Now (While Downloading)", systemImage: "play.fill")
-                                .font(.caption.weight(.bold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                        }
-                        .liquidGlassProminentButton(tint: .green)
-                    } else if playNow.readyThreshold < 0.96 {
-                        HStack(spacing: 5) {
-                            Image(systemName: "bolt.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.blue)
-                            let contigPct = String(format: "%.1f", (playNow.contiguousProgress) * 100)
-                            if let cd = playNow.readyCountdownText {
-                                Text("Start buffer \(contigPct)% / \(playNow.thresholdPercentText) (\(cd))")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                Text("Start buffer \(contigPct)% / \(playNow.thresholdPercentText)")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .padding(14)
-        .liquidGlassCard(cornerRadius: 20, tint: .blue.opacity(0.25), interactive: true)
-    }
-}
-
 // MARK: - InlineDownloadProgressStrip
 
 /// Compact Liquid Glass progress strip embedded inside Request cards and Media Detail screens.
@@ -554,7 +359,8 @@ struct LiveDownloadsBannerView: View {
     var onTap: () -> Void
 
     var body: some View {
-        if let first = monitor.activeDownloads.first {
+        let groups = monitor.groupedDownloads
+        if let first = groups.first {
             Button(action: onTap) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
@@ -562,9 +368,9 @@ struct LiveDownloadsBannerView: View {
                             .foregroundStyle(.blue)
 
                         Text(
-                            monitor.activeDownloads.count == 1
+                            groups.count == 1
                                 ? "Downloading: \(first.title)"
-                                : "Downloading \(monitor.activeDownloads.count) titles · \(first.title)"
+                                : "Downloading \(groups.count) titles · \(first.title)"
                         )
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
@@ -572,34 +378,19 @@ struct LiveDownloadsBannerView: View {
 
                         Spacer()
 
-                        Text(first.exactPercentageText)
+                        Text(first.summary)
                             .font(.subheadline.weight(.bold).monospacedDigit())
-                            .foregroundStyle(first.isStalled ? .orange : .blue)
+                            .foregroundStyle(.blue)
 
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
                     }
 
-                    ProgressView(value: first.effectiveProgress)
-                        .tint(first.isStalled ? .orange : .blue)
-                        .animation(.easeInOut(duration: 0.35), value: first.effectiveProgress)
+                    ProgressView(value: first.progress)
+                        .tint(.blue)
+                        .animation(.easeInOut(duration: 0.35), value: first.progress)
 
-                    if first.formattedSpeed != nil || first.formattedAccurateETA != nil {
-                        HStack {
-                            if let speed = first.formattedSpeed {
-                                Text(speed)
-                                    .font(.caption2.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(.green)
-                            }
-                            Spacer()
-                            if let eta = first.formattedAccurateETA {
-                                Text(eta)
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
                 }
                 .padding(14)
                 .liquidGlassCard(cornerRadius: 20, tint: .blue.opacity(0.25), interactive: true)

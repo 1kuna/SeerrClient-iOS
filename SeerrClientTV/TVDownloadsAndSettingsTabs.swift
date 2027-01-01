@@ -5,102 +5,24 @@ import SwiftUI
 struct TVDownloadsTab: View {
     @Environment(TVSeerrService.self) private var seerr
     @Environment(JellyfinService.self) private var jellyfin
-    @State private var playNowTarget: (title: String, url: URL, hash: String, tmdbId: Int?, mediaType: String, durationSeconds: Double?, resumeSeconds: Double?)?
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                Text("Downloads")
-                    .font(.title2.bold())
-
-                let items = UnifiedDownload.merge(seerr.activeDownloads)
-                if items.isEmpty {
-                    Text("No active downloads")
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 60)
-                } else {
-                    ForEach(items) { dl in
-                        let pct = min(max(dl.progress, 0), 1)
-                        let pn = dl.playNow
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack {
-                                Text(dl.title)
-                                    .font(.headline)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(String(format: "%.1f%%", pct * 100))
-                                    .font(.headline.monospacedDigit())
-                                    .foregroundStyle(pn?.readyToStart == true ? .green : .blue)
-                            }
-                            ProgressView(value: pct)
-                                .tint(pn?.readyToStart == true ? .green : .blue)
-                                .animation(.easeInOut(duration: 0.35), value: pct)
-
-                            HStack(spacing: 16) {
-                                if let sp = dl.formattedSpeed {
-                                    Text(sp)
-                                        .font(.callout.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                                if let eta = dl.formattedETA {
-                                    Text(eta)
-                                        .font(.callout.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if let pn {
-                                    if pn.readyToStart, let url = PlayNowService.shared.streamURL(for: pn, jellyfin: jellyfin) {
-                                        Button {
-                                            let saved = PlayNowService.shared.savedProgressFor(hash: pn.hash, title: dl.title)
-                                            playNowTarget = (
-                                                title: dl.title,
-                                                url: url,
-                                                hash: pn.hash,
-                                                tmdbId: dl.tmdbId,
-                                                mediaType: dl.mediaType ?? "movie",
-                                                durationSeconds: pn.durationSeconds,
-                                                resumeSeconds: (saved?.positionSeconds ?? 0) > 15 ? saved?.positionSeconds : nil
-                                            )
-                                        } label: {
-                                            Label("Play Now", systemImage: "play.fill")
-                                        }
-                                        .buttonStyle(.borderedProminent)
-                                    } else if pn.readyThreshold < 0.96 {
-                                        let contigPct = String(format: "%.1f", pn.contiguousProgress * 100)
-                                        Text("Start buffer \(contigPct)% / \(pn.thresholdPercentText)\(pn.readyCountdownText.map { " (\($0))" } ?? "")")
-                                            .font(.callout)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(24)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-                    }
+            let groups = seerr.groupedDownloads
+            VStack(alignment: .leading, spacing: 32) {
+                Text("Downloads").font(.largeTitle.bold())
+                if groups.isEmpty {
+                    Text("No active downloads").foregroundStyle(.secondary)
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 255, maximum: 320), spacing: 48)], spacing: 56) {
+                    ForEach(groups) { DownloadPoster(group: $0) }
                 }
             }
-            .padding(60)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 90).padding(.vertical, 54)
         }
+        .scrollClipDisabled()
         .background(tvObsidianBackground.ignoresSafeArea())
-        .fullScreenCover(isPresented: Binding(
-            get: { playNowTarget != nil },
-            set: { if !$0 { playNowTarget = nil } }
-        )) {
-            if let target = playNowTarget {
-                let ticks = target.durationSeconds.map { Int64($0 * 10_000_000) }
-                let synthetic = JellyfinItem(id: "playnow", name: target.title, type: "Movie", runTimeTicks: ticks)
-                JellyfinPlayerSheet(
-                    item: synthetic,
-                    jellyfin: jellyfin,
-                    overrideDirectHLSURL: target.url,
-                    initialResumeSeconds: target.resumeSeconds,
-                    playNowHash: target.hash,
-                    playNowTmdbId: target.tmdbId,
-                    playNowMediaType: target.mediaType,
-                    isGuestPlayback: true
-                )
-            }
-        }
         .task {
             var tick = 0
             while !Task.isCancelled {

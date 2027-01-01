@@ -23,6 +23,7 @@ struct CreateRequestView: View {
     let mediaType: MediaRequestMediaType
     let mediaId: Int
     let tvdbId: Int?
+    let showTitle, posterPath: String?
     let seasons: [Season]?
     let mediaInfo: MediaInfo?
     let onSuccess: (@MainActor () -> Void)?
@@ -47,6 +48,7 @@ struct CreateRequestView: View {
         mediaType: MediaRequestMediaType,
         mediaId: Int,
         tvdbId: Int? = nil,
+        showTitle: String? = nil, posterPath: String? = nil,
         seasons: [Season]? = nil,
         mediaInfo: MediaInfo? = nil,
         dismissOnSuccess: Bool = true,
@@ -55,6 +57,8 @@ struct CreateRequestView: View {
         self.mediaType = mediaType
         self.mediaId = mediaId
         self.tvdbId = tvdbId
+        self.showTitle = showTitle
+        self.posterPath = posterPath
         self.seasons = seasons
         self.mediaInfo = mediaInfo
         self.dismissOnSuccess = dismissOnSuccess
@@ -284,7 +288,7 @@ struct CreateRequestView: View {
             if isSubmitting {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("Submitting…")
+                    Text("Downloading…")
                 }
                 .font(.headline)
                 .frame(maxWidth: .infinity)
@@ -358,7 +362,7 @@ struct CreateRequestView: View {
         }
 
         if mediaType == .tv {
-            if tvdbId == nil {
+            if tvdbId == nil && showTitle == nil {
                 return true
             }
             if hasAnyRequestedOrAvailableSeasons {
@@ -385,9 +389,9 @@ struct CreateRequestView: View {
     }
 
     private func submitRequest() {
-        guard let repository else { return }
+        guard !isSubmitting, let repository else { return }
 
-        if mediaType == .tv, tvdbId == nil {
+        if mediaType == .tv, tvdbId == nil, showTitle == nil {
             errorMessage = "TV requests require a TVDB identifier."
             return
         }
@@ -443,7 +447,19 @@ struct CreateRequestView: View {
             defer { isSubmitting = false }
 
             do {
-                _ = try await repository.createRequest(body: requestBody)
+                if mediaType == .tv, let showTitle {
+                    do {
+                        try await PlayNowService.shared.downloadShow(
+                            tmdbId: mediaId, tvdbId: tvdbId, title: showTitle, posterPath: posterPath,
+                            profileId: selectedProfileId, mode: requestAllSeasons == true ? "all" : nil,
+                            seasons: seasonsToRequest
+                        )
+                    } catch PlayNowService.QueueError.unsupported {
+                        _ = try await repository.createRequest(body: requestBody)
+                    }
+                } else {
+                    _ = try await repository.createRequest(body: requestBody)
+                }
                 guard !Task.isCancelled else { return }
                 Task { await downloadMonitor.refreshNow() }
                 downloadMonitor.burstPollAfterRequest()

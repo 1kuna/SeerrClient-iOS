@@ -36,11 +36,12 @@ struct EpisodeListView: View {
                 HStack(spacing: 10) {
                     Button {
                         Task {
+                            guard !isDownloading else { return }
                             isDownloading = true
                             downloadMessage = nil
                             let eps = selectedEpisodeNumbers.sorted().map { (seasonNumber: seasonNum, episodeNumber: $0) }
                             do {
-                                try await PlayNowService.shared.downloadEpisodes(
+                                try await PlayNowService.shared.downloadShow(
                                     tmdbId: tmdbId,
                                     tvdbId: tvdbId,
                                     title: showTitle,
@@ -57,7 +58,6 @@ struct EpisodeListView: View {
                                     )
                                 })
                                 monitor.burstPollAfterRequest(pendingIDs: pendingIDs)
-                                downloadMessage = "Requested \(eps.count) episode\(eps.count == 1 ? "" : "s")."
                                 selectedEpisodeNumbers.removeAll()
                             } catch {
                                 downloadMessage = error.localizedDescription
@@ -66,7 +66,7 @@ struct EpisodeListView: View {
                         }
                     } label: {
                         if isDownloading {
-                            ProgressView().frame(maxWidth: .infinity)
+                            HStack { ProgressView(); Text("Downloading…") }.frame(maxWidth: .infinity)
                         } else {
                             Label(
                                 "Download \(selectedEpisodeNumbers.count) Episode\(selectedEpisodeNumbers.count == 1 ? "" : "s")",
@@ -75,7 +75,7 @@ struct EpisodeListView: View {
                             .frame(maxWidth: .infinity)
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .liquidGlassProminentButton(tint: .blue)
                     .disabled(isDownloading)
 
                     Button("Clear") {
@@ -130,7 +130,11 @@ struct EpisodeListView: View {
                         let isSelected = selectedEpisodeNumbers.contains(epNum)
                         ZStack(alignment: .topTrailing) {
                             EpisodeCardView(episode: episode)
-                            if tmdbId != nil, epNum > 0 {
+                            if let queued = PlayNowService.shared.tvQueues.first(where: { $0.tmdbId == tmdbId })?.episodes.first(where: {
+                                $0.seasonNumber == season.seasonNumber && $0.episodeNumber == epNum && $0.status != "failed"
+                            }) {
+                                Text(queued.label).font(.caption.bold()).padding(8).background(.regularMaterial, in: Capsule())
+                            } else if tmdbId != nil, epNum > 0 {
                                 Button {
                                     if isSelected {
                                         selectedEpisodeNumbers.remove(epNum)

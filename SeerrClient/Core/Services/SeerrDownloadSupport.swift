@@ -124,3 +124,17 @@ struct UnifiedDownload: Identifiable {
         return result
     }
 }
+
+extension TVSeerrService {
+    var groupedDownloads: [GroupedDownload] {
+        let catalog = trending + popularMovies + popularTV + watchlist + searchResults
+        let sources = UnifiedDownload.merge(activeDownloads).map { row in
+            let tv = row.mediaType == "tv"
+            let media = catalog.first { $0.id == row.tmdbId && $0.isTV == tv }
+            return GroupedDownload.Source(title: media?.displayTitle ?? row.title,
+                release: row.playNow?.name ?? row.title, tmdbId: row.tmdbId, isTV: tv,
+                posterPath: media?.posterPath, progress: row.progress, item: row.playNow)
+        }
+        return GroupedDownload.group(queues: PlayNowService.shared.tvQueues, sources: sources)
+    }
+}

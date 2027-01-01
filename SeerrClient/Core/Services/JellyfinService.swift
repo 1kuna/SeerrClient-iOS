@@ -15,6 +15,7 @@ import VideoToolbox
 @Observable
 @MainActor
 public final class JellyfinService {
+    nonisolated static let hevcVideoRanges = "SDR|HDR10|HDR10Plus|HLG|DOVI|DOVIWithHDR10|DOVIWithHDR10Plus|DOVIWithHLG|DOVIWithSDR|DOVIWithEL|DOVIWithELHDR10Plus"
 
     public static let shared = JellyfinService()
 
@@ -519,7 +520,7 @@ public final class JellyfinService {
                             ["Condition": "EqualsAny", "Property": "VideoProfile", "Value": "main|main 10", "IsRequired": false],
                             ["Condition": "LessThanEqual", "Property": "VideoLevel", "Value": "153", "IsRequired": false],
                             ["Condition": "LessThanEqual", "Property": "VideoBitDepth", "Value": "10", "IsRequired": false],
-                            ["Condition": "EqualsAny", "Property": "VideoRangeType", "Value": "SDR|HDR10|HDR10Plus|HLG|DOVI|DOVIWithHDR10|DOVIWithSDR", "IsRequired": false]
+                            ["Condition": "EqualsAny", "Property": "VideoRangeType", "Value": Self.hevcVideoRanges, "IsRequired": false]
                         ]
                     ],
                     [

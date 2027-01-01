@@ -375,7 +375,7 @@ struct MovieDetailView: View {
         guard !isSubmittingDirect, let client = appState.apiClient else { return }
         isSubmittingDirect = true
         directError = nil
-        defer { isSubmittingDirect = false }
+
         let repo = RequestRepository(apiClient: client)
         let preset = RequestPreferencesStore.shared.defaultPreset
         var resolvedProfileId: Int? = nil
@@ -401,6 +401,7 @@ struct MovieDetailView: View {
             downloadMonitor.burstPollAfterRequest()
             await vm.retry()
         } catch {
+            isSubmittingDirect = false
             directError = error.localizedDescription
         }
     }

@@ -3,7 +3,7 @@
 // TV season/episode picker, Watchlist, and Mark as Watched.
 
 import React, { useEffect, useState } from 'react';
-import { X, Play, Download, CheckCircle2, Loader2, Bookmark, AlertTriangle, Check, ThumbsDown, ThumbsUp, Heart } from 'lucide-react';
+import { X, Play, Download, Loader2, Bookmark, AlertTriangle, Check, ThumbsDown, ThumbsUp, Heart } from 'lucide-react';
 import ScrollRow from './ScrollRow.jsx';
 
 const ratingTiers = [
@@ -111,6 +111,7 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
   }
 
   async function handleRequest() {
+    if (submitting || success) return;
     setSubmitting(true);
     setError('');
     try {
@@ -126,13 +127,16 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
           const [s, e] = k.split(':').map(Number);
           return { seasonNumber: s, episodeNumber: e };
         });
-        await window.kunaAPI.downloadEpisodes({
+        const payload = {
+          posterPath: item.posterPath,
           tmdbId: item.id,
           tvdbId: details?.externalIds?.tvdbId || null,
           title: item.title || item.name || '',
           profileId: pid,
           episodes,
-        });
+        };
+        const result = await window.kunaAPI.downloadShow(payload);
+        if (result.unsupported) await window.kunaAPI.downloadEpisodes(payload);
         setSuccess(true);
         onRequested?.({ ...requested, episodes });
         return;
@@ -147,7 +151,13 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
         body.seasons = tvMode === 'all' ? 'all' : selectedSeasons;
         if (details?.externalIds?.tvdbId) body.tvdbId = details.externalIds.tvdbId;
       }
-      await window.kunaAPI.seerr({ method: 'POST', path: '/api/v1/request', body });
+      const queue = isTV && await window.kunaAPI.downloadShow({
+        ...requested, tvdbId: body.tvdbId, profileId: pid,
+        ...(tvMode === 'all' ? { mode: 'all' } : { seasons: selectedSeasons }),
+      });
+      if (!isTV || queue.unsupported) {
+        await window.kunaAPI.seerr({ method: 'POST', path: '/api/v1/request', body });
+      }
       setSuccess(true);
       onRequested?.(requested);
     } catch (err) {
@@ -211,7 +221,7 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
                 onClick={handleRequest}
               >
                 {submitting ? <Loader2 size={16} className="spin" /> : <Download size={16} />}
-                {submitting ? 'Starting…' : 'Add to Library'}
+                {submitting ? 'Downloading…' : 'Add to Library'}
               </button>
             )}
             {onToggleWatchlist && (
@@ -406,7 +416,7 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
                 >
                   {submitting ? <Loader2 size={16} className="spin" /> : <Download size={16} />}
                   {submitting
-                    ? 'Starting…'
+                    ? 'Downloading…'
                     : tvMode === 'episodes'
                       ? `Download ${selectedEpisodes.size} Episode${selectedEpisodes.size === 1 ? '' : 's'}`
                       : 'Add Show to Library'}
@@ -414,13 +424,7 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
               </div>
             )
           ) : (
-            <div className="glass-card" style={{ padding: 18, display: 'flex', alignItems: 'center', gap: 12, borderColor: 'rgba(74,222,128,0.4)' }}>
-              <CheckCircle2 size={24} color="#4ade80" />
-              <div>
-                <div style={{ fontWeight: 700 }}>Added to Library</div>
-                <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>Downloading now — track progress in Downloads.</div>
-              </div>
-            </div>
+            <button disabled className="btn-primary"><Loader2 size={16} className="spin" /> Downloading…</button>
           )}
 
           {similar.length > 0 && (

@@ -653,20 +653,23 @@ ipcMain.handle('playnow:saveProgress', async (_, payload) => {
 });
 
 // Download specific TV episodes via Sonarr EpisodeSearch
-ipcMain.handle('tv:downloadEpisodes', async (_, payload) => {
+async function downloadTV(endpoint, payload) {
   if (!state.jellyfinToken) throw new Error('Not signed in');
   const base = activePlayNowBase();
-  const r = await fetch(`${base}/api/tv/download-episodes?api_key=${encodeURIComponent(state.jellyfinToken)}`, {
+  const r = await fetch(`${base}/api/tv/${endpoint}?api_key=${encodeURIComponent(state.jellyfinToken)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload || {}),
   });
   const data = await r.json().catch(() => ({}));
+  if (endpoint === 'download-show' && r.status === 404 && data.error === 'not_found') return { unsupported: true };
   if (!r.ok || data.ok === false) {
     throw new Error(data.error || `Episode download failed (HTTP ${r.status})`);
   }
   return data;
-});
+}
+ipcMain.handle('tv:downloadShow', (_, payload) => downloadTV('download-show', payload));
+ipcMain.handle('tv:downloadEpisodes', (_, payload) => downloadTV('download-episodes', payload));
 
 // Cross-Device Live Handoff
 ipcMain.handle('handoff:current', async () => {

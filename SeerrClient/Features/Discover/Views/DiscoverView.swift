@@ -88,6 +88,9 @@ struct DiscoverView: View {
     private func loadedContent(_ vm: DiscoverViewModel) -> some View {
         ScrollView {
             LazyVStack(spacing: horizontalSizeClass == .regular ? 28 : 22) {
+                if let hero = vm.sliderRows.lazy.flatMap({ $0.items }).first(where: { $0.backdropPath != nil && ($0.isMovie || $0.isTv) }) {
+                    featured(hero)
+                }
                 if let onOpenDownloads {
                     LiveDownloadsBannerView(onTap: onOpenDownloads)
                 }
@@ -95,7 +98,7 @@ struct DiscoverView: View {
                 ForEach(Array(CineraServerClient.shared.shelves.enumerated()), id: \.offset) { _, shelf in
                     DiscoverSliderView(
                         title: shelf.title, items: shelf.items.map(\.discoverItem),
-                        cardSize: adaptiveCardSize, reasons: shelf.reasons
+                        cardSize: adaptiveCardSize
                     )
                 }
 
@@ -107,13 +110,38 @@ struct DiscoverView: View {
                     errorContent(message: message, vm: vm)
                 }
             }
-            .padding(.vertical)
+            .padding(.bottom)
         }
         .refreshable {
             async let recommendations: Void = CineraServerClient.shared.refreshRecommendations(jellyfin: jellyfin)
             await vm.refresh()
             await recommendations
         }
+    }
+
+    private func featured(_ item: DiscoverMediaItem) -> some View {
+        Color.black.frame(height: horizontalSizeClass == .regular ? 480 : 390)
+            .overlay {
+                AsyncImage(url: TMDBImageURL.backdrop(path: item.backdropPath, size: .w780)) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() }
+                }
+            }
+            .clipped()
+            .overlay(LinearGradient(colors: [.clear, .black.opacity(0.28), .black.opacity(0.95)], startPoint: .top, endPoint: .bottom))
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text([item.year, item.isMovie ? "Movie" : "TV Show"].compactMap { $0 }.joined(separator: " · "))
+                        .font(.subheadline.weight(.medium))
+                    Text(item.displayTitle).font(.largeTitle.bold()).lineLimit(2).minimumScaleFactor(0.75)
+                    if item.isMovie {
+                        NavigationLink("View Details", value: MovieNavDestination(id: item.effectiveTmdbId, title: item.displayTitle))
+                            .liquidGlassSecondaryButton()
+                    } else {
+                        NavigationLink("View Details", value: TvNavDestination(id: item.effectiveTmdbId, title: item.displayTitle))
+                            .liquidGlassSecondaryButton()
+                    }
+                }.foregroundStyle(.white).padding(22)
+            }
     }
 
     // MARK: - Loading (Skeleton)

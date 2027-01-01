@@ -22,7 +22,7 @@ struct MacDiscoverTab: View {
                 }
 
                 ForEach(Array(CineraServerClient.shared.shelves.enumerated()), id: \.offset) { _, shelf in
-                    MacSeerrShelf(title: shelf.title, items: shelf.items.map(\.tvMediaItem), reasons: shelf.reasons, onSelect: onSelect)
+                    MacSeerrShelf(title: shelf.title, items: shelf.items.map(\.tvMediaItem), onSelect: onSelect)
                 }
                 if !seerr.trending.isEmpty {
                     MacSeerrShelf(title: "Trending Now", items: seerr.trending, onSelect: onSelect)
@@ -143,7 +143,6 @@ private struct MacHeroBanner: View {
 private struct MacSeerrShelf: View {
     let title: String
     let items: [TVMediaItem]
-    var reasons: [String: String] = [:]
     let onSelect: (TVMediaItem) -> Void
 
     var body: some View {
@@ -160,7 +159,6 @@ private struct MacSeerrShelf: View {
                             imageURL: item.posterURL,
                             title: item.displayTitle,
                             subtitle: item.year,
-                            reason: reasons["\(item.isTV ? "tv" : "movie")-\(item.id)"],
                             fallbackIcon: item.isTV ? "tv" : "film",
                             progress: nil,
                             onTap: { onSelect(item) }
@@ -439,7 +437,6 @@ private struct MacPosterCard: View {
     var imageCacheId: String? = nil
     let title: String
     let subtitle: String?
-    var reason: String? = nil
     let fallbackIcon: String
     let progress: Double?
     let onTap: () -> Void
@@ -485,14 +482,6 @@ private struct MacPosterCard: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .frame(width: 162, alignment: .leading)
-
-                if let reason {
-                    Text(reason)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .frame(width: 162, alignment: .leading)
-                }
 
                 if let subtitle {
                     Text(subtitle)

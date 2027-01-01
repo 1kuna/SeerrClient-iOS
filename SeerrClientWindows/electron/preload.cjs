@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('kunaAPI', {
   },
   playNowStatus: () => ipcRenderer.invoke('playnow:status'),
   savePlayNowProgress: (payload) => ipcRenderer.invoke('playnow:saveProgress', payload),
+  downloadShow: (payload) => ipcRenderer.invoke('tv:downloadShow', payload),
   downloadEpisodes: (payload) => ipcRenderer.invoke('tv:downloadEpisodes', payload),
   handoff: {
     current: () => ipcRenderer.invoke('handoff:current'),

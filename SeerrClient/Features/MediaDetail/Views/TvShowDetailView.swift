@@ -23,6 +23,7 @@ struct TvShowDetailView: View {
 
     // MARK: - State
 
+    @State private var submitted = false
     @State private var viewModel: TvShowDetailViewModel?
 
     // MARK: - Body
@@ -78,6 +79,9 @@ struct TvShowDetailView: View {
                     }
                 }
             }
+        }
+        .onChange(of: PlayNowService.shared.tvQueues.contains { $0.tmdbId == tvId && $0.active }) { _, active in
+            if active { submitted = false }
         }
         .onChange(of: appState.watchlistedTmdbIds) { _, ids in
             viewModel?.syncWatchlistMembership(ids.contains(tvId))
@@ -203,6 +207,9 @@ struct TvShowDetailView: View {
                             get: { vm.showRequestSheet },
                             set: { vm.showRequestSheet = $0 }
                         ),
+                        isSubmittingDirectRequest: submitted || PlayNowService.shared.tvQueues.contains {
+                            $0.tmdbId == (tvShow.id ?? tvId) && $0.active
+                        },
                         activeRequestId: activeRequestId,
                         liveDownloads: liveItems,
                         liveEntries: liveEntries
@@ -241,9 +248,11 @@ struct TvShowDetailView: View {
                 mediaType: .tv,
                 mediaId: tvShow.id ?? tvId,
                 tvdbId: tvShow.externalIds?.tvdbId,
+                showTitle: tvShow.name ?? showTitle, posterPath: tvShow.posterPath,
                 seasons: tvShow.seasons,
                 mediaInfo: tvShow.mediaInfo
             ) {
+                submitted = !PlayNowService.shared.tvQueues.contains { $0.tmdbId == tvId && $0.active }
                 Task { await vm.retryDetails() }
             }
             .presentationDetents([.medium, .large])
@@ -314,6 +323,9 @@ struct TvShowDetailView: View {
                             get: { vm.showRequestSheet },
                             set: { vm.showRequestSheet = $0 }
                         ),
+                        isSubmittingDirectRequest: submitted || PlayNowService.shared.tvQueues.contains {
+                            $0.tmdbId == (tvShow.id ?? tvId) && $0.active
+                        },
                         activeRequestId: activeRequestId,
                         liveDownloads: liveItems,
                         liveEntries: liveEntries

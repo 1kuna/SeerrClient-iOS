@@ -82,3 +82,47 @@ final class CineraServerClientTests: XCTestCase {
         }
     }
 }
+
+final class SequentialDownloadTests: XCTestCase {
+    func testQueueStatusAndLooseDuplicates() throws {
+        let data = Data("""
+        {"items":[],"tvQueues":[{"tmdbId":12,"seriesId":4,"title":"Star City","posterPath":"/poster.jpg",
+        "totalEpisodes":2,"completedEpisodes":0,"downloadingEpisodes":1,"queuedEpisodes":1,"failedEpisodes":0,
+        "overallProgress":0.32,"currentEpisodeCode":"S01E01","currentEpisodeTitle":"Pilot","currentProgress":0.64,
+        "dlspeed":1024,"eta":23,"readyToStart":true,"streamPath":"/hls/abc/index.m3u8","playNowHash":"abc",
+        "episodes":[{"seasonNumber":1,"episodeNumber":1,"code":"S01E01","title":"Pilot","status":"downloading",
+        "progress":0.64,"readyToStart":true,"hash":"abc","streamPath":"/hls/abc/index.m3u8"},
+        {"seasonNumber":1,"episodeNumber":2,"code":"S01E02","status":"queued","progress":0,"readyToStart":false}]}]}
+        """.utf8)
+        let queues = try XCTUnwrap(JSONDecoder().decode(PlayNowStatusResponse.self, from: data).tvQueues)
+        let groups = GroupedDownload.group(queues: queues, sources: [
+            .init(title: "Star City S01E01", release: "Star.City.2026.S01E01.1080p", tmdbId: nil, isTV: false,
+                  posterPath: nil, progress: 0.64, item: nil),
+            .init(title: "Another Movie", release: "Another.Movie", tmdbId: 12, isTV: false,
+                  posterPath: nil, progress: 0.2, item: nil)
+        ])
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups.first?.episodes.map(\.code), ["S01E01", "S01E02"])
+        XCTAssertEqual(groups.first?.progress, 0.32)
+        XCTAssertEqual(groups.first?.episodes.first?.hash, "abc")
+        XCTAssertEqual(groups.first?.summary, "S01E01 · 64%")
+        XCTAssertNil(try JSONDecoder().decode(PlayNowStatusResponse.self, from: Data(#"{"items":[]}"#.utf8)).tvQueues)
+    }
+
+    func testLooseEpisodesGroupInOrder() {
+        let sources = ["S02E01", "S01E02", "S01E02"].map { code in
+            GroupedDownload.Source(title: "Star City " + code, release: "Star.City." + code,
+                                   tmdbId: nil, isTV: false, posterPath: nil, progress: 0.25, item: nil)
+        }
+        let groups = GroupedDownload.group(queues: [], sources: sources)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups.first?.episodes.map(\.code), ["S01E02", "S02E01"])
+    }
+
+    func testHEVCRangesAndPlaybackCancellation() {
+        XCTAssertTrue(JellyfinService.hevcVideoRanges.split(separator: "|").contains("DOVIWithHDR10Plus"))
+        XCTAssertTrue(JellyfinPlayerSheet.isCancellation(CancellationError()))
+        XCTAssertTrue(JellyfinPlayerSheet.isCancellation(URLError(.cancelled)))
+        XCTAssertFalse(JellyfinPlayerSheet.isCancellation(URLError(.timedOut)))
+    }
+}
