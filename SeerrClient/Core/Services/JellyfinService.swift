@@ -61,6 +61,8 @@ public final class JellyfinService {
     // MARK: - Live Library State
 
     public private(set) var continueWatching: [JellyfinItem] = []
+    @ObservationIgnored private var removingResumeIDs: Set<String> = []
+    @ObservationIgnored private var resumeRevision = 0
     public private(set) var movies: [JellyfinItem] = []
     public private(set) var tvShows: [JellyfinItem] = []
     public private(set) var isLoading: Bool = false
@@ -193,6 +195,8 @@ public final class JellyfinService {
     public func signOut() {
         userId = nil
         accessToken = nil
+        resumeRevision += 1
+        removingResumeIDs.removeAll()
         continueWatching = []
         movies = []
         tvShows = []
@@ -204,6 +208,8 @@ public final class JellyfinService {
 
     public func refreshLibrary() async {
         guard isConnected, let uid = userId else { return }
+        let revision = resumeRevision
+        let token = accessToken
         isLoading = true
         defer { isLoading = false }
 
@@ -239,18 +245,79 @@ public final class JellyfinService {
             )
 
             let (resumeItems, movieItems, showItems) = try await (resumeTask, moviesTask, showsTask)
-            continueWatching = resumeItems
+            guard accessToken == token else { return }
+            if resumeRevision == revision {
+                continueWatching = resumeItems.filter { !removingResumeIDs.contains($0.id) }
+            }
             movies = movieItems
             tvShows = showItems
             lastSyncedAt = Date()
             lastError = nil
             // Silently pre-warm the #1 Continue Watching movie so tapping it starts in <500ms
-            if !isFullscreenPlaybackActive, let top = resumeItems.first, !top.isSeries {
+            if !isFullscreenPlaybackActive, let top = continueWatching.first, !top.isSeries {
                 prewarmPlayback(for: top)
             }
         } catch {
             lastError = error.localizedDescription
             AppLogger.warning("JellyfinService: refreshLibrary failed — \(error)")
+        }
+    }
+
+    func libraryDetailItem(for item: JellyfinItem) -> JellyfinItem? {
+        guard item.isEpisode else { return item }
+        return tvShows.first { $0.id == item.seriesId }
+    }
+
+    func ratingIdentity(for item: JellyfinItem) -> (tmdbId: Int, mediaType: String, displayTitle: String)? {
+        guard let detail = libraryDetailItem(for: item), let tmdbId = detail.tmdbId, tmdbId > 0,
+              detail.isSeries || detail.type == "Movie" else { return nil }
+        return (tmdbId, detail.isSeries ? "tv" : "movie", detail.cleanDisplayName)
+    }
+
+    func removeResumeItem(_ item: JellyfinItem, reset: () async throws -> Void) async throws {
+        guard let token = accessToken, let index = continueWatching.firstIndex(where: { $0.id == item.id }),
+              removingResumeIDs.insert(item.id).inserted else { return }
+        resumeRevision += 1
+        continueWatching.remove(at: index)
+
+        do {
+            try await reset()
+        } catch {
+            if accessToken == token {
+                resumeRevision += 1
+                removingResumeIDs.remove(item.id)
+                continueWatching.insert(item, at: min(index, continueWatching.endIndex))
+            }
+            throw error
+        }
+
+        guard accessToken == token else { return }
+        resumeRevision += 1
+        removingResumeIDs.remove(item.id)
+        prewarmedPlayback.removeValue(forKey: item.id)
+        Task { await refreshLibrary() }
+    }
+
+    func resetResumePosition(itemID: String) async throws {
+        guard let uid = userId, let token = accessToken,
+              let user = uid.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let item = itemID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+            throw JellyfinError.invalidURL
+        }
+        let paths = ["/Users/\(user)/Items/\(item)/UserData", "/UserItems/\(item)/UserData?userId=\(user)"]
+        for (index, path) in paths.enumerated() {
+            guard let url = URL(string: normalizedBaseURL + path) else { throw JellyfinError.invalidURL }
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 5
+            request.setValue(authorizationHeader(token: token), forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(#"{"PlaybackPositionTicks":0,"Played":false}"#.utf8)
+            let (_, response) = try await session.data(for: request)
+            guard let status = (response as? HTTPURLResponse)?.statusCode else { throw JellyfinError.invalidResponse }
+            if (200..<300).contains(status) { return }
+            if index == 0 && [404, 405, 501].contains(status) { continue }
+            throw JellyfinError.httpStatus(status)
         }
     }
 

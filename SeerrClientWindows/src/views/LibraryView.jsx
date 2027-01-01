@@ -1,11 +1,56 @@
-import React from 'react';
-import { ArrowDownCircle, Play, Trash2 } from 'lucide-react';
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowDownCircle, Info, Play, ThumbsDown, Trash2, X } from 'lucide-react';
 
 export default function LibraryView({
   activeJellyfinURL, continueWatching, libMovies, libShows, libFilter, setLibFilter,
   activeDownloads, findSavedPlayNowProgress, startPlayback, openSeries,
   scheduleHoverPrewarm, onShowDownloads, onConfirmDelete,
+  canRate, onDetails, onDislike, onRemoveResume, removingDownloadResumes,
 }) {
+  const [menu, setMenu] = useState(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  function cardActions(play, item, resume = false) {
+    return {
+      tabIndex: 0,
+      onClick: play,
+      onContextMenu(event) {
+        event.preventDefault();
+        const card = event.currentTarget;
+        const bounds = card.getBoundingClientRect();
+        setMenu({
+          x: event.clientX || bounds.left + 10,
+          y: event.clientY || bounds.top + 10,
+          card,
+          item,
+          resume,
+          play,
+        });
+      },
+      onKeyDown(event) {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          play();
+        }
+      },
+    };
+  }
+
+  function downloadItem(dl, saved) {
+    return {
+      Id: 'playnow',
+      Name: dl.title,
+      tmdbId: dl.tmdbId,
+      mediaType: dl.mediaType,
+      playNowHash: dl.playNow?.hash,
+      savedProgressHash: saved?.hash,
+      directHLSURL: dl.playNow?.streamURL,
+      durationSeconds: dl.playNow?.durationSeconds,
+      handoffResumeSeconds: saved?.positionSeconds > 15 ? saved.positionSeconds : undefined,
+    };
+  }
   function jellyfinPoster(id, width = 400) {
     if (!activeJellyfinURL) return '';
     return `${activeJellyfinURL}/Items/${id}/Images/Primary?maxWidth=${width}&quality=90`;
@@ -67,6 +112,7 @@ export default function LibraryView({
         const activePnContinue = activeDownloads
           .map((dl) => {
             const saved = findSavedPlayNowProgress(dl);
+            if (removingDownloadResumes.has(dl.playNow?.hash)) return null;
             if (!saved || !(saved.positionSeconds > 15) || !dl.playNow?.readyToStart || !dl.playNow?.streamURL) return null;
             const dur = saved.durationSeconds || dl.playNow?.durationSeconds || 7200;
             const pct = Math.min(99, Math.round((saved.positionSeconds / dur) * 100));
@@ -84,15 +130,7 @@ export default function LibraryView({
                 <div
                   key={`pn-cw-${dl.id}`}
                   className="cw-card"
-                  onClick={() => startPlayback({
-                    Id: 'playnow',
-                    Name: dl.title,
-                    tmdbId: dl.tmdbId,
-                    playNowHash: dl.playNow?.hash,
-                    directHLSURL: dl.playNow.streamURL,
-                    durationSeconds: dl.playNow?.durationSeconds,
-                    handoffResumeSeconds: saved.positionSeconds,
-                  })}
+                  {...cardActions(() => startPlayback(downloadItem(dl, saved)), downloadItem(dl, saved), true)}
                 >
                   <div className="cw-thumb">
                     {dl.backdropPath || dl.posterPath ? (
@@ -114,7 +152,7 @@ export default function LibraryView({
               {continueWatching.map((item) => {
                 const pct = item.UserData?.PlayedPercentage || 0;
                 return (
-                  <div key={item.Id} className="cw-card" onMouseEnter={() => scheduleHoverPrewarm(item)} onClick={() => startPlayback(item)}>
+                  <div key={item.Id} className="cw-card" onMouseEnter={() => scheduleHoverPrewarm(item)} {...cardActions(() => startPlayback(item), item, true)}>
                     <div className="cw-thumb">
                       <img src={jellyfinBackdrop(item.SeriesId || item.Id)} alt={item.Name} onError={(e) => { e.currentTarget.src = jellyfinPoster(item.Id); }} />
                       <div style={{ position: 'absolute', bottom: 8, left: 10, right: 10 }}>
@@ -162,21 +200,7 @@ export default function LibraryView({
               <div
                 key={`lib-dl-${dl.id}`}
                 className="poster-card"
-                onClick={() => {
-                  if (canPlay) {
-                    startPlayback({
-                      Id: 'playnow',
-                      Name: dl.title,
-                      tmdbId: dl.tmdbId,
-                      playNowHash: pn.hash,
-                      directHLSURL: pn.streamURL,
-                      durationSeconds: pn.durationSeconds,
-                      handoffResumeSeconds: saved?.positionSeconds > 15 ? saved.positionSeconds : undefined,
-                    });
-                  } else {
-                    onShowDownloads();
-                  }
-                }}
+                {...cardActions(() => canPlay ? startPlayback(downloadItem(dl, saved)) : onShowDownloads(), downloadItem(dl, saved))}
               >
                 <div className="poster-frame">
                   {dl.posterPath ? (
@@ -217,7 +241,7 @@ export default function LibraryView({
           const is4K = (video?.Width || 0) >= 3800;
           const isHDR = (video?.VideoRange || '').toLowerCase().includes('hdr');
           return (
-            <div key={item.Id} className="poster-card" onMouseEnter={() => item.Type !== 'Series' && scheduleHoverPrewarm(item)} onClick={() => item.Type === 'Series' ? openSeries(item) : startPlayback(item)}>
+            <div key={item.Id} className="poster-card" onMouseEnter={() => item.Type !== 'Series' && scheduleHoverPrewarm(item)} {...cardActions(() => item.Type === 'Series' ? openSeries(item) : startPlayback(item), item)}>
               <div className="poster-frame">
                 <img src={jellyfinPoster(item.Id)} alt={item.Name} />
                 <button
@@ -241,6 +265,91 @@ export default function LibraryView({
           );
         })}
       </div>
+      {menu && (
+        <LibraryContextMenu
+          menu={menu}
+          canRate={canRate(menu.item)}
+          onClose={closeMenu}
+          onDetails={() => onDetails(menu.item)}
+          onDislike={() => onDislike(menu.item)}
+          onRemoveResume={() => onRemoveResume(menu.item)}
+          onConfirmDelete={() => {
+            const item = menu.item.Type === 'Episode'
+              ? libShows.find((show) => show.Id === menu.item.SeriesId)
+              : menu.item;
+            if (item) onConfirmDelete(item);
+          }}
+          canDelete={menu.item.Id !== 'playnow' && (
+            menu.item.Type !== 'Episode' || libShows.some((show) => show.Id === menu.item.SeriesId)
+          )}
+        />
+      )}
     </>
+  );
+}
+
+function LibraryContextMenu({ menu, canRate, canDelete, onClose, onDetails, onDislike, onRemoveResume, onConfirmDelete }) {
+  const menuRef = useRef(null);
+  useLayoutEffect(() => {
+    const panel = menuRef.current;
+    const margin = 8;
+    panel.style.left = `${Math.max(margin, Math.min(menu.x, window.innerWidth - panel.offsetWidth - margin))}px`;
+    panel.style.top = `${Math.max(margin, Math.min(menu.y, window.innerHeight - panel.offsetHeight - margin))}px`;
+    panel.querySelector('button')?.focus({ preventScroll: true });
+
+    function dismissOutside(event) {
+      if (!panel.contains(event.target)) onClose();
+    }
+    document.addEventListener('pointerdown', dismissOutside);
+    window.addEventListener('resize', onClose);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside);
+      window.removeEventListener('resize', onClose);
+    };
+  }, [menu, onClose]);
+
+  function handleKey(event) {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault();
+      event.stopPropagation();
+      menu.card.focus({ preventScroll: true });
+      onClose();
+      return;
+    }
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const items = [...menuRef.current.querySelectorAll('button:not(:disabled)')];
+    const current = items.indexOf(document.activeElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : (current + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+    items[next]?.focus();
+  }
+
+  function run(action) {
+    menu.card.focus({ preventScroll: true });
+    onClose();
+    action();
+  }
+
+  const playLabel = menu.resume ? 'Resume' : menu.item.Type === 'Series' ? 'View Episodes'
+    : menu.item.Id === 'playnow' && !menu.item.directHLSURL ? 'View Downloads' : 'Play';
+
+  return createPortal(
+    <div ref={menuRef} className="library-context-menu glass-card"
+      role="menu" aria-label="Title actions" onKeyDown={handleKey}
+      onContextMenu={(event) => event.preventDefault()}>
+      <button role="menuitem" onClick={() => run(menu.play)}><Play size={15} /> {playLabel}</button>
+      <button role="menuitem" disabled={!canRate} onClick={() => run(onDetails)}><Info size={15} /> View Details &amp; Rate</button>
+      <button role="menuitem" disabled={!canRate} onClick={() => run(onDislike)}><ThumbsDown size={15} /> Not for me</button>
+      {menu.resume && (
+        <button role="menuitem" onClick={() => run(onRemoveResume)}><X size={15} /> Remove from Continue Watching</button>
+      )}
+      {canDelete && (
+        <button role="menuitem" className="library-context-delete" onClick={() => run(onConfirmDelete)}>
+          <Trash2 size={15} /> Remove from Library
+        </button>
+      )}
+    </div>,
+    document.body,
   );
 }

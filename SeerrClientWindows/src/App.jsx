@@ -46,6 +46,9 @@ export default function App() {
   const [movieProfiles, setMovieProfiles] = useState([]);
   const [tvProfiles, setTvProfiles] = useState([]);
   const [continueWatching, setContinueWatching] = useState([]);
+  const resumeRemovals = useRef(new Set());
+  const libraryRequest = useRef(0);
+  const [removingDownloadResumes, setRemovingDownloadResumes] = useState(() => new Set());
   const [libMovies, setLibMovies] = useState([]);
   const [libShows, setLibShows] = useState([]);
   const [libFilter, setLibFilter] = useState('all');
@@ -118,22 +121,25 @@ export default function App() {
   const refreshLibrary = useCallback(async (userIdOverride) => {
     const uid = userIdOverride || cfg?.jellyfinUserId;
     if (!uid) return;
+    const request = ++libraryRequest.current;
     const fields = 'Overview,MediaSources,ProviderIds,UserData';
     const [cw, mv, tv] = await Promise.all([
       window.kunaAPI.jellyfin({ path: `/Users/${uid}/Items/Resume?Limit=12&Recursive=true&MediaTypes=Video&Fields=${fields}` }).catch(() => ({ Items: [] })),
       window.kunaAPI.jellyfin({ path: `/Users/${uid}/Items?IncludeItemTypes=Movie&Recursive=true&SortBy=DateCreated,SortName&SortOrder=Descending&Fields=${fields}` }).catch(() => ({ Items: [] })),
       window.kunaAPI.jellyfin({ path: `/Users/${uid}/Items?IncludeItemTypes=Series&Recursive=true&SortBy=DateCreated,SortName&SortOrder=Descending&Fields=${fields}` }).catch(() => ({ Items: [] })),
     ]);
+    if (request !== libraryRequest.current) return;
+    const resumeItems = (cw.Items || []).filter((item) => !resumeRemovals.current.has(item.Id));
     const movies = mv.Items || [];
     const shows = tv.Items || [];
     libraryRef.current = { movies, shows };
-    setContinueWatching(cw.Items || []);
+    setContinueWatching(resumeItems);
     setLibMovies(movies);
     setLibShows(shows);
     libraryLoadedRef.current = true;
     // Silently pre-warm top Continue Watching item so clicking it opens near-instantly
-    if (cw.Items?.[0]?.Id) {
-      prewarmItem(cw.Items[0]);
+    if (resumeItems[0]?.Id) {
+      prewarmItem(resumeItems[0]);
     }
   }, [cfg?.jellyfinUserId, prewarmItem]);
 
@@ -298,12 +304,13 @@ export default function App() {
     }, 350);
   }, [refreshRecommendations]);
 
-  const setRating = useCallback(async (item, nextTier) => {
+  const setRating = useCallback(async (item, nextTier, { toggle = true } = {}) => {
     const tmdbId = Number(item.id);
     const key = ratingKey(item);
     if (!Number.isSafeInteger(tmdbId) || tmdbId <= 0 || ratingWrites.current.has(key)) return false;
     const mediaType = key.startsWith('tv-') ? 'tv' : 'movie';
     const prevTier = ratingsByKey[key] ?? null;
+    if (!toggle && prevTier === nextTier) return true;
     const tier = prevTier === nextTier ? null : nextTier;
     const write = Symbol();
     ratingWrites.current.set(key, write);
@@ -485,6 +492,9 @@ export default function App() {
 
   async function handleSignOut() {
     await window.kunaAPI.auth.signOut();
+    ++libraryRequest.current;
+    resumeRemovals.current = new Set();
+    setRemovingDownloadResumes(new Set());
     ++recommendationRequest.current;
     setRecommendationShelves([]);
     ++historyRequest.current;
@@ -539,6 +549,74 @@ export default function App() {
           if (nxt) scheduleHoverPrewarm(nxt);
         }
       }).catch(() => {});
+    }
+  }
+
+  function libraryDetailItem(item) {
+    const parent = item.Type === 'Episode' ? libShows.find((show) => show.Id === item.SeriesId) : item;
+    const isDownload = item.Id === 'playnow';
+    const id = Number(isDownload ? item.tmdbId : parent?.ProviderIds?.Tmdb || parent?.ProviderIds?.tmdb);
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    const mediaType = (isDownload ? item.mediaType === 'tv' : parent.Type === 'Series') ? 'tv' : 'movie';
+    const title = isDownload ? item.Name : parent.Name;
+    return mediaType === 'tv' ? { id, mediaType, name: title } : { id, mediaType, title };
+  }
+
+  function openDetailsForLibraryItem(item) {
+    const target = libraryDetailItem(item);
+    if (target) setSelectedSeerrItem(target);
+  }
+
+  async function dislikeLibraryItem(item) {
+    const target = libraryDetailItem(item);
+    if (target && !(await setRating(target, 'dislike', { toggle: false }))) {
+      setToast({ title: 'Couldn’t save rating', body: 'Try again.' });
+    }
+  }
+
+  async function removeFromContinueWatching(item) {
+    const isDownload = item.Id === 'playnow';
+    const key = isDownload ? item.playNowHash : item.Id;
+    const removals = resumeRemovals.current;
+    if (!key || removals.has(key)) return;
+    removals.add(key);
+    if (isDownload) {
+      setRemovingDownloadResumes((previous) => new Set(previous).add(key));
+    } else {
+      ++libraryRequest.current;
+      setContinueWatching((previous) => previous.filter((row) => row.Id !== item.Id));
+    }
+    const detail = libraryDetailItem(item);
+    try {
+      const result = await window.kunaAPI.cinera.removeFromContinueWatching({
+        itemId: item.Id,
+        tmdbId: detail?.id,
+        title: detail?.title || detail?.name || item.SeriesName || item.Name,
+        hash: isDownload ? item.savedProgressHash || key : undefined,
+      });
+      if (!result?.ok) throw new Error();
+      if (!isDownload && resumeRemovals.current === removals) void refreshDownloads();
+    } catch (_) {
+      if (resumeRemovals.current !== removals) return;
+      if (!isDownload) {
+        setContinueWatching((previous) =>
+          previous.some((row) => row.Id === item.Id) ? previous : [...previous, item]);
+      }
+      setToast({ title: 'Couldn’t clear resume position', body: 'Try again.' });
+    } finally {
+      removals.delete(key);
+      if (resumeRemovals.current === removals) {
+        if (isDownload) {
+          await refreshDownloads();
+          setRemovingDownloadResumes((previous) => {
+            const next = new Set(previous);
+            next.delete(key);
+            return next;
+          });
+        } else {
+          void refreshLibrary();
+        }
+      }
     }
   }
 
@@ -660,6 +738,11 @@ export default function App() {
                 scheduleHoverPrewarm={scheduleHoverPrewarm}
                 onShowDownloads={() => setTab('downloads')}
                 onConfirmDelete={setConfirmDeleteItem}
+                canRate={(item) => libraryDetailItem(item) !== null}
+                onDetails={openDetailsForLibraryItem}
+                onDislike={dislikeLibraryItem}
+                onRemoveResume={removeFromContinueWatching}
+                removingDownloadResumes={removingDownloadResumes}
               />
             )}
             {tab === 'search' && (

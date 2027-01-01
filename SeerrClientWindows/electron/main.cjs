@@ -518,12 +518,53 @@ async function cineraRequest(path, { body, contentType, timeout = 8000 } = {}) {
   } catch (_) {
     throw new Error('Could not reach Cinera Server.');
   }
-  if (response.status === 404) throw new Error('This feature is unavailable on this server.');
+  if (response.status === 404) {
+    const error = new Error('This feature is unavailable on this server.');
+    error.status = response.status;
+    throw error;
+  }
   if (response.status === 400) throw new Error('Check that the export matches the selected source.');
   if (response.status === 413) throw new Error('Choose a watch history export no larger than 32 MB.');
   if (!response.ok) throw new Error('Cinera Server could not complete the request.');
   return response.json();
 }
+
+ipcMain.handle('cinera:removeFromContinueWatching', async (_, { itemId, tmdbId, title, hash }) => {
+  const { jellyfinUserId, jellyfinToken } = state;
+  const base = activeJellyfinBase();
+  if (typeof itemId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(itemId)) {
+    return { ok: false };
+  }
+  try {
+    return await cineraRequest('/api/continue-watching/remove', {
+      body: JSON.stringify({ itemId, tmdbId, title, hash }),
+      contentType: 'application/json',
+    });
+  } catch (error) {
+    if (error.status !== 404 || itemId === 'playnow' || !base || !jellyfinUserId || !jellyfinToken
+        || state.jellyfinToken !== jellyfinToken) return { ok: false };
+  }
+
+  const uid = encodeURIComponent(jellyfinUserId);
+  const options = {
+    method: 'POST',
+    headers: {
+      Authorization: jellyfinAuthHeader(jellyfinToken),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ PlaybackPositionTicks: 0, Played: false }),
+    signal: AbortSignal.timeout(5000),
+  };
+  try {
+    let response = await fetch(new URL(`${base}/Users/${uid}/Items/${itemId}/UserData`), options);
+    if ([404, 405, 501].includes(response.status)) {
+      response = await fetch(new URL(`${base}/UserItems/${itemId}/UserData?userId=${uid}`), options);
+    }
+    return { ok: response.ok };
+  } catch (_) {
+    return { ok: false };
+  }
+});
 
 ipcMain.handle('cinera:recommendations', () =>
   cineraRequest('/api/recommendations', { timeout: 25000 })

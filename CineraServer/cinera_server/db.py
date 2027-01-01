@@ -293,6 +293,25 @@ class Store:
             conn.execute("DELETE FROM playnow_progress WHERE updated_at < ?",
                          (time.time() - 14 * 86400,))
 
+    def delete_progress(self, *, torrent_hash: str = "", tmdb_id: int | None = None,
+                        title: str = ""):
+        hash_key = torrent_hash.strip().casefold()
+        id_key = str(tmdb_id) if tmdb_id is not None else ""
+        title_key = " ".join(title.casefold().split())
+        if not (hash_key or id_key or title_key):
+            return
+        with self._connection(write=True) as conn:
+            matches = []
+            for key, payload in conn.execute("SELECT key, payload FROM playnow_progress"):
+                entry = json.loads(payload)
+                saved_hash = str(entry.get("hash") or "").strip().casefold()
+                saved_title = " ".join(str(entry.get("title") or "").casefold().split())
+                if ((hash_key and hash_key in (key.casefold(), saved_hash))
+                        or (id_key and id_key == str(entry.get("tmdbId")))
+                        or (title_key and title_key == (saved_title or " ".join(key.casefold().split())))):
+                    matches.append((key,))
+            conn.executemany("DELETE FROM playnow_progress WHERE key=?", matches)
+
     def progress(self) -> dict:
         with self._connection() as conn:
             return {row[0]: json.loads(row[1]) for row in conn.execute(

@@ -22,11 +22,26 @@ class LocalServices(Services):
     def __init__(self):
         super().__init__()
         self.calls = []
+        self.resume = {"PlaybackPositionTicks": 123, "Played": False}
+        self.supports_user_data = True
 
     def jellyfin(self, path, token, **options):
         self.calls.append(("jellyfin", path, options))
         if path == "/Users/Me":
             return {"Id": "local-user", "Name": "Local viewer", "Policy": {}}
+        if path == "/Users/local-user/Items/local-film/UserData":
+            if self.supports_user_data:
+                self.resume.update(options["payload"])
+                return self.resume
+            raise urllib.error.HTTPError("", 404, "Missing", None, None)
+        if path == "/UserItems/local-film/UserData?userId=local-user":
+            raise urllib.error.HTTPError("", 404, "Missing", None, None)
+        if path == "/Users/local-user/PlayedItems/local-film":
+            if options["method"] == "POST":
+                self.resume.update(PlaybackPositionTicks=0, Played=True)
+            else:
+                self.resume["Played"] = False
+            return self.resume
         if "/Items?" in path:
             return {"Items": [{"Id": "local-film", "Name": "Example", "Type": "Movie",
                                "ProviderIds": {"Tmdb": "121"}, "Genres": ["Drama"],
@@ -105,6 +120,55 @@ class HTTPTests(unittest.TestCase):
             if response.headers.get_content_type() == "application/json":
                 return json.loads(raw)
             return raw
+
+    def test_remove_continue_watching_preserves_watched_history_and_files(self):
+        movie = self.root / "Example.mkv"
+        movie.write_bytes(b"fixture media")
+        self.call("/api/history/watched", {
+            "itemId": "local-film", "tmdbId": 121, "title": "Example",
+        })
+        self.call("/api/playnow/progress", {
+            "hash": "saved-hash", "tmdbId": "121", "title": "Example", "positionSeconds": 120,
+        })
+        before = self.call("/api/history")
+        self.services.resume = {"PlaybackPositionTicks": 123, "Played": False}
+        self.services.calls.clear()
+        body = {"itemId": "local-film", "tmdbId": 121}
+        path = "/api/continue-watching/remove"
+        self.call(path, body, auth=False, expected=401)
+        self.call(path, {"itemId": "../local-film"}, expected=400)
+        self.assertEqual(self.services.resume["PlaybackPositionTicks"], 123)
+        self.assertIn("saved-hash", self.store.progress())
+        self.assertEqual(self.call(path, body), {"ok": True})
+        self.assertEqual(self.call(path, body), {"ok": True})
+        self.assertEqual(self.services.resume, {"PlaybackPositionTicks": 0, "Played": False})
+        self.assertEqual(self.store.progress(), {})
+        self.assertEqual(self.call("/api/history"), before)
+        self.assertEqual(movie.read_bytes(), b"fixture media")
+        self.assertEqual(self.services.calls, [(
+            "jellyfin", "/Users/local-user/Items/local-film/UserData",
+            {"method": "POST", "payload": {"PlaybackPositionTicks": 0, "Played": False}, "timeout": 5},
+        )] * 2)
+
+    def test_remove_continue_watching_uses_legacy_played_state_when_needed(self):
+        self.services.supports_user_data = False
+        self.assertEqual(self.call("/api/continue-watching/remove", {"itemId": "local-film"}), {"ok": True})
+        self.assertEqual(self.services.resume, {"PlaybackPositionTicks": 0, "Played": False})
+        self.assertEqual([(path, opts.get("method")) for _, path, opts in self.services.calls], [
+            ("/Users/Me", None),
+            ("/Users/local-user/Items/local-film/UserData", "POST"),
+            ("/UserItems/local-film/UserData?userId=local-user", "POST"),
+            ("/Users/local-user/PlayedItems/local-film", "POST"),
+            ("/Users/local-user/PlayedItems/local-film", "DELETE"),
+        ])
+
+    def test_remove_download_resume_does_not_contact_the_media_server(self):
+        self.call("/api/playnow/progress", {"hash": "abcdef", "positionSeconds": 30})
+        self.assertEqual(self.call("/api/continue-watching/remove", {
+            "itemId": "playnow", "hash": "ABCDEF",
+        }), {"ok": True})
+        self.assertEqual(self.store.progress(), {})
+        self.assertEqual(self.services.calls, [])
 
     def test_health_auth_options_and_info(self):
         self.assertTrue(self.call("/health", auth=False)["ok"])

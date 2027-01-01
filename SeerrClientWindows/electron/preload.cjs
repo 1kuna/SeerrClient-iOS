@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('kunaAPI', {
   prefetchHeader: (url) => ipcRenderer.invoke('jellyfin:prefetchHeader', url),
   deleteFromLibrary: (payload) => ipcRenderer.invoke('library:delete', payload),
   cinera: {
+    removeFromContinueWatching: (payload) => ipcRenderer.invoke('cinera:removeFromContinueWatching', payload),
     recommendations: () => ipcRenderer.invoke('cinera:recommendations'),
     importHistory: (payload) => ipcRenderer.invoke('cinera:importHistory', payload),
     importRuns: () => ipcRenderer.invoke('cinera:importRuns'),

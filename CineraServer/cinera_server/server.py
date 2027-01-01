@@ -259,6 +259,23 @@ class Handler(BaseHTTPRequestHandler):
                           "watched": watched, "completed": watched, "played": watched})
             services.sync_watched(token, kind, media_id, item_id, watched)
             return self._send({"ok": True, "tmdbId": media_id, "watched": watched})
+        if path == "/api/continue-watching/remove":
+            item_id = data.get("itemId")
+            media_id = data.get("tmdbId")
+            title = data.get("title")
+            torrent_hash = data.get("hash")
+            if (not isinstance(item_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", item_id)
+                    or (media_id is not None and (type(media_id) is not int or media_id <= 0))
+                    or any(value is not None and not isinstance(value, str)
+                           for value in (title, torrent_hash))):
+                raise ValueError("Invalid resume item")
+            if item_id == "playnow":
+                if not torrent_hash or not torrent_hash.strip():
+                    raise ValueError("Download resume removal requires a hash")
+            else:
+                services.reset_resume(token, item_id)
+            store.delete_progress(torrent_hash=torrent_hash or "", tmdb_id=media_id, title=title or "")
+            return self._send({"ok": True})
         if path == "/api/playnow/progress":
             torrent_hash = str(data.get("hash") or "").strip()
             title = str(data.get("title") or "").strip()

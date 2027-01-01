@@ -25,6 +25,7 @@ function loadBridge(fetch) {
     existsSync: () => true,
     readFileSync: () => JSON.stringify({
       localJellyfinURL: 'http://fixture.invalid:8096',
+      jellyfinUserId: 'fixture-user',
       jellyfinToken: 'fixture+token&more',
       deviceId: 'fixture-device',
     }),
@@ -101,4 +102,47 @@ test('history bridge sets and clears ratings with an explicit null tier', async 
   assert.equal((await history.setRating({ ...item, tier: 'love' })).ok, true);
   assert.equal((await history.setRating({ ...item, tier: null })).ok, true);
   assert.deepEqual(requests, [{ ...item, tier: 'love' }, { ...item, tier: null }]);
+});
+
+test('Continue Watching removal uses the authenticated gateway', async () => {
+  const payload = { itemId: 'fixture-item', tmdbId: 120, title: 'Fellowship', hash: 'fixture-hash' };
+  const requests = [];
+  const { cinera } = loadBridge(async (url, options) => {
+    requests.push(url.pathname);
+    assert.equal(url.origin, 'http://fixture.invalid:8097');
+    assert.equal(url.searchParams.get('api_key'), 'fixture+token&more');
+    assert.equal(options.method, 'POST');
+    assert.deepEqual(JSON.parse(options.body), payload);
+    return Response.json({ ok: true });
+  });
+  assert.equal((await cinera.removeFromContinueWatching(payload)).ok, true);
+  assert.deepEqual(requests, ['/api/continue-watching/remove']);
+});
+
+test('Continue Watching removal falls back to user data when the gateway lacks the endpoint', async () => {
+  const requests = [];
+  const { cinera } = loadBridge(async (url, options) => {
+    requests.push(url.pathname);
+    if (requests.length === 1) return new Response(null, { status: 404 });
+    assert.equal(url.origin, 'http://fixture.invalid:8096');
+    assert.equal(options.method, 'POST');
+    assert.match(options.headers.Authorization, /Token="fixture\+token&more"/);
+    assert.deepEqual(JSON.parse(options.body), { PlaybackPositionTicks: 0, Played: false });
+    return new Response(null, { status: 204 });
+  });
+  assert.equal((await cinera.removeFromContinueWatching({ itemId: 'fixture-item' })).ok, true);
+  assert.deepEqual(requests, [
+    '/api/continue-watching/remove',
+    '/Users/fixture-user/Items/fixture-item/UserData',
+  ]);
+});
+
+test('Continue Watching removal never sends a download ID to the media server', async () => {
+  const requests = [];
+  const { cinera } = loadBridge(async (url) => {
+    requests.push(url.pathname);
+    return new Response(null, { status: 404 });
+  });
+  assert.equal((await cinera.removeFromContinueWatching({ itemId: 'playnow', hash: 'fixture-hash' })).ok, false);
+  assert.deepEqual(requests, ['/api/continue-watching/remove']);
 });

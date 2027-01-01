@@ -30,6 +30,14 @@ struct LibraryView: View {
     @State private var playingItem: JellyfinItem?
     @State private var playNowTarget: (title: String, url: URL, hash: String, tmdbId: Int?, durationSeconds: Double?, resumeSeconds: Double?)?
     @State private var selectedItemForDetail: JellyfinItem?
+    @State private var selectedRatingDetail: RatingDetail?
+    @State private var libraryActionError: String?
+
+    private struct RatingDetail: Identifiable {
+        let id: Int
+        let isTV: Bool
+        let title: String
+    }
 
     // Sign-in form state
     @State private var urlInput = ""
@@ -80,6 +88,23 @@ struct LibraryView: View {
                 }
             }
         }
+        .sheet(item: $selectedRatingDetail) { item in
+            NavigationStack {
+                Group {
+                    if item.isTV {
+                        TvShowDetailView(tvId: item.id, showTitle: item.title)
+                    } else {
+                        MovieDetailView(movieId: item.id, movieTitle: item.title)
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { selectedRatingDetail = nil }
+                    }
+                }
+            }
+        }
+        .libraryActionAlert(message: $libraryActionError)
         .task {
             jellyfin.prefillServerURLIfNeeded(fromSeerrBaseURL: appState.activeServer?.baseURL)
             if urlInput.isEmpty {
@@ -406,9 +431,28 @@ struct LibraryView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            let detail = jellyfin.libraryDetailItem(for: item)
+                            LibraryCardActions(
+                                item: item, isContinueWatching: true,
+                                onPlay: { playingItem = item },
+                                onDetails: detail.map { detail in { openResumeDetails(item, fallback: detail) } },
+                                onFailure: { libraryActionError = $0 }
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+
+    private func openResumeDetails(_ item: JellyfinItem, fallback: JellyfinItem) {
+        if let identity = jellyfin.ratingIdentity(for: item) {
+            selectedRatingDetail = RatingDetail(
+                id: identity.tmdbId, isTV: identity.mediaType == "tv", title: identity.displayTitle
+            )
+        } else {
+            selectedItemForDetail = fallback
         }
     }
 

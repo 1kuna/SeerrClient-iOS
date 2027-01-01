@@ -134,6 +134,28 @@ class Services:
             match = matches[0] if len(matches) == 1 else None
         return match
 
+    def reset_resume(self, token, item_id):
+        uid = urllib.parse.quote(str(self.user(token)["Id"]), safe="")
+        item = urllib.parse.quote(item_id, safe="")
+        payload = {"PlaybackPositionTicks": 0, "Played": False}
+        try:
+            self.jellyfin(f"/Users/{uid}/Items/{item}/UserData", token,
+                         method="POST", payload=payload, timeout=5)
+            return
+        except HTTPError as exc:
+            if exc.code not in (404, 405, 501):
+                raise
+        try:
+            self.jellyfin(f"/UserItems/{item}/UserData?userId={uid}", token,
+                         method="POST", payload=payload, timeout=5)
+            return
+        except HTTPError as exc:
+            if exc.code not in (404, 405, 501):
+                raise
+        path = f"/Users/{uid}/PlayedItems/{item}"
+        self.jellyfin(path, token, method="POST", timeout=5)
+        self.jellyfin(path, token, method="DELETE", timeout=5)
+
     def sync_watched(self, token, kind, media_id, item_id, watched):
         try:
             uid = urllib.parse.quote(str(self.user(token)["Id"]), safe="")

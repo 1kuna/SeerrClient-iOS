@@ -227,6 +227,7 @@ struct TVLibraryTab: View {
     let onSelectSeerr: (TVMediaItem) -> Void
     let onHandoffTakeover: () -> Void
     @State private var playNowTarget: (title: String, url: URL, hash: String, durationSeconds: Double?, resumeSeconds: Double?)?
+    @State private var libraryActionError: String?
     @State private var lastActiveDownloadCount = 0
 
     var body: some View {
@@ -305,6 +306,7 @@ struct TVLibraryTab: View {
                 try? await Task.sleep(for: .seconds(4))
             }
         }
+        .libraryActionAlert(message: $libraryActionError)
     }
 
     @ViewBuilder
@@ -467,6 +469,15 @@ struct TVLibraryTab: View {
                             }
                             .buttonStyle(.card)
                             .buttonBorderShape(.roundedRectangle(radius: 18))
+                            .contextMenu {
+                                let detail = jellyfin.libraryDetailItem(for: item)
+                                LibraryCardActions(
+                                    item: item, isContinueWatching: quickPlay,
+                                    onPlay: { item.isSeries ? onSelect(item) : onPlay(item) },
+                                    onDetails: detail.map { title in { onSelect(title) } },
+                                    onFailure: { libraryActionError = $0 }
+                                )
+                            }
 
                             Text(item.cleanDisplayName)
                                 .font(.headline)

@@ -78,3 +78,64 @@ struct CineraRatingControl: View {
         }
     }
 }
+
+struct LibraryCardActions: View {
+    @Environment(JellyfinService.self) private var jellyfin
+
+    let item: JellyfinItem
+    let isContinueWatching: Bool
+    let onPlay: () -> Void
+    let onDetails: (() -> Void)?
+    let onFailure: (String) -> Void
+
+    var body: some View {
+        Button(action: onPlay) {
+            Label(isContinueWatching ? "Resume" : item.isSeries ? "View Episodes" : "Play", systemImage: "play")
+        }
+        Button {
+            onDetails?()
+        } label: {
+            Label("View Details & Rate", systemImage: "info.circle")
+        }
+        .disabled(onDetails == nil)
+        if let identity = jellyfin.ratingIdentity(for: item) {
+            Button {
+                Task {
+                    let saved = await HandoffManager.shared.setRating(
+                        tmdbId: identity.tmdbId, mediaType: identity.mediaType,
+                        title: identity.displayTitle, tier: .dislike, jellyfin: jellyfin, toggle: false
+                    )
+                    if !saved { onFailure("Couldn’t save rating. Try again.") }
+                }
+            } label: {
+                Label("Not for me", systemImage: "hand.thumbsdown")
+            }
+        }
+        if isContinueWatching {
+            Button {
+                Task {
+                    do {
+                        try await CineraServerClient.shared.removeFromContinueWatching(item: item, jellyfin: jellyfin)
+                    } catch {
+                        onFailure("Couldn’t clear resume position. Try again.")
+                    }
+                }
+            } label: {
+                Label("Remove from Continue Watching", systemImage: "xmark.circle")
+            }
+        }
+    }
+}
+
+extension View {
+    func libraryActionAlert(message: Binding<String?>) -> some View {
+        alert("Library", isPresented: Binding(
+            get: { message.wrappedValue != nil },
+            set: { if !$0 { message.wrappedValue = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(message.wrappedValue ?? "")
+        }
+    }
+}

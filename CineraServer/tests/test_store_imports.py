@@ -39,6 +39,19 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(restarted.history()["entries"], entries)
         self.assertEqual(restarted.progress(), progress)
 
+    def test_remove_progress_matches_hash_id_and_normalized_title(self):
+        store = Store(self.path)
+
+        for key, entry in {
+            "legacy-hash": {"hash": "ABCDEF"},
+            "id": {"tmdbId": "42"},
+            "legacy title": {},
+            "another": {"tmdbId": 43, "title": "Different Title"},
+        }.items():
+            store.save_progress(key, {**entry, "updatedAt": time.time()})
+        store.delete_progress(torrent_hash="abcdef", tmdb_id=42, title="  Legacy   TITLE ")
+        self.assertEqual(set(store.progress()), {"another"})
+
     def test_device_and_progress_are_persistent_and_isolated(self):
         store = Store(self.path)
         self.assertEqual(store.preference("display")["hdr"], "auto")

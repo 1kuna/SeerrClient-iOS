@@ -179,6 +179,37 @@ final class CineraServerClient {
         }
     }
 
+    func removeFromContinueWatching(item: JellyfinItem, jellyfin: JellyfinService) async throws {
+        let token = jellyfin.accessToken
+        let detail = jellyfin.ratingIdentity(for: item)
+        try await jellyfin.removeResumeItem(item) {
+            if let url = gatewayURL(path: "/api/continue-watching/remove", jellyfin: jellyfin) {
+                var request = URLRequest(url: url)
+                request.httpMethod = "POST"
+                request.timeoutInterval = 8
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                var body: [String: Any] = ["itemId": item.id, "title": detail?.displayTitle ?? item.seriesName ?? item.name]
+                if let tmdbId = detail?.tmdbId { body["tmdbId"] = tmdbId }
+                request.httpBody = try JSONSerialization.data(withJSONObject: body)
+                do {
+                    let result = try await send(request, decoding: ResumeRemovalResponse.self)
+                    guard result.ok else { throw RequestError.failed }
+                    return
+                } catch RequestError.unavailable {
+                    // This gateway predates resume removal.
+                } catch let error as URLError where error.code != .cancelled {
+                    // The media server may still be reachable directly.
+                }
+            }
+            guard jellyfin.accessToken == token else { throw CancellationError() }
+            try await jellyfin.resetResumePosition(itemID: item.id)
+        }
+    }
+
+    private struct ResumeRemovalResponse: Decodable {
+        let ok: Bool
+    }
+
     func importHistory(provider: CineraImportProvider, data: Data, jellyfin: JellyfinService) async throws -> CineraImportResult {
         guard let url = gatewayURL(path: "/api/import/\(provider.rawValue)", jellyfin: jellyfin) else {
             throw RequestError.signInRequired

@@ -327,7 +327,8 @@ public final class HandoffManager {
     }
 
     func setRating(tmdbId: Int, mediaType: String, title: String, tier: CineraRatingTier?,
-                   jellyfin: JellyfinService, routeManager: NetworkRouteManager? = nil) async -> Bool {
+                   jellyfin: JellyfinService, routeManager: NetworkRouteManager? = nil,
+                   toggle: Bool = true) async -> Bool {
         let client = CineraServerClient.shared
         guard tmdbId > 0, mediaType == "movie" || mediaType == "tv",
               let historyURL = client.gatewayURL(path: "/api/history", jellyfin: jellyfin, routeManager: routeManager),
@@ -337,10 +338,11 @@ public final class HandoffManager {
         selectRatingScope(historyURL)
         let key = "\(mediaType)-\(tmdbId)"
         guard ratingWrites[key] == nil else { return false }
+        let previous = ratings[key]
+        if !toggle && previous == tier { return true }
         let writeID = UUID()
         ratingWrites[key] = writeID
         ratingRevision += 1
-        let previous = ratings[key]
         let next = previous == tier ? nil : tier
         ratings[key] = next
         if next != nil {
