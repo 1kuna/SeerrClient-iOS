@@ -1,6 +1,7 @@
 import React from 'react';
 import { Bookmark, Play } from 'lucide-react';
 import { formatSpeed, formatETA } from '../downloadHelpers.mjs';
+import ScrollRow from '../components/ScrollRow.jsx';
 
 export default function DiscoverView({
   activeDownloads, onShowDownloads, recommendationShelves, trending, popMovies, popTV, heroIdx, setHeroIdx,
@@ -104,7 +105,7 @@ function PosterShelf({ title, items, onSelect }) {
       <div className="section-header">
         <div className="section-title">{title}</div>
       </div>
-      <div className="poster-row">
+      <ScrollRow label={title} itemCount={items.length}>
         {items.map((item) => (
           <div key={`${item.mediaType || 'm'}-${item.id}`} className="poster-card" onClick={() => onSelect(item)}>
             <div className="poster-frame">
@@ -118,7 +119,7 @@ function PosterShelf({ title, items, onSelect }) {
             <div className="poster-sub">{(item.releaseDate || item.firstAirDate || '').slice(0, 4)}</div>
           </div>
         ))}
-      </div>
+      </ScrollRow>
     </div>
   );
 }

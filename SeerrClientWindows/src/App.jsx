@@ -876,6 +876,7 @@ export default function App() {
       {/* Seerr Request / Detail Modal */}
       {selectedSeerrItem && (
         <RequestModal
+          key={`${selectedSeerrItem.mediaType || (!selectedSeerrItem.title && !!selectedSeerrItem.name ? 'tv' : 'movie')}-${selectedSeerrItem.id}`}
           item={selectedSeerrItem}
           jellyfinMatch={findJellyfinMatch(selectedSeerrItem)}
           profiles={(selectedSeerrItem.mediaType === 'tv' || (!selectedSeerrItem.title && !!selectedSeerrItem.name)) ? tvProfiles : movieProfiles}
@@ -887,6 +888,7 @@ export default function App() {
           onRate={setRating}
           onPlay={(jfItem) => { setSelectedSeerrItem(null); startPlayback(jfItem); }}
           onRequested={onRequested}
+          onSelectSimilar={setSelectedSeerrItem}
           onClose={() => setSelectedSeerrItem(null)}
         />
       )}

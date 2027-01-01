@@ -122,10 +122,16 @@ struct TVRootView: View {
             )
         }
         .fullScreenCover(item: $selectedSeerrItem) { item in
-            TVSeerrDetailSheet(item: item) { playable in
-                selectedSeerrItem = nil
-                playingItem = playable
-            }
+            TVSeerrDetailSheet(
+                item: item,
+                onPlay: { playable in
+                    selectedSeerrItem = nil
+                    playingItem = playable
+                },
+                onSelectSimilar: { sim in
+                    selectedSeerrItem = sim
+                }
+            )
         }
         .fullScreenCover(item: $selectedLibraryItem) { item in
             TVLibraryDetailSheet(item: item) { playable in

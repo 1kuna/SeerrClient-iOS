@@ -135,6 +135,9 @@ private struct MacRootView: View {
                     onPlay: { playable in
                         selectedSeerrItem = nil
                         activePlayback = MacPlaybackTarget(item: playable)
+                    },
+                    onSelectSimilar: { sim in
+                        selectedSeerrItem = sim
                     }
                 )
                 .transition(.opacity)

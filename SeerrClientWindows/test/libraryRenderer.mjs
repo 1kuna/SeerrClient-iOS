@@ -23,9 +23,26 @@ export function installLibraryFixture(window) {
         return { results: [{ tmdbId: 121, mediaType: 'movie', title: movie.Name }] };
       }
       if (path === '/api/v1/movie/121') return { id: 121, title: movie.Name, mediaType: 'movie' };
+      if (path === '/api/v1/movie/121/recommendations') {
+        return { results: [{ id: 122, title: 'Fixture Sequel', mediaType: 'movie', releaseDate: '2026-05-01' }] };
+      }
+      if (path === '/api/v1/movie/121/similar') {
+        return { results: [{ id: 121, title: movie.Name, mediaType: 'movie' }, { id: 123, title: 'Fixture Companion', mediaType: 'movie', releaseDate: '2025-03-01' }] };
+      }
+      if (path === '/api/v1/movie/122') return { id: 122, title: 'Fixture Sequel', mediaType: 'movie' };
       if (method === 'DELETE') {
         fixture.seerrDeletes.push(path);
         throw new Error('Seerr HTTP 404: no watchlist entry');
+      }
+      if (path.startsWith('/api/v1/discover/trending')) {
+        return {
+          results: Array.from({ length: 12 }, (_, idx) => ({
+            id: 500 + idx,
+            mediaType: 'movie',
+            title: `Trending Fixture ${idx + 1}`,
+            releaseDate: '2026-01-01',
+          })),
+        };
       }
       if (path.startsWith('/api/v1/service/')) return [];
       return { results: [] };
@@ -73,6 +90,29 @@ export async function checkLibraryRenderer(window, fixture) {
     await delay(25);
   };
 
+  await wait(() => find('.section-title', 'Trending Now'), 'Discover Trending shelf did not render');
+  const trendingRow = document.querySelector('.poster-row');
+  assert.ok(trendingRow, 'Missing Discover poster row');
+  let scrollLeftValue = 0;
+  Object.defineProperty(trendingRow, 'clientWidth', { configurable: true, get: () => 600 });
+  Object.defineProperty(trendingRow, 'scrollWidth', { configurable: true, get: () => 2000 });
+  Object.defineProperty(trendingRow, 'scrollLeft', {
+    configurable: true,
+    get: () => scrollLeftValue,
+    set: (v) => { scrollLeftValue = Math.max(0, Math.min(1400, Number(v) || 0)); },
+  });
+  trendingRow.scrollBy = ({ left = 0 }) => {
+    trendingRow.scrollLeft = scrollLeftValue + left;
+    trendingRow.dispatchEvent(new window.Event('scroll'));
+  };
+  window.dispatchEvent(new window.Event('resize'));
+  await wait(() => document.querySelector('button[aria-label="Scroll Trending Now right"]'), 'Right shelf arrow did not appear');
+  assert.equal(document.querySelector('button[aria-label="Scroll Trending Now left"]'), null);
+  document.querySelector('button[aria-label="Scroll Trending Now right"]').click();
+  await wait(() => scrollLeftValue > 0 && document.querySelector('button[aria-label="Scroll Trending Now left"]'), 'Right arrow did not scroll shelf');
+  document.querySelector('button[aria-label="Scroll Trending Now left"]').click();
+  await wait(() => scrollLeftValue === 0 && !document.querySelector('button[aria-label="Scroll Trending Now left"]'), 'Left arrow did not scroll shelf back to start');
+
   await click('button.top-tab', 'Library');
   await menuFor('.cw-card .poster-sub', 'Fixture Pilot');
   await click('[role=menuitem]', 'Remove from Library');
@@ -114,4 +154,9 @@ export async function checkLibraryRenderer(window, fixture) {
   await wait(() => fixture.seerrDeletes.length === 1, "Mark Watched didn't delete from the signed-in Seerr watchlist");
   assert.equal(fixture.seerrDeletes[0], '/api/v1/watchlist/121?mediaType=movie');
   assert.ok(find('.modal-backdrop button', 'Watchlist'));
+  await wait(() => find('.modal-backdrop .similar-title', 'Similar Movies'), 'Similar Movies section did not render in detail modal');
+  assert.ok(find('.modal-backdrop .poster-title', 'Fixture Sequel'));
+  assert.ok(find('.modal-backdrop .poster-title', 'Fixture Companion'));
+  find('.modal-backdrop .poster-title', 'Fixture Sequel').click();
+  await wait(() => document.querySelector('.modal-panel')?.textContent.includes('Fixture Sequel'), 'Clicking a similar movie did not open its details');
 }

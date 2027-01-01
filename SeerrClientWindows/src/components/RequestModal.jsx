@@ -4,6 +4,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { X, Play, Download, CheckCircle2, Loader2, Bookmark, AlertTriangle, Check, ThumbsDown, ThumbsUp, Heart } from 'lucide-react';
+import ScrollRow from './ScrollRow.jsx';
 
 const ratingTiers = [
   { tier: 'dislike', label: 'Not for me', Icon: ThumbsDown },
@@ -33,10 +34,11 @@ function isTheaterOnlyMovie(det) {
   return ageDays < 90;
 }
 
-export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlist, onToggleWatchlist, isWatched, onToggleWatched, rating, onRate, onPlay, onRequested, onClose }) {
+export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlist, onToggleWatchlist, isWatched, onToggleWatched, rating, onRate, onPlay, onRequested, onSelectSimilar, onClose }) {
   const isTV = item.mediaType === 'tv' || (!item.title && !!item.name);
   const preset = localStorage.getItem('cinera_quality_preset') || '4k_compact';
   const [details, setDetails] = useState(null);
+  const [similar, setSimilar] = useState([]);
   const [tvMode, setTvMode] = useState('all'); // 'all' | 'seasons' | 'episodes'
   const [selectedSeasons, setSelectedSeasons] = useState([]);
   const [activeEpSeason, setActiveEpSeason] = useState(1);
@@ -52,8 +54,12 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
   const [success, setSuccess] = useState(false);
 
   useEffect(() => {
-    window.kunaAPI.seerr({ path: `/api/v1/${isTV ? 'tv' : 'movie'}/${item.id}` })
+    let cancelled = false;
+    const kind = isTV ? 'tv' : 'movie';
+    setSimilar([]);
+    window.kunaAPI.seerr({ path: `/api/v1/${kind}/${item.id}` })
       .then((d) => {
+        if (cancelled) return;
         setDetails(d);
         if (isTV && d.seasons) {
           const nums = d.seasons.map((s) => s.seasonNumber).filter((n) => n > 0);
@@ -62,6 +68,25 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
         }
       })
       .catch(() => {});
+
+    Promise.all([
+      window.kunaAPI.seerr({ path: `/api/v1/${kind}/${item.id}/recommendations` }).catch(() => ({ results: [] })),
+      window.kunaAPI.seerr({ path: `/api/v1/${kind}/${item.id}/similar` }).catch(() => ({ results: [] })),
+    ]).then(([recRes, simRes]) => {
+      if (cancelled) return;
+      const seen = new Set([Number(item.id)]);
+      const merged = [];
+      for (const entry of [...(recRes?.results || []), ...(simRes?.results || [])]) {
+        const entryId = Number(entry?.id);
+        if (!entryId || seen.has(entryId)) continue;
+        seen.add(entryId);
+        merged.push({ ...entry, mediaType: entry.mediaType || kind });
+        if (merged.length >= 18) break;
+      }
+      setSimilar(merged);
+    });
+
+    return () => { cancelled = true; };
   }, [item.id, isTV]);
 
   useEffect(() => {
@@ -395,6 +420,37 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
                 <div style={{ fontWeight: 700 }}>Added to Library</div>
                 <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>Downloading now — track progress in Downloads.</div>
               </div>
+            </div>
+          )}
+
+          {similar.length > 0 && (
+            <div className="similar-section">
+              <div className="similar-title">{isTV ? 'Similar Shows' : 'Similar Movies'}</div>
+              <ScrollRow label={isTV ? 'Similar Shows' : 'Similar Movies'} itemCount={similar.length} arrowTop={88}>
+                {similar.map((sim) => (
+                  <div
+                    key={`${sim.mediaType || (isTV ? 'tv' : 'movie')}-${sim.id}`}
+                    className="poster-card poster-card-compact"
+                    onClick={() => onSelectSimilar?.(sim)}
+                  >
+                    <div className="poster-frame">
+                      {sim.posterPath && (
+                        <img
+                          loading="lazy"
+                          decoding="async"
+                          src={`https://image.tmdb.org/t/p/w342${sim.posterPath}`}
+                          alt={sim.title || sim.name}
+                        />
+                      )}
+                      <div className="poster-badges">
+                        {sim.mediaInfo?.status === 5 && <span className="badge green">Available</span>}
+                      </div>
+                    </div>
+                    <div className="poster-title">{sim.title || sim.name}</div>
+                    <div className="poster-sub">{(sim.releaseDate || sim.firstAirDate || '').slice(0, 4)}</div>
+                  </div>
+                ))}
+              </ScrollRow>
             </div>
           )}
         </div>

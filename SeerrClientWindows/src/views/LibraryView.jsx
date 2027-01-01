@@ -1,6 +1,7 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDownCircle, Info, Play, Trash2, X } from 'lucide-react';
+import ScrollRow from '../components/ScrollRow.jsx';
 
 export default function LibraryView({
   activeJellyfinURL, continueWatching, libMovies, libShows, libFilter, setLibFilter,
@@ -125,7 +126,7 @@ export default function LibraryView({
             <div className="section-header">
               <div className="section-title">Continue Watching</div>
             </div>
-            <div className="poster-row">
+            <ScrollRow label="Continue Watching" itemCount={activePnContinue.length + continueWatching.length} arrowTop={78}>
               {activePnContinue.map(({ dl, saved, pct }) => (
                 <div
                   key={`pn-cw-${dl.id}`}
@@ -166,7 +167,7 @@ export default function LibraryView({
                   </div>
                 );
               })}
-            </div>
+            </ScrollRow>
           </div>
         );
       })()}

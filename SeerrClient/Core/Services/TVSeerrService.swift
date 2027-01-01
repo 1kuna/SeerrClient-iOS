@@ -477,6 +477,34 @@ public final class TVSeerrService {
         }
     }
 
+    public func fetchSimilar(tmdbId: Int, isTV: Bool) async -> [TVMediaItem] {
+        guard isConnected, !baseURL.isEmpty, tmdbId > 0 else { return [] }
+        let kind = isTV ? "tv" : "movie"
+        async let recs = fetchPaged("/api/v1/\(kind)/\(tmdbId)/recommendations")
+        async let sim = fetchPaged("/api/v1/\(kind)/\(tmdbId)/similar")
+        let combined = await recs + sim
+        var seen: Set<Int> = [tmdbId]
+        var merged: [TVMediaItem] = []
+        for entry in combined {
+            guard seen.insert(entry.id).inserted else { continue }
+            merged.append(TVMediaItem(
+                id: entry.id,
+                mediaType: entry.mediaType ?? kind,
+                title: entry.title,
+                name: entry.name,
+                overview: entry.overview,
+                posterPath: entry.posterPath,
+                backdropPath: entry.backdropPath,
+                releaseDate: entry.releaseDate,
+                firstAirDate: entry.firstAirDate,
+                voteAverage: entry.voteAverage,
+                mediaInfo: entry.mediaInfo
+            ))
+            if merged.count >= 16 { break }
+        }
+        return merged
+    }
+
     // MARK: - Private Helpers
 
     private func fetchPaged(_ path: String) async -> [TVMediaItem] {

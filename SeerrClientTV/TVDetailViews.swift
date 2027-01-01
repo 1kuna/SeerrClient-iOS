@@ -9,9 +9,11 @@ struct TVSeerrDetailSheet: View {
 
     let item: TVMediaItem
     let onPlay: (JellyfinItem) -> Void
+    let onSelectSimilar: (TVMediaItem) -> Void
 
     @State private var isSubmitting = false
     @State private var statusMessage: String?
+    @State private var similarItems: [TVMediaItem] = []
 
     private var profiles: [TVQualityProfile] {
         item.isTV ? seerr.tvProfiles : seerr.movieProfiles
@@ -155,10 +157,52 @@ struct TVSeerrDetailSheet: View {
                         .foregroundStyle(.green)
                         .padding(.top, 4)
                 }
+
+                if !similarItems.isEmpty {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(item.isTV ? "Similar Shows" : "Similar Movies")
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 26) {
+                                ForEach(similarItems) { sim in
+                                    Button {
+                                        onSelectSimilar(sim)
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            AsyncImage(url: sim.posterURL) { phase in
+                                                if case .success(let img) = phase {
+                                                    img.resizable().scaledToFill()
+                                                } else {
+                                                    Color.white.opacity(0.08)
+                                                }
+                                            }
+                                            .frame(width: 150, height: 225)
+                                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                            Text(sim.displayTitle)
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(.white.opacity(0.9))
+                                                .lineLimit(1)
+                                                .frame(width: 150, alignment: .leading)
+                                        }
+                                    }
+                                    .buttonStyle(.card)
+                                }
+                            }
+                            .padding(.vertical, 8)
+                        }
+                    }
+                    .padding(.top, 12)
+                }
             }
             .padding(.leading, 90)
             .padding(.trailing, 90)
-            .padding(.bottom, 86)
+            .padding(.bottom, 54)
+        }
+        .task(id: "\(item.isTV ? "tv" : "movie")-\(item.id)") {
+            similarItems = []
+            statusMessage = nil
+            similarItems = await seerr.fetchSimilar(tmdbId: item.id, isTV: item.isTV)
         }
     }
 
