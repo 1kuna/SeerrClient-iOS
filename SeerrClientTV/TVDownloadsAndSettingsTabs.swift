@@ -10,17 +10,18 @@ struct TVDownloadsTab: View {
         ScrollView {
             let groups = seerr.groupedDownloads
             VStack(alignment: .leading, spacing: 32) {
-                Text("Downloads").font(.largeTitle.bold())
                 if groups.isEmpty {
-                    Text("No active downloads").foregroundStyle(.secondary)
+                    TVEmptyState(title: "No Downloads", systemImage: "arrow.down.circle",
+                                 message: "Movies and shows you add appear here while they download.")
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 255, maximum: 320), spacing: 48)], spacing: 56) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 240, maximum: 260), spacing: 40)], spacing: 56) {
                     ForEach(groups) { DownloadPoster(group: $0) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 90).padding(.vertical, 54)
+            .padding(.horizontal, tvMargin).padding(.vertical, 54)
         }
+        .ignoresSafeArea(edges: .horizontal)
         .scrollClipDisabled()
         .background(tvObsidianBackground.ignoresSafeArea())
         .task {
@@ -103,7 +104,7 @@ struct TVSettingsTab: View {
                 }
             }
         }
-        .padding(40)
+        .padding(.top, 40)
         .background(tvObsidianBackground.ignoresSafeArea())
     }
 }

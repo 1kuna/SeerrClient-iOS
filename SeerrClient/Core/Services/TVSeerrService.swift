@@ -293,7 +293,9 @@ public final class TVSeerrService {
             searchResults = []
             return
         }
-        searchResults = await fetchPaged("/api/v1/search?query=\(encoded)&page=1")
+        let results = await fetchPaged("/api/v1/search?query=\(encoded)&page=1")
+        guard !Task.isCancelled else { return }
+        searchResults = results
     }
 
     public func requestMedia(_ item: TVMediaItem, profileId: Int?, seasons: [Int]? = nil) async throws {
@@ -520,7 +522,7 @@ public final class TVSeerrService {
             }
             return (try? JSONDecoder().decode(TVPagedResponse.self, from: data).results) ?? []
         } catch {
-            lastError = error.localizedDescription
+            if !Task.isCancelled { lastError = error.localizedDescription }
             return []
         }
     }

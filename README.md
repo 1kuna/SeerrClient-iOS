@@ -10,7 +10,7 @@ optional NAS `playnow` gateway.
 | Platform | Requirements | App |
 | --- | --- | --- |
 | iPhone and iPad | iOS or iPadOS 17+ | `SeerrClient` Xcode scheme |
-| Apple TV | tvOS 17+ | `SeerrClientTV` Xcode scheme |
+| Apple TV | tvOS 18+ | `SeerrClientTV` Xcode scheme |
 | Mac | macOS 14+ | `SeerrClientMac` Xcode scheme |
 | Windows | Windows 11 for the tested configuration | `SeerrClientWindows/` (Electron) |
 

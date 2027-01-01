@@ -42,7 +42,14 @@ struct SeerrClientTVApp: App {
 
 let tvObsidianBackground = Color(red: 0.03, green: 0.04, blue: 0.06)
 
+/// Title-safe margin shared by every tab, so content lines up with the sidebar button.
+let tvMargin: CGFloat = 80
+
 // MARK: - TVRootView
+
+private enum TVTab: Hashable {
+    case search, discover, library, downloads, settings
+}
 
 struct TVRootView: View {
     @Environment(TVSeerrService.self) private var seerr
@@ -63,6 +70,7 @@ struct TVRootView: View {
     @State private var selectedSeerrItem: TVMediaItem?
     @State private var selectedLibraryItem: JellyfinItem?
     @State private var isSigningIn = false
+    @State private var selectedTab = TVTab.discover
 
     var body: some View {
         ZStack {
@@ -93,8 +101,15 @@ struct TVRootView: View {
         .task(id: jellyfin.isConnected) {
             guard jellyfin.isConnected else { return }
             await HandoffManager.shared.refreshWatchedHistory(jellyfin: jellyfin)
+            var tick = 0
             while !Task.isCancelled {
                 if !jellyfin.isFullscreenPlaybackActive {
+                    // Keeps the sidebar's Downloads badge current from any tab.
+                    if tick % 4 == 0 {
+                        await PlayNowService.shared.refresh(jellyfin: jellyfin)
+                        await seerr.refreshDownloadsOnly()
+                    }
+                    tick += 1
                     await HandoffManager.shared.refresh(jellyfin: jellyfin)
                     if let remote = HandoffManager.shared.remoteSession {
                         jellyfin.prewarmPlayback(
@@ -152,31 +167,39 @@ struct TVRootView: View {
     // MARK: - Main Apple TV Tabs
 
     private var mainTabs: some View {
-        TabView {
-            TVDiscoverTab(
-                onPlay: { playingItem = $0 },
-                onSelect: { selectedSeerrItem = $0 },
-                onHandoffTakeover: { Task { await claimHandoff() } }
-            )
-                .tabItem { Label("Discover", systemImage: "film.stack") }
-
-            TVLibraryTab(
-                onPlay: { playingItem = $0 },
-                onSelect: { selectedLibraryItem = $0 },
-                onSelectSeerr: { selectedSeerrItem = $0 },
-                onHandoffTakeover: { Task { await claimHandoff() } }
-            )
-            .tabItem { Label("Library", systemImage: "play.rectangle.on.rectangle.fill") }
-
-            TVSearchTab(onSelect: { selectedSeerrItem = $0 })
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }
-
-            TVDownloadsTab()
-                .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
-
-            TVSettingsTab()
-                .tabItem { Label("Settings", systemImage: "gearshape") }
+        TabView(selection: $selectedTab) {
+            Tab("Search", systemImage: "magnifyingglass", value: TVTab.search, role: .search) {
+                TVSearchTab(onSelect: { selectedSeerrItem = $0 })
+            }
+            Tab("Discover", systemImage: "film.stack", value: TVTab.discover) {
+                TVDiscoverTab(
+                    onPlay: { playingItem = $0 },
+                    onSelect: { selectedSeerrItem = $0 },
+                    onHandoffTakeover: { Task { await claimHandoff() } }
+                )
+            }
+            Tab("Library", systemImage: "play.rectangle.on.rectangle", value: TVTab.library) {
+                TVLibraryTab(
+                    onPlay: { playingItem = $0 },
+                    onSelect: { selectedLibraryItem = $0 },
+                    onSelectSeerr: { selectedSeerrItem = $0 },
+                    onHandoffTakeover: { Task { await claimHandoff() } }
+                )
+            }
+            Tab("Downloads", systemImage: downloadsSymbol, value: TVTab.downloads) {
+                TVDownloadsTab()
+            }
+            Tab("Settings", systemImage: "gearshape", value: TVTab.settings) {
+                TVSettingsTab()
+            }
         }
+        .tabViewStyle(.sidebarAdaptable)
+    }
+
+    /// tvOS has no tab badges, so the icon itself becomes the count (SF Symbols go up to 50).
+    private var downloadsSymbol: String {
+        let count = seerr.groupedDownloads.count
+        return count == 0 ? "arrow.down.circle" : "\(min(count, 50)).circle.fill"
     }
 
     private func claimHandoff() async {

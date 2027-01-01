@@ -46,7 +46,7 @@ targets:
   SeerrClientTV:
     type: application
     platform: tvOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "18.0"
     sources:
       - path: SeerrClientTV
       - path: SeerrClient/Core/Views/DownloadGroupView.swift

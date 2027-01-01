@@ -171,7 +171,7 @@ struct TVSeerrDetailSheet: View {
                 }
 
             }
-            .padding(.horizontal, 90).padding(.bottom, 48)
+            .padding(.horizontal, tvMargin).padding(.bottom, 48)
         }
         .frame(maxWidth: .infinity, minHeight: 940, alignment: .bottomLeading)
         .background(TVHeroArtwork(item: item))
@@ -218,11 +218,11 @@ struct TVSeerrDetailSheet: View {
                     if busy { HStack { ProgressView(); Text("Downloading…") } }
                     else { Label("Download Season \(season)", systemImage: "arrow.down.circle") }
                 }.cinemaControl().disabled(isSubmitting || busy)
-            }.padding(.horizontal, 90)
+            }.padding(.horizontal, tvMargin)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 44) {
                     ForEach(episodes) { episode in episodeCard(episode) }
-                }.padding(.horizontal, 90).padding(.vertical, 36)
+                }.padding(.horizontal, tvMargin).padding(.vertical, 36)
             }.scrollClipDisabled()
         }
         .focusSection()
@@ -429,15 +429,15 @@ struct TVLibraryDetailSheet: View {
                             CineraRatingControl(tmdbId: tmdb, mediaType: item.isSeries ? "tv" : "movie", title: item.cleanDisplayName)
                         }
                     }
-                    .padding(.horizontal, 90)
+                    .padding(.horizontal, tvMargin)
                     .focusSection()
 
                     if item.isSeries && !episodes.isEmpty {
                         VStack(alignment: .leading, spacing: 18) {
                             Text("Episodes")
-                                .font(.title3.bold())
+                                .font(.headline.bold())
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 90)
+                                .padding(.horizontal, tvMargin)
 
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(spacing: 32) {
@@ -467,7 +467,7 @@ struct TVLibraryDetailSheet: View {
                                         .buttonBorderShape(.roundedRectangle(radius: 16))
                                     }
                                 }
-                                .padding(.horizontal, 90)
+                                .padding(.horizontal, tvMargin)
                                 .padding(.vertical, 24)
                             }
                             .scrollClipDisabled()
@@ -477,6 +477,7 @@ struct TVLibraryDetailSheet: View {
                 }
                 .padding(.bottom, 70)
             }
+            .ignoresSafeArea(edges: .horizontal)
             .scrollClipDisabled()
         }
         .task {

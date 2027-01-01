@@ -21,7 +21,7 @@ struct TVDiscoverTab: View {
                     }
                     if let remote = HandoffManager.shared.remoteSession {
                         TVHandoffBanner(session: remote, onSwitch: onHandoffTakeover)
-                            .padding(.horizontal, 90)
+                            .padding(.horizontal, tvMargin)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .focusSection()
                     }
@@ -104,15 +104,24 @@ struct TVHeroArtwork: View {
     var body: some View {
         tvObsidianBackground
             .overlay {
-                AsyncImage(url: item.backdropURL ?? item.posterURL) { phase in
+                AsyncImage(url: item.backdropURL ?? item.posterURL,
+                           transaction: Transaction(animation: .easeInOut(duration: 0.5))) { phase in
                     if let image = phase.image { image.resizable().scaledToFill() }
                 }
             }
             .clipped()
-            .overlay(LinearGradient(colors: [tvObsidianBackground.opacity(0.9), .black.opacity(0.28), .clear],
-                                    startPoint: .leading, endPoint: .trailing))
-            .overlay(LinearGradient(colors: [.clear, .clear, tvObsidianBackground],
-                                    startPoint: .top, endPoint: .bottom))
+            // Shade only the lower-left text area, leaving the rest of the artwork clean.
+            .overlay(LinearGradient(stops: [
+                .init(color: tvObsidianBackground.opacity(0.8), location: 0),
+                .init(color: tvObsidianBackground.opacity(0.5), location: 0.3),
+                .init(color: .clear, location: 0.65)
+            ], startPoint: .leading, endPoint: .trailing))
+            .overlay(LinearGradient(stops: [
+                .init(color: .clear, location: 0.4),
+                .init(color: tvObsidianBackground.opacity(0.35), location: 0.65),
+                .init(color: tvObsidianBackground.opacity(0.85), location: 0.88),
+                .init(color: tvObsidianBackground, location: 1)
+            ], startPoint: .top, endPoint: .bottom))
     }
 }
 
@@ -128,12 +137,15 @@ private struct TVDiscoverHeroBanner: View {
         let item = items[index % items.count]
         let match = (item.isTV ? jellyfin.tvShows : jellyfin.movies).first { $0.tmdbId == item.id }
         let playable = item.isTV ? (firstEpisode?.seriesId == match?.id ? firstEpisode : nil) : match
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             Text([item.year, item.isTV ? "TV Show" : "Movie", item.voteAverage.map { String(format: "★ %.1f", $0) }]
-                .compactMap { $0 }.joined(separator: " · ")).font(.callout.weight(.medium))
-            Text(item.displayTitle).font(.system(size: 72, weight: .bold)).lineLimit(2)
+                .compactMap { $0 }.joined(separator: " · "))
+                .font(.callout.weight(.semibold)).foregroundStyle(.white.opacity(0.75))
+            Text(item.displayTitle)
+                .font(.system(size: 76, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
+                .frame(maxWidth: 1100, alignment: .leading)
             if let overview = item.overview {
-                Text(overview).font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(2).frame(maxWidth: 880, alignment: .leading)
+                Text(overview).font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(3).frame(maxWidth: 860, alignment: .leading)
             }
             HStack(spacing: 26) {
                 Button {
@@ -145,15 +157,16 @@ private struct TVDiscoverHeroBanner: View {
                     Button { index = (index + 1) % items.count } label: {
                         HStack(spacing: 10) {
                             ForEach(items.indices, id: \.self) { i in
-                                Circle().fill(.primary.opacity(i == index % items.count ? 1 : 0.35)).frame(width: 10, height: 10)
+                                Image(systemName: "circle.fill").font(.system(size: 11))
+                                    .opacity(i == index % items.count ? 1 : 0.4)
                             }
                         }
                     }.cinemaControl().accessibilityLabel("Next featured title")
                 }
             }.padding(.top, 12)
         }
-        .padding(.horizontal, 90).padding(.bottom, 42)
-        .frame(maxWidth: .infinity, minHeight: 700, alignment: .bottomLeading)
+        .padding(.horizontal, tvMargin).padding(.bottom, 36)
+        .frame(maxWidth: .infinity, minHeight: 880, alignment: .bottomLeading)
         .background(TVHeroArtwork(item: item))
         .task(id: match?.id) {
             firstEpisode = nil
@@ -165,60 +178,98 @@ private struct TVDiscoverHeroBanner: View {
     }
 }
 
+/// A titled row of cards. Its focus section lets Left from the first card open the sidebar.
+struct TVShelf<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.headline.bold())
+                .padding(.horizontal, tvMargin)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 40) { content }
+                    .padding(.horizontal, tvMargin)
+                    .padding(.vertical, 28)
+            }
+            .scrollClipDisabled()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
+    }
+}
+
 struct TVSeerrShelf: View {
     let title: String
     let items: [TVMediaItem]
     let onSelect: (TVMediaItem) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.title2.bold())
-                .padding(.horizontal, 90)
+        TVShelf(title: title) {
+            ForEach(items, id: \.self) { item in
+                TVPosterCard(item: item) { onSelect(item) }
+            }
+        }
+    }
+}
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 48) {
-                    ForEach(items, id: \.self) { item in
-                        VStack(alignment: .leading, spacing: 14) {
-                            Button {
-                                onSelect(item)
-                            } label: {
-                                AsyncImage(url: item.posterURL) { phase in
-                                    switch phase {
-                                    case .success(let image):
-                                        image.resizable().aspectRatio(2/3, contentMode: .fill)
-                                    default:
-                                        Rectangle()
-                                            .fill(.gray.opacity(0.25))
-                                            .overlay {
-                                                Image(systemName: item.isTV ? "tv" : "film")
-                                                    .font(.largeTitle)
-                                            }
-                                    }
-                                }
-                                .frame(width: 220, height: 330)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+struct TVPosterCard: View {
+    let item: TVMediaItem
+    let action: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            Button(action: action) {
+                AsyncImage(url: item.posterURL) { phase in
+                    if let image = phase.image {
+                        image.resizable().aspectRatio(2/3, contentMode: .fill)
+                    } else {
+                        Rectangle().fill(.white.opacity(0.08))
+                            .overlay {
+                                Image(systemName: item.isTV ? "tv" : "film")
+                                    .font(.largeTitle).foregroundStyle(.white.opacity(0.4))
                             }
-                            .buttonStyle(.card)
-                            .buttonBorderShape(.roundedRectangle(radius: 18))
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(item.displayTitle)
-                                    .font(.headline)
-                                    .lineLimit(1)
-
-                            }
-                            .frame(width: 220, alignment: .leading)
-                        }
                     }
                 }
-                .padding(.horizontal, 90)
-                .padding(.vertical, 36)
+                .frame(width: 240, height: 360)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
-            .scrollClipDisabled()
+            .buttonStyle(.card)
+            .buttonBorderShape(.roundedRectangle(radius: 18))
+            .accessibilityLabel(item.displayTitle)
+
+            TVCardTitle(item.displayTitle, width: 240)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .focusSection()
+    }
+}
+
+struct TVCardTitle: View {
+    let title: String
+    let width: CGFloat
+    init(_ title: String, width: CGFloat) { self.title = title; self.width = width }
+
+    var body: some View {
+        Text(title)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white.opacity(0.8))
+            .lineLimit(1)
+            .frame(width: width, alignment: .leading)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Takes focus so Left can still open the sidebar when a tab has nothing else to focus.
+struct TVEmptyState: View {
+    let title: String
+    let systemImage: String
+    let message: String
+
+    var body: some View {
+        ContentUnavailableView(title, systemImage: systemImage, description: Text(message))
+            .frame(maxWidth: .infinity, minHeight: 760)
+            .focusable()
     }
 }
 
@@ -240,24 +291,21 @@ struct TVLibraryTab: View {
             VStack(alignment: .leading, spacing: 36) {
                 if let remote = HandoffManager.shared.remoteSession {
                     TVHandoffBanner(session: remote, onSwitch: onHandoffTakeover)
-                        .padding(.horizontal, 90)
+                        .padding(.horizontal, tvMargin)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .focusSection()
                 }
                 let groups = seerr.groupedDownloads
                 if !groups.isEmpty {
-                    Text("Downloading").font(.title2.bold()).padding(.horizontal, 90)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 48) {
-                            ForEach(groups) { group in DownloadPoster(group: group).frame(width: 260) }
-                        }.padding(.horizontal, 90).padding(.vertical, 36)
-                    }.scrollClipDisabled().focusSection()
+                    TVShelf(title: "Downloading") {
+                        ForEach(groups) { DownloadPoster(group: $0).frame(width: 240) }
+                    }
                 }
                 if !jellyfin.continueWatching.isEmpty {
                     libraryShelf(title: "Continue Watching", items: jellyfin.continueWatching, quickPlay: true)
                 }
                 if !seerr.watchlist.isEmpty {
-                    watchlistShelf(items: seerr.watchlist)
+                    TVSeerrShelf(title: "Watchlist", items: seerr.watchlist, onSelect: onSelectSeerr)
                 }
                 if !jellyfin.movies.isEmpty {
                     libraryShelf(title: "Movies", items: jellyfin.movies, quickPlay: false)
@@ -266,21 +314,13 @@ struct TVLibraryTab: View {
                     libraryShelf(title: "TV Shows", items: jellyfin.tvShows, quickPlay: false)
                 }
                 if jellyfin.movies.isEmpty && jellyfin.tvShows.isEmpty && seerr.watchlist.isEmpty && groups.isEmpty {
-                    VStack(spacing: 18) {
-                        Image(systemName: "film.stack")
-                            .font(.system(size: 56))
-                            .foregroundStyle(.secondary)
-                        Text("Your Library is Empty")
-                            .font(.title3.bold())
-                        Text("Downloaded movies & TV shows appear here automatically.")
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 120)
+                    TVEmptyState(title: "Your Library Is Empty", systemImage: "play.rectangle.on.rectangle",
+                                 message: "Downloaded movies and TV shows appear here automatically.")
                 }
             }
             .padding(.vertical, 48)
         }
+        .ignoresSafeArea(edges: .horizontal)
         .scrollClipDisabled()
         .background(tvObsidianBackground.ignoresSafeArea())
         .task {
@@ -310,124 +350,59 @@ struct TVLibraryTab: View {
         ))
     }
 
-    @ViewBuilder
-    private func watchlistShelf(items: [TVMediaItem]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Watchlist")
-                .font(.title2.bold())
-                .padding(.horizontal, 90)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 48) {
-                    ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 14) {
-                            Button {
-                                onSelectSeerr(item)
-                            } label: {
-                                AsyncImage(url: item.posterURL) { phase in
-                                    switch phase {
-                                    case .success(let image):
-                                        image.resizable().aspectRatio(2/3, contentMode: .fill)
-                                    default:
-                                        Rectangle()
-                                            .fill(.gray.opacity(0.25))
-                                            .overlay {
-                                                Image(systemName: item.isTV ? "tv" : "film")
-                                                    .font(.largeTitle)
-                                            }
-                                    }
-                                }
-                                .frame(width: 240, height: 360)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            }
-                            .buttonStyle(.card)
-                            .buttonBorderShape(.roundedRectangle(radius: 18))
-
-                            Text(item.displayTitle)
-                                .font(.headline)
-                                .lineLimit(1)
-                                .frame(width: 240, alignment: .leading)
-                        }
-                    }
-                }
-                .padding(.horizontal, 90)
-                .padding(.vertical, 36)
-            }
-            .scrollClipDisabled()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .focusSection()
-    }
-
-    @ViewBuilder
     private func libraryShelf(title: String, items: [JellyfinItem], quickPlay: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.title2.bold())
-                .padding(.horizontal, 90)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 48) {
-                    ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 14) {
-                            Button {
-                                if quickPlay && !item.isSeries {
-                                    onPlay(item)
-                                } else {
-                                    onSelect(item)
-                                }
-                            } label: {
-                                AsyncImage(url: quickPlay ? jellyfin.backdropImageURL(for: item.seriesId ?? item.id) : jellyfin.primaryImageURL(for: item.seriesId ?? item.id, maxWidth: 480, tag: item.primaryImageTag)) { phase in
-                                    switch phase {
-                                    case .success(let image):
-                                        image.resizable().scaledToFill()
-                                    default:
-                                        Rectangle()
-                                            .fill(Color.white.opacity(0.08))
-                                            .overlay {
-                                                Image(systemName: item.isSeries ? "tv" : "film")
-                                                    .font(.largeTitle)
-                                                    .foregroundStyle(.white.opacity(0.4))
-                                            }
+        TVShelf(title: title) {
+            ForEach(items) { item in
+                VStack(alignment: .leading, spacing: 26) {
+                    Button {
+                        if quickPlay && !item.isSeries {
+                            onPlay(item)
+                        } else {
+                            onSelect(item)
+                        }
+                    } label: {
+                        AsyncImage(url: quickPlay ? jellyfin.backdropImageURL(for: item.seriesId ?? item.id) : jellyfin.primaryImageURL(for: item.seriesId ?? item.id, maxWidth: 480, tag: item.primaryImageTag)) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image.resizable().scaledToFill()
+                            default:
+                                Rectangle()
+                                    .fill(Color.white.opacity(0.08))
+                                    .overlay {
+                                        Image(systemName: item.isSeries ? "tv" : "film")
+                                            .font(.largeTitle)
+                                            .foregroundStyle(.white.opacity(0.4))
                                     }
-                                }
-                                .id("\(item.id)-\(item.primaryImageTag ?? "pending")")
-                                .frame(width: quickPlay ? 420 : 240, height: quickPlay ? 236 : 360)
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .overlay(alignment: .bottom) {
-                                    if item.hasResumePosition {
-                                        ProgressView(value: item.resumeProgress)
-                                            .tint(.blue)
-                                            .padding(12)
-                                    }
-                                }
                             }
-                            .buttonStyle(.card)
-                            .buttonBorderShape(.roundedRectangle(radius: 18))
-                            .contextMenu {
-                                let detail = jellyfin.libraryDetailItem(for: item)
-                                LibraryCardActions(
-                                    item: item, isContinueWatching: quickPlay,
-                                    onPlay: { item.isSeries ? onSelect(item) : onPlay(item) },
-                                    onDetails: detail.map { title in { onSelect(title) } },
-                                    onFailure: { libraryActionError = $0 }
-                                )
+                        }
+                        .id("\(item.id)-\(item.primaryImageTag ?? "pending")")
+                        .frame(width: quickPlay ? 500 : 240, height: quickPlay ? 281 : 360)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(alignment: .bottom) {
+                            if item.hasResumePosition {
+                                ProgressView(value: item.resumeProgress)
+                                    .tint(.white)
+                                    .padding(16)
                             }
-
-                            Text(item.cleanDisplayName)
-                                .font(.headline)
-                                .lineLimit(1)
-                                .frame(width: quickPlay ? 420 : 240, alignment: .leading)
                         }
                     }
+                    .accessibilityLabel(item.cleanDisplayName)
+                    .buttonStyle(.card)
+                    .buttonBorderShape(.roundedRectangle(radius: 18))
+                    .contextMenu {
+                        let detail = jellyfin.libraryDetailItem(for: item)
+                        LibraryCardActions(
+                            item: item, isContinueWatching: quickPlay,
+                            onPlay: { item.isSeries ? onSelect(item) : onPlay(item) },
+                            onDetails: detail.map { title in { onSelect(title) } },
+                            onFailure: { libraryActionError = $0 }
+                        )
+                    }
+
+                    TVCardTitle(item.cleanDisplayName, width: quickPlay ? 500 : 240)
                 }
-                .padding(.horizontal, 90)
-                .padding(.vertical, 36)
             }
-            .scrollClipDisabled()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .focusSection()
     }
 }
 
@@ -436,51 +411,38 @@ struct TVLibraryTab: View {
 struct TVSearchTab: View {
     @Environment(TVSeerrService.self) private var seerr
     @State private var query = ""
+    @State private var searching = false
     let onSelect: (TVMediaItem) -> Void
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                if seerr.searchResults.isEmpty {
+                if seerr.searchResults.isEmpty && searching {
+                    ProgressView().padding(.top, 100)
+                } else if seerr.searchResults.isEmpty {
                     Text(query.isEmpty ? "Search movies & TV shows to request" : "No results found")
                         .foregroundStyle(.secondary)
                         .padding(.top, 100)
                 } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 36), count: 5), spacing: 44) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(240), spacing: 64), count: 6), spacing: 56) {
                         ForEach(seerr.searchResults) { item in
-                            VStack(alignment: .leading, spacing: 10) {
-                                Button {
-                                    onSelect(item)
-                                } label: {
-                                    AsyncImage(url: item.posterURL) { phase in
-                                        switch phase {
-                                        case .success(let image):
-                                            image.resizable().aspectRatio(2/3, contentMode: .fill)
-                                        default:
-                                            Rectangle().fill(.gray.opacity(0.25))
-                                        }
-                                    }
-                                    .frame(width: 220, height: 330)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                }
-                                .buttonStyle(.card)
-                                .buttonBorderShape(.roundedRectangle(radius: 16))
-
-                                Text(item.displayTitle)
-                                    .font(.headline)
-                                    .lineLimit(1)
-                                    .frame(width: 220, alignment: .leading)
-                            }
+                            TVPosterCard(item: item) { onSelect(item) }
                         }
                     }
-                    .padding(80)
+                    .padding(.horizontal, tvMargin).padding(.vertical, 48)
                 }
             }
+            .ignoresSafeArea(edges: .horizontal)
             .scrollClipDisabled()
             .background(tvObsidianBackground.ignoresSafeArea())
             .searchable(text: $query, prompt: "Movies, TV shows…")
-            .onChange(of: query) { _, newValue in
-                Task { await seerr.search(query: newValue) }
+            .task(id: query) {
+                // Typing cancels the previous search, so older results can't replace newer ones.
+                searching = !query.isEmpty
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                await seerr.search(query: query)
+                if !Task.isCancelled { searching = false }
             }
         }
     }
