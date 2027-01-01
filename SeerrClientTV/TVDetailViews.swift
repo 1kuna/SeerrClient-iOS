@@ -64,12 +64,20 @@ struct TVSeerrDetailSheet: View {
             if let group { DownloadPlayback(group: group, episode: episode) }
         }
         .task(id: item.id) {
-            similarItems = await seerr.fetchSimilar(tmdbId: item.id, isTV: item.isTV)
-        }
-        .task(id: item.id) {
-            guard item.isTV else { return }
-            details = await seerr.fetchTVDetails(tmdbId: item.id)
-            season = seasons.first ?? 1
+            similarItems = []
+            details = nil
+            episodes = []
+            library = []
+            submitted = false
+            pendingSeason = nil
+            pendingEpisode = nil
+            statusMessage = nil
+            async let sim = seerr.fetchSimilar(tmdbId: item.id, isTV: item.isTV)
+            if item.isTV {
+                details = await seerr.fetchTVDetails(tmdbId: item.id)
+                season = seasons.first ?? 1
+            }
+            similarItems = await sim
         }
         .task(id: jellyfinMatch?.id) {
             if let match = jellyfinMatch, match.isSeries {
@@ -218,7 +226,7 @@ struct TVSeerrDetailSheet: View {
             }.scrollClipDisabled()
         }
         .focusSection()
-        .task(id: season) {
+        .task(id: "\(item.id)-\(season)") {
             episodes = []
             let result = await seerr.fetchSeasonEpisodes(tmdbId: item.id, seasonNumber: season)
             if !Task.isCancelled { episodes = result }
