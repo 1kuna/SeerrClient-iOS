@@ -38,6 +38,7 @@ def clean_release_title(raw: str) -> str:
 # Shared state
 state_lock = threading.Lock()
 torrent_statuses = {}  # hash -> dict
+torrent_episode_statuses = {}  # hash -> season pack file statuses
 duration_cache = {}    # hash -> float seconds
 hls_sessions = {}      # hash -> {proc, dir, last_access, file_path}
 
@@ -111,6 +112,101 @@ def find_video_file(torrent: dict) -> Path | None:
     return best_file
 
 
+def release_episode_numbers(name):
+    return [(int(match[1]), int(episode))
+            for match in re.finditer(r"(?<![a-z0-9])s(\d{1,3})((?:[ ._-]*e\d{1,4})+)(?![a-z0-9])",
+                                     name, re.I)
+            for episode in re.findall(r"e(\d+)", match[2], re.I)]
+
+
+def prioritized_episode_files(torrent_hash):
+    files = qbit_get(f"/api/v2/torrents/files?hash={torrent_hash}") or []
+    episodes = []
+    for file in files:
+        path = Path(file["name"])
+        if path.suffix.lower() not in VIDEO_EXTS or re.search(r"[ ._-]sample$", path.stem, re.I):
+            continue
+        numbers = release_episode_numbers(path.stem)
+        if numbers:
+            episodes.append({**file, "numbers": numbers})
+    if len(episodes) < 2 or len({num for file in episodes for num in file["numbers"]}) < 2:
+        return []
+    episodes.sort(key=lambda file: (min(file["numbers"]), file["index"]))
+    incomplete = [file for file in episodes if file["progress"] < 0.999]
+    for priority, targets in ((7, incomplete[:1]), (6, incomplete[1:2]), (1, incomplete[2:])):
+        ids = [str(file["index"]) for file in targets if file.get("priority") != priority]
+        if ids:
+            try:
+                qbit_post("/api/v2/torrents/filePrio",
+                          {"hash": torrent_hash, "id": "|".join(ids), "priority": priority})
+            except OSError as exc:
+                logging.warning("PlayNow file priority update failed (%s)", type(exc).__name__)
+    return episodes
+
+
+def pack_file_path(torrent, name):
+    relative = Path(name)
+    if relative.is_absolute() or ".." in relative.parts:
+        return None
+    candidates = [Path(torrent[key]) / relative for key in ("save_path", "download_path") if torrent.get(key)]
+    if torrent.get("content_path"):
+        root = Path(torrent["content_path"])
+        candidates.append(root / relative)
+        if relative.parts[0] == root.name:
+            candidates.append(root.parent / relative)
+    for base in candidates:
+        for path in (base, base.with_name(base.name + ".!qB")):
+            if path.resolve().is_relative_to(TORRENTS_ROOT.resolve()) and path.is_file():
+                return path
+    return None
+
+
+def pack_episode_statuses(torrent, files, pieces):
+    statuses = []
+    for file in files:
+        key = f"{torrent['hash']}-{file['index']}"
+        path = pack_file_path(torrent, file["name"])
+        progress = file["progress"]
+        start, end = file.get("piece_range") or (0, -1)
+        states = pieces[start:end + 1] if 0 <= start <= end < len(pieces) else ()
+        leading = 0
+        for state in states:
+            if state != 2:
+                break
+            leading += 1
+        contiguous = leading / len(states) if states else 0
+        edges_ready = bool(states and all(state == 2 for state in states[:2]) and states[-1] == 2)
+        speed = float(torrent.get("dlspeed") or 0)
+        _, ready, _ = compute_threshold(file["size"], speed, 2700, contiguous, edges_ready)
+        statuses.append({
+            "numbers": file["numbers"],
+            "hash": torrent["hash"],
+            "streamKey": key,
+            "filePath": str(path) if path else None,
+            "progress": progress,
+            "dlspeed": speed,
+            "eta": torrent.get("eta"),
+            "readyToStart": bool(path and (progress >= 1 or ready)),
+            "streamPath": f"/stream/{key}/index.m3u8" if path else None,
+        })
+    return statuses
+
+
+def queue_torrents():
+    # Called with state_lock held. The legacy status items are never modified.
+    return [{**torrent, "episodeFiles": torrent_episode_statuses.get(h, [])}
+            for h, torrent in torrent_statuses.items()]
+
+
+def stream_status(key):
+    # Called with state_lock held.
+    if key in torrent_statuses:
+        return torrent_statuses[key]
+    torrent_hash, _, _ = key.partition("-")
+    return next((file for file in torrent_episode_statuses.get(torrent_hash, ())
+                 if file["streamKey"] == key), {})
+
+
 def probe_duration(h: str, file_path: Path) -> float | None:
     if h in duration_cache:
         return duration_cache[h]
@@ -179,12 +275,24 @@ def trigger_jellyfin_refresh_delayed():
                 logging.warning("PlayNow library refresh failed (%s)", type(exc).__name__)
     threading.Thread(target=_worker, daemon=True).start()
 
-def poller_loop(stop: threading.Event):
+def poller_loop(stop: threading.Event, advance_queues=None):
     prev_active_hashes = set()
-    while not stop.is_set():
+    file_cache = {}
+    queue_worker = None
+    last_advance = float("-inf")
+
+    def run_queue_update(items):
         try:
-            torrents = qbit_get("/api/v2/torrents/info")
+            advance_queues(items)
+        except Exception as exc:
+            logging.warning("TV queue polling failed (%s)", type(exc).__name__)
+
+    while not stop.is_set():
+        queue_items = None
+        try:
+            torrents = qbit_get("/api/v2/torrents/info") if QBIT_URL else []
             next_map = {}
+            next_episodes = {}
             for t in torrents:
                 h = t.get("hash")
                 if not h or not re.fullmatch(r"[a-fA-F0-9]{40}(?:[a-fA-F0-9]{24})?", h):
@@ -220,6 +328,24 @@ def poller_loop(stop: threading.Event):
                         else:
                             break
                     contiguous = lead / total_p
+
+                name = t.get("name") or ""
+                category = (t.get("category") or "").lower()
+                if re.search(r"(?<![a-z0-9])(?:s\d{1,3}|season[ ._-]*\d+)", name, re.I) or (
+                        "sonarr" in category or "tv" in category):
+                    now = time.monotonic()
+                    checked, files = file_cache.get(h, (float("-inf"), []))
+                    if now - checked >= 30:
+                        try:
+                            files = prioritized_episode_files(h)
+                        except (OSError, ValueError, TypeError, KeyError) as exc:
+                            logging.warning("PlayNow episode file lookup failed (%s)", type(exc).__name__)
+                        file_cache[h] = (now, files)
+                    if files:
+                        try:
+                            next_episodes[h] = pack_episode_statuses(t, files, pieces)
+                        except (OSError, ValueError, TypeError, KeyError) as exc:
+                            logging.warning("PlayNow episode file status failed (%s)", type(exc).__name__)
 
                 vfile = find_video_file(t)
                 dur = probe_duration(h, vfile) if (vfile and first_last_ready) else duration_cache.get(h)
@@ -261,9 +387,14 @@ def poller_loop(stop: threading.Event):
             if completed_now:
                 trigger_jellyfin_refresh_delayed()
 
+            now = time.monotonic()
+            file_cache = {h: entry for h, entry in file_cache.items() if h in next_map or now - entry[0] < 30}
             with state_lock:
                 torrent_statuses.clear()
                 torrent_statuses.update(next_map)
+                torrent_episode_statuses.clear()
+                torrent_episode_statuses.update(next_episodes)
+                queue_items = queue_torrents()
 
             # Reap idle HLS sessions (> 180s idle)
             now = time.time()
@@ -275,6 +406,11 @@ def poller_loop(stop: threading.Event):
                     shutil.rmtree(sess["dir"], ignore_errors=True)
         except Exception as e:
             logging.warning("PlayNow poll failed (%s)", type(e).__name__)
+        now = time.monotonic()
+        if advance_queues and now - last_advance >= 11 and (queue_worker is None or not queue_worker.is_alive()):
+            last_advance = now
+            queue_worker = threading.Thread(target=run_queue_update, args=(queue_items,), daemon=True)
+            queue_worker.start()
         stop.wait(4)
 
 
@@ -285,7 +421,7 @@ def ensure_hls_session(h: str, file_path: str) -> Path:
         playlist = out_dir / "index.m3u8"
         # The poller retains only active downloads. A missing status can mean
         # the torrent finished while an existing playlist is still in use.
-        status = torrent_statuses.get(h) or {}
+        status = stream_status(h)
         downloading = status.get("progress", 1.0) < 0.999
         reusable = existing and existing["file_path"] == file_path and (
             existing["proc"].poll() is None or (not downloading and playlist.is_file())

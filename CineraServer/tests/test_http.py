@@ -536,6 +536,153 @@ class HTTPTests(unittest.TestCase):
         })
         self.assertEqual([row["blocked"] for row in scored["releases"]], [False, True])
 
+    def test_download_show_modes_start_only_the_first_missing_episode(self):
+        episodes = [
+            {"id": 25, "seasonNumber": 2, "episodeNumber": 1, "airDate": "2020-01-01"},
+            {"id": 22, "seasonNumber": 1, "episodeNumber": 2, "airDateUtc": "2020-01-01T00:00:00Z"},
+            {"id": 23, "seasonNumber": 1, "episodeNumber": 3, "airDate": "2999-01-01"},
+            {"id": 26, "seasonNumber": 2, "episodeNumber": 2, "airDateUtc": "2999-01-01T00:00:00Z"},
+            {"id": 24, "seasonNumber": 1, "episodeNumber": 4, "hasFile": True, "airDate": "2020-01-01"},
+            {"id": 21, "seasonNumber": 1, "episodeNumber": 1, "airDate": "2020-01-01"},
+            {"id": 20, "seasonNumber": 0, "episodeNumber": 1, "airDate": "2020-01-01"},
+        ]
+        original_arr = self.services.arr
+
+        def arr(kind, path, **options):
+            if path == "episode?seriesId=7":
+                return episodes
+            return original_arr(kind, path, **options)
+
+        explicit = [{"seasonNumber": 2, "episodeNumber": 1}, {"seasonNumber": 1, "episodeNumber": 4},
+                    {"seasonNumber": 1, "episodeNumber": 2}]
+        cases = [
+            ("/api/tv/download-show", {"mode": "all"}, ["S01E01", "S01E02", "S02E01"], 21),
+            ("/api/tv/download-show", {"seasons": [1]}, ["S01E01", "S01E02"], 21),
+            ("/api/tv/download-show", {"episodes": explicit}, ["S01E02", "S02E01"], 22),
+            ("/api/tv/download-episodes", {"episodes": explicit}, ["S01E02", "S02E01"], 22),
+        ]
+        with patch.object(self.services, "arr", side_effect=arr):
+            for path, selection, codes, first in cases:
+                with self.subTest(path=path, selection=selection):
+                    self.services.calls.clear()
+                    body = {"tmdbId": "15", "title": "Snowfall", **selection}
+                    result = self.call(path, body)
+                    self.assertEqual(result["queuedCount"], len(codes))
+                    self.assertEqual(result["startedEpisode"], codes[0])
+                    self.assertEqual([ep["code"] for ep in result["episodes"]], codes)
+                    self.assertEqual([ep["status"] for ep in result["episodes"]],
+                                     ["searching"] + ["queued"] * (len(codes) - 1))
+                    retry = self.call(path, body)
+                    self.assertIsNone(retry["startedEpisode"])
+                    commands = [options["payload"] for _, endpoint, options in self.services.calls
+                                if endpoint in ("command", "episode/monitor")]
+                    self.assertEqual(commands, [{"episodeIds": [first], "monitored": True},
+                                                {"name": "EpisodeSearch", "episodeIds": [first]}])
+                    self.store.clear_tv_queue(series_id=7)
+
+    def test_download_show_adds_sonarr_series_without_bulk_search(self):
+        def arr(kind, path, **options):
+            if path == "series":
+                if options.get("method") == "POST":
+                    self.assertEqual(options["payload"], {
+                        "title": "New Show", "tvdbId": 44, "titleSlug": "new-show", "images": [],
+                        "qualityProfileId": 2, "seasons": [{"seasonNumber": 1, "monitored": False}],
+                        "rootFolderPath": "/tv", "monitored": True, "seasonFolder": True,
+                        "addOptions": {"monitor": "none", "searchForMissingEpisodes": False,
+                                       "searchForCutoffUnmetEpisodes": False},
+                    })
+                    return {"id": 8, "title": "New Show"}
+                return []
+            if path == "series/lookup?term=tvdb%3A44":
+                return [{"title": "New Show", "tvdbId": 44, "titleSlug": "new-show",
+                         "seasons": [{"seasonNumber": 1, "monitored": True}]}]
+            if path == "qualityprofile":
+                return [{"id": 1, "name": "Any"}, {"id": 2, "name": "4K Compact"}]
+            if path == "rootfolder":
+                return [{"path": "/tv"}]
+            if path == "episode?seriesId=8":
+                return [{"id": 40, "seasonNumber": 1, "episodeNumber": 1}]
+            return None
+
+        with patch.object(self.services, "arr", side_effect=arr):
+            result = self.call("/api/tv/download-show", {"tmdbId": 51, "tvdbId": 44, "mode": "all"})
+        self.assertEqual((result["seriesId"], result["startedEpisode"]), (8, "S01E01"))
+
+    def test_status_groups_episode_metrics_and_preserves_existing_items(self):
+        self.store.enqueue_tv_episodes(7, 15, "Snowfall", "/snowfall.jpg", [
+            {"id": 31, "seasonNumber": 1, "episodeNumber": 1, "title": "Pilot"},
+            {"id": 32, "seasonNumber": 1, "episodeNumber": 2, "title": "Episode Two"},
+            {"id": 33, "seasonNumber": 1, "episodeNumber": 3, "title": "Episode Three"},
+        ])
+        self.store.update_tv_episode_status(7, 1, 1, "completed")
+        self.store.update_tv_episode_status(7, 1, 2, "downloading")
+        h = "a" * 40
+        torrent = {"name": "Snowfall.S01E02.1080p", "hash": h, "progress": 0.42, "dlspeed": 12400000,
+                   "eta": 110, "readyToStart": True, "streamPath": f"/stream/{h}/index.m3u8"}
+        other = {"name": "Snowfall Returns S01E03", "hash": "b" * 40, "progress": 0.9, "readyToStart": True}
+        with patch.dict(playnow.torrent_statuses, {h: torrent, other["hash"]: other}, clear=True):
+            status = self.call("/api/status")
+        self.assertEqual(status["items"], [torrent, other])
+        self.assertEqual(status["completedNames"], [])
+        self.assertEqual(status["completedTmdbIds"], ["movie-121"])
+        self.assertEqual(status["playNowProgress"], {})
+        show, = status["tvQueues"]
+        self.assertEqual((show["tmdbId"], show["posterPath"], show["currentEpisodeCode"]),
+                         (15, "/snowfall.jpg", "S01E02"))
+        self.assertEqual([show[f"{label}Episodes"] for label in
+                          ("total", "completed", "downloading", "queued", "failed")], [3, 1, 1, 1, 0])
+        self.assertAlmostEqual(show["overallProgress"], 1.42 / 3)
+        self.assertEqual(show["playNowHash"], h)
+        self.assertEqual(show["currentProgress"], 0.42)
+        first, second, third = show["episodes"]
+        self.assertEqual(first["progress"], 1.0)
+        self.assertEqual(third["progress"], 0.0)
+        self.assertEqual(second, {"seasonNumber": 1, "episodeNumber": 2, "code": "S01E02",
+                                  "title": "Episode Two", "status": "downloading",
+                                  **{key: value for key, value in torrent.items() if key != "name"}})
+
+    def test_cancel_and_library_delete_clear_only_the_selected_show(self):
+        episodes = [{"id": i, "seasonNumber": 1, "episodeNumber": i} for i in range(1, 4)]
+        self.store.enqueue_tv_episodes(8, 16, "Other Show", None, episodes)
+        for identity in ({"tmdbId": "15"}, {"seriesId": 7}):
+            self.store.enqueue_tv_episodes(7, 15, "Snowfall", None, episodes)
+            self.store.update_tv_episode_status(7, 1, 1, "downloading")
+            self.store.update_tv_episode_status(7, 1, 2, "searching")
+            self.assertTrue(self.call("/api/tv/queue/cancel", identity)["ok"])
+            self.assertEqual(self.store.tv_queue_rows(15), [])
+            self.assertIn(("tv", "episode/monitor", {"method": "PUT", "timeout": 3,
+                                                      "payload": {"episodeIds": [2, 3], "monitored": False}}),
+                          self.services.calls)
+        self.store.enqueue_tv_episodes(7, 15, "Snowfall", None, episodes)
+        result = self.call("/api/library/delete", {"mediaType": "tv", "tmdbId": 15})
+        self.assertTrue(result["deleted"]["arr"])
+        self.assertEqual(self.store.tv_queue_rows(15), [])
+        self.assertEqual(len(self.store.tv_queue_rows(16)), 3)
+
+    def test_season_pack_stream_uses_its_episode_file(self):
+        h = "a" * 40
+        self.store.enqueue_tv_episodes(7, 15, "Snowfall", None, [
+            {"id": 31, "seasonNumber": 1, "episodeNumber": 1},
+            {"id": 32, "seasonNumber": 1, "episodeNumber": 2},
+        ])
+        playlist = self.root / "index.m3u8"
+        playlist.write_text("#EXTM3U")
+        files = [{"numbers": [(1, i)], "hash": h, "streamKey": f"{h}-{i}", "progress": progress,
+                  "filePath": f"episode{i}.mkv", "readyToStart": ready,
+                  "streamPath": f"/stream/{h}-{i}/index.m3u8"}
+                 for i, progress, ready in [(1, 1.0, True), (2, 0.42, True)]]
+        with (
+            patch.dict(playnow.torrent_statuses, {h: {"name": "Snowfall.S01.1080p", "progress": 0.65}}),
+            patch.dict(playnow.torrent_episode_statuses, {h: files}),
+            patch.object(playnow, "ensure_hls_session", return_value=self.root) as hls,
+        ):
+            show, = self.call("/api/status")["tvQueues"]
+            self.assertEqual([ep["progress"] for ep in show["episodes"]], [1.0, 0.42])
+            path = show["episodes"][1]["streamPath"]
+            self.assertTrue(show["episodes"][1]["readyToStart"])
+            self.assertEqual(self.call(path), b"#EXTM3U\n")
+            hls.assert_called_once_with(f"{h}-2", "episode2.mkv")
+
     def test_import_recommendations_preferences_and_subtitles(self):
         run = self.call("/api/import/netflix", b"Title,Date\nExample,12/30/25\n",
                         headers={"Content-Type": "text/csv"})

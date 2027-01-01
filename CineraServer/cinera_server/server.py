@@ -11,6 +11,7 @@ import sqlite3
 import threading
 import time
 from collections import deque
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -19,7 +20,7 @@ from . import playnow
 from .db import Store, timestamp
 from .handoff import Handoff
 from .importers import SOURCES, import_history
-from .integrations import APIError, Services, watchlist_media_id
+from .integrations import APIError, Services, advance_tv_queues, grouped_tv_queues, watchlist_media_id
 from .playback_profile import plan_playback
 from .recommendations import recommend
 from .release_scorer import PRESETS, score_release
@@ -226,9 +227,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/status":
             with playnow.state_lock:
                 items = list(playnow.torrent_statuses.values())
+                queue_items = playnow.queue_torrents()
             names, ids = services.completed()
             return self._send({"items": items, "completedNames": names, "completedTmdbIds": ids,
-                               "playNowProgress": store.progress()})
+                               "playNowProgress": store.progress(),
+                               "tvQueues": grouped_tv_queues(store, queue_items)})
         if path.startswith("/stream/"):
             return self._stream(path, token)
         return self._send({"error": "not_found"}, 404)
@@ -330,15 +333,18 @@ class Handler(BaseHTTPRequestHandler):
                                           "updatedAt": time.time()})
             self.server.track_playnow_completion(data, user_id, key, pos, duration)
             return self._send({"ok": True})
-        if path == "/api/tv/download-episodes":
+        if path in ("/api/tv/download-show", "/api/tv/download-episodes"):
             try:
-                return self._send(services.download_episodes(data))
+                legacy = path == "/api/tv/download-episodes"
+                return self._send(services.download_episodes(store, data, legacy=legacy))
             except APIError as exc:
                 if exc.status == 503:
                     raise APIError("Sonarr API key not configured", 500) from exc
                 raise
             except OSError as exc:
                 raise APIError("Sonarr episode download failed", 500) from exc
+        if path == "/api/tv/queue/cancel":
+            return self._send(services.cancel_tv_queue(store, data))
         if path == "/api/library/delete":
             return self._send(services.delete(store, token, data))
         return self._send({"error": "not_found"}, 404)
@@ -349,7 +355,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send({"error": "not_found"}, 404)
         torrent_hash, filename = parts[2:]
         with playnow.state_lock:
-            info = playnow.torrent_statuses.get(torrent_hash) or {}
+            info = playnow.stream_status(torrent_hash)
             session = playnow.hls_sessions.get(torrent_hash) or {}
             file_path = info.get("filePath") or session.get("file_path")
         if not file_path:
@@ -378,8 +384,8 @@ def main():
     address = os.environ.get("CINERA_HOST", "0.0.0.0"), int(os.environ.get("CINERA_PORT", "8097"))
     stop = threading.Event()
     with CineraServer(address, store) as server:
-        if playnow.QBIT_URL:
-            threading.Thread(target=playnow.poller_loop, args=(stop,), daemon=True).start()
+        advance = partial(advance_tv_queues, store, server.services)
+        threading.Thread(target=playnow.poller_loop, args=(stop, advance), daemon=True).start()
         logging.info("Cinera Server listening on port %s", server.server_port)
         try:
             server.serve_forever()

@@ -71,6 +71,21 @@ class Store:
                 CREATE TABLE IF NOT EXISTS playnow_progress (
                     key TEXT PRIMARY KEY, updated_at REAL NOT NULL, payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS tv_download_queue (
+                    series_id INTEGER NOT NULL,
+                    tmdb_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    poster_path TEXT,
+                    season_number INTEGER NOT NULL,
+                    episode_number INTEGER NOT NULL,
+                    episode_title TEXT,
+                    sonarr_episode_id INTEGER NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN
+                        ('queued', 'searching', 'downloading', 'completed', 'failed')),
+                    search_started_at REAL,
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY(series_id, season_number, episode_number)
+                );
                 CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY);
             """)
         self._migrate_history(history_path or self.path.with_name("watch_history.jsonl"))
@@ -333,6 +348,56 @@ class Store:
             return {row[0]: json.loads(row[1]) for row in conn.execute(
                 "SELECT key, payload FROM playnow_progress"
             )}
+
+    def enqueue_tv_episodes(self, series_id, tmdb_id, title, poster_path, episodes: list[dict]) -> list[dict]:
+        episodes = sorted(episodes, key=lambda ep: (int(ep["seasonNumber"]), int(ep["episodeNumber"])))
+        now = time.time()
+        with self._connection(write=True) as conn:
+            conn.executemany("""
+                INSERT INTO tv_download_queue VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, ?)
+                ON CONFLICT(series_id, season_number, episode_number) DO UPDATE SET
+                    tmdb_id = excluded.tmdb_id, title = excluded.title,
+                    poster_path = COALESCE(excluded.poster_path, tv_download_queue.poster_path),
+                    episode_title = excluded.episode_title, sonarr_episode_id = excluded.sonarr_episode_id,
+                    status = 'queued', search_started_at = NULL, updated_at = excluded.updated_at
+                WHERE tv_download_queue.status IN ('queued', 'failed')
+            """, [(series_id, tmdb_id, title, poster_path, ep["seasonNumber"], ep["episodeNumber"],
+                   ep.get("title"), ep["id"], now) for ep in episodes])
+            return [dict(conn.execute("""
+                SELECT * FROM tv_download_queue
+                WHERE series_id = ? AND season_number = ? AND episode_number = ?
+            """, (series_id, ep["seasonNumber"], ep["episodeNumber"])).fetchone()) for ep in episodes]
+
+    def tv_queue_rows(self, tmdb_id=None, *, series_id=None) -> list[dict]:
+        with self._connection() as conn:
+            rows = conn.execute("""
+                SELECT * FROM tv_download_queue
+                WHERE (? IS NULL OR tmdb_id = ?) AND (? IS NULL OR series_id = ?)
+                ORDER BY series_id, season_number, episode_number
+            """, (tmdb_id, tmdb_id, series_id, series_id))
+            return [dict(row) for row in rows]
+
+    def update_tv_episode_status(self, series_id, season_number, episode_number, status, search_started_at=None):
+        with self._connection(write=True) as conn:
+            conn.execute("""
+                UPDATE tv_download_queue SET status = ?, search_started_at = ?, updated_at = ?
+                WHERE series_id = ? AND season_number = ? AND episode_number = ?
+            """, (status, search_started_at, time.time(), series_id, season_number, episode_number))
+
+    def clear_tv_queue(self, tmdb_id=None, series_id=None):
+        with self._connection(write=True) as conn:
+            if tmdb_id is not None or series_id is not None:
+                conn.execute("""
+                    DELETE FROM tv_download_queue
+                    WHERE (? IS NULL OR tmdb_id = ?) AND (? IS NULL OR series_id = ?)
+                """, (tmdb_id, tmdb_id, series_id, series_id))
+            else:
+                conn.execute("""
+                    DELETE FROM tv_download_queue WHERE series_id IN (
+                        SELECT series_id FROM tv_download_queue GROUP BY series_id
+                        HAVING MAX(status != 'completed') = 0 AND MAX(updated_at) < ?
+                    )
+                """, (time.time() - 120,))
 
     def preference(self, device_id: str) -> dict:
         with self._connection() as conn:

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
 import time
 import urllib.parse
 import urllib.request
+from contextlib import nullcontext
+from datetime import datetime, timezone
+from itertools import groupby
 from urllib.error import HTTPError
 
 from . import playnow
@@ -90,6 +94,8 @@ class Services:
         self.token_cache = {}
         self.cache_lock = threading.Lock()
         self.completed_cache = (float('-inf'), [], [])
+        self.tv_queue_lock = threading.Lock()
+        self.tv_episode_checks = {}
 
     def jellyfin(self, path, token, **options):
         if not self.jellyfin_url:
@@ -289,12 +295,7 @@ class Services:
                          "mediaType": "tv" if item.get("Type") == "Series" else "movie"}
                         for item in items if tmdb_id(item))]
 
-    def download_episodes(self, data: dict) -> dict:
-        tmdb, tvdb = data.get("tmdbId"), data.get("tvdbId")
-        wanted = {episode_numbers(ep) for ep in data.get("episodes") or []}
-        wanted.discard(None)
-        if not wanted:
-            raise APIError("No episodes specified", 400)
+    def _ensure_tv_series(self, data, tmdb, tvdb):
         rows = self.arr("tv", "series")
         series = next((item for item in rows if tvdb and str(item.get("tvdbId")) == str(tvdb)), None)
         if series is None:
@@ -322,17 +323,98 @@ class Services:
                        addOptions={"monitor": "none", "searchForMissingEpisodes": False,
                                    "searchForCutoffUnmetEpisodes": False})
             series = self.arr("tv", "series", method="POST", payload=add, timeout=15)
-        sid = int(series["id"])
+        return series
+
+    def _tv_episodes(self, sid):
         episodes = self.arr("tv", f"episode?seriesId={sid}")
         if not episodes:
             time.sleep(1.2)
             episodes = self.arr("tv", f"episode?seriesId={sid}")
-        ids = [ep["id"] for ep in episodes if episode_numbers(ep) in wanted]
-        if not ids:
-            raise APIError("Matching episodes not found in Sonarr", 404)
-        self.arr("tv", "episode/monitor", method="PUT", payload={"episodeIds": ids, "monitored": True})
-        self.arr("tv", "command", method="POST", payload={"name": "EpisodeSearch", "episodeIds": ids})
-        return {"ok": True, "seriesId": sid, "episodeCount": len(ids)}
+        return episodes
+
+    def download_episodes(self, store, data: dict, *, legacy=False) -> dict:
+        tmdb = positive_id(data.get("tmdbId"), "tmdbId", optional=legacy)
+        tvdb = positive_id(data.get("tvdbId"), "tvdbId", optional=True)
+        if any(data.get(field) is not None and not isinstance(data[field], str)
+               for field in ("title", "posterPath")):
+            raise APIError("Invalid title or posterPath", 400)
+        wanted, seasons = tv_selection(data, legacy)
+        with self.tv_queue_lock:
+            series = self._ensure_tv_series(data, tmdb, tvdb)
+            sid = int(series["id"])
+            episodes = self._tv_episodes(sid)
+            now = datetime.now(timezone.utc)
+            allow_unknown = not any(ep.get("airDateUtc") or ep.get("airDate") for ep in episodes)
+            matches = []
+            for episode in episodes:
+                numbers = episode_numbers(episode)
+                if numbers is None:
+                    continue
+                season, _ = numbers
+                if wanted:
+                    if numbers not in wanted:
+                        continue
+                else:
+                    selected = season in seasons if seasons else season > 0
+                    if not selected or not episode_aired(episode, now, allow_unknown):
+                        continue
+                matches.append(episode)
+            if wanted and not matches:
+                raise APIError("Matching episodes not found in Sonarr", 404)
+
+            existing = store.tv_queue_rows(series_id=sid)
+            queue_active = any(row["status"] in ("queued", "searching", "downloading") for row in existing)
+            # Keep direct manual searches compatible outside the sequential queue.
+            if legacy and len(wanted) == 1 and not queue_active:
+                self._monitor_tv_episodes([matches[0]["id"]], True)
+                self._search_tv_episode(matches[0]["id"])
+                return {"ok": True, "seriesId": sid, "episodeCount": 1}
+
+            tmdb = tmdb or int(series.get("tmdbId") or 0)
+            tmdb = tmdb or next((row["tmdb_id"] for row in existing if row["tmdb_id"]), 0)
+            title = data.get("title") or series.get("title") or (existing[0]["title"] if existing else str(sid))
+            poster = data.get("posterPath")
+            if poster is None and existing:
+                poster = next((row["poster_path"] for row in existing if row["poster_path"]), None)
+            missing = [ep for ep in matches if not ep.get("hasFile")]
+            requested = store.enqueue_tv_episodes(sid, tmdb, title, poster, missing)
+            started = None
+            if requested:
+                rows = store.tv_queue_rows(series_id=sid)
+                with playnow.state_lock:
+                    torrents = playnow.queue_torrents()
+                started = advance_tv_show(store, self, rows, torrents, episodes, allow_overlap=False)
+                updated = {row["sonarr_episode_id"]: row for row in store.tv_queue_rows(series_id=sid)}
+                requested = [updated[row["sonarr_episode_id"]] for row in requested]
+            result = {"ok": True, "seriesId": sid, "tmdbId": tmdb, "queuedCount": len(requested),
+                      "startedEpisode": started, "episodes": [tv_episode_status(row) for row in requested]}
+            if legacy:
+                result["episodeCount"] = len(matches)
+            return result
+
+    def _monitor_tv_episodes(self, ids, monitored, **options):
+        self.arr("tv", "episode/monitor", method="PUT",
+                 payload={"episodeIds": ids, "monitored": monitored}, **options)
+
+    def _search_tv_episode(self, episode_id, **options):
+        self.arr("tv", "command", method="POST",
+                 payload={"name": "EpisodeSearch", "episodeIds": [episode_id]}, **options)
+
+    def cancel_tv_queue(self, store, data):
+        tmdb = positive_id(data.get("tmdbId"), "tmdbId", optional=True)
+        sid = positive_id(data.get("seriesId"), "seriesId", optional=True)
+        if tmdb is None and sid is None:
+            raise APIError("A tmdbId or seriesId is required", 400)
+        with self.tv_queue_lock:
+            rows = store.tv_queue_rows(tmdb, series_id=sid)
+            ids = [row["sonarr_episode_id"] for row in rows if row["status"] in ("queued", "searching")]
+            if ids:
+                try:
+                    self._monitor_tv_episodes(ids, False, timeout=3)
+                except (APIError, OSError, ValueError):
+                    logging.warning("Could not unmonitor cancelled TV episodes")
+            store.clear_tv_queue(tmdb_id=tmdb, series_id=sid)
+        return {"ok": True}
 
     def smart_download(self, data: dict) -> dict:
         kind = data.get("mediaType", "movie")
@@ -415,16 +497,26 @@ class Services:
 
         endpoint = "series" if kind == "tv" else "movie"
         try:
-            rows = self.arr(kind, endpoint)
-            match = next((item for item in rows if media_id and str(item.get("tmdbId")) == media_id), None)
-            if not media_id and title and norm_title(title):
-                matches = [item for item in rows if norm_title(item.get("title")) == norm_title(title)]
-                match = matches[0] if len(matches) == 1 else None
-            if match:
-                movie_year = match.get("year") or movie_year
-                query = "deleteFiles=true" + ("&addImportExclusion=false" if kind == "movie" else "")
-                self.arr(kind, f"{endpoint}/{int(match['id'])}?{query}", method="DELETE", timeout=15)
-                deleted["arr"] = True
+            with self.tv_queue_lock if kind == "tv" else nullcontext():
+                queued = store.tv_queue_rows(int(media_id)) if kind == "tv" and watchlist_media_id(media_id) else []
+                if queued:
+                    store.clear_tv_queue(tmdb_id=int(media_id))
+                rows = self.arr(kind, endpoint)
+                match = next((item for item in rows if media_id and str(item.get("tmdbId")) == media_id), None)
+                if match is None and queued:
+                    series_ids = {row["series_id"] for row in queued}
+                    candidates = [item for item in rows if item.get("id") in series_ids]
+                    match = candidates[0] if len(candidates) == 1 else None
+                if not media_id and title and norm_title(title):
+                    matches = [item for item in rows if norm_title(item.get("title")) == norm_title(title)]
+                    match = matches[0] if len(matches) == 1 else None
+                if match:
+                    movie_year = match.get("year") or movie_year
+                    query = "deleteFiles=true" + ("&addImportExclusion=false" if kind == "movie" else "")
+                    self.arr(kind, f"{endpoint}/{int(match['id'])}?{query}", method="DELETE", timeout=15)
+                    if kind == "tv":
+                        store.clear_tv_queue(series_id=int(match["id"]))
+                    deleted["arr"] = True
         except APIError:
             pass
         except (OSError, ValueError):
@@ -466,3 +558,201 @@ class Services:
         with self.cache_lock:
             self.completed_cache = (float('-inf'), [], [])
         return {"ok": True, "deleted": deleted}
+
+
+def positive_id(value, field, *, optional=False):
+    if value is None and optional:
+        return None
+    if isinstance(value, bool) or not str(value).isascii() or not str(value).isdigit():
+        raise APIError(f"A valid {field} is required", 400)
+    number = int(value)
+    if not 0 < number < 2**63:
+        raise APIError(f"A valid {field} is required", 400)
+    return number
+
+
+def tv_selection(data, legacy):
+    episodes = data.get("episodes")
+    seasons = data.get("seasons")
+    mode = data.get("mode")
+    if episodes is not None:
+        if not isinstance(episodes, list) or seasons is not None or mode is not None:
+            raise APIError("Select episodes, seasons, or mode all", 400)
+        wanted = {episode_numbers(ep) for ep in episodes}
+        wanted.discard(None)
+        if wanted:
+            return wanted, set()
+    elif not legacy:
+        if isinstance(seasons, list) and seasons and mode is None:
+            selected = {0 if type(season) is int and season == 0 else positive_id(season, "season")
+                        for season in seasons}
+            return set(), selected
+        if mode == "all" and seasons is None:
+            return set(), set()
+    raise APIError("No episodes specified", 400)
+
+
+def episode_aired(episode, now, allow_unknown):
+    utc = episode.get("airDateUtc")
+    if utc:
+        try:
+            aired = datetime.fromisoformat(utc[:-1] + "+00:00" if utc.endswith("Z") else utc)
+            return aired.replace(tzinfo=aired.tzinfo or timezone.utc) <= now
+        except (TypeError, ValueError):
+            pass
+    date = episode.get("airDate")
+    return date <= now.date().isoformat() if date else allow_unknown
+
+
+def tv_episode_code(row):
+    return f"S{row['season_number']:02d}E{row['episode_number']:02d}"
+
+
+def matched_tv_torrents(title, active_torrents):
+    """Map episode numbers to the best available torrent or season pack file."""
+    title = norm_title(title)
+    if not title:
+        return {}
+    matched = {}
+    for torrent in active_torrents:
+        name = torrent.get("name") or torrent.get("displayTitle") or ""
+        # Sonarr releases can include a year even when its display title omits it.
+        release = norm_title(name)
+        year = re.match(re.escape(title) + r" ((?:19|20)\d{2})\b", release)
+        if not matches_torrent(name, title, "tv", year[1] if year else None):
+            continue
+        files = torrent.get("episodeFiles")
+        candidates = files if files else [{**torrent, "numbers": playnow.release_episode_numbers(name)}]
+        for file in candidates:
+            for numbers in file["numbers"]:
+                current = matched.get(numbers, {})
+                if not current or (bool(file.get("readyToStart")), file.get("progress", 0)) > (
+                        bool(current.get("readyToStart")), current.get("progress", 0)):
+                    matched[numbers] = file
+    return matched
+
+
+def tv_episode_status(row, torrent=None):
+    torrent = torrent or {}
+    status = "downloading" if torrent and row["status"] == "searching" else row["status"]
+    return {
+        "seasonNumber": row["season_number"],
+        "episodeNumber": row["episode_number"],
+        "code": tv_episode_code(row),
+        "title": row["episode_title"],
+        "status": status,
+        "progress": 1.0 if status == "completed" else torrent.get("progress", 0.0),
+        "dlspeed": torrent.get("dlspeed", 0) if status != "completed" else 0,
+        "eta": torrent.get("eta"),
+        "readyToStart": bool(torrent.get("readyToStart")),
+        "streamPath": torrent.get("streamPath"),
+        "hash": torrent.get("hash"),
+    }
+
+
+def grouped_tv_queues(store, active_torrents):
+    queues = []
+    for sid, group in groupby(store.tv_queue_rows(), key=lambda row: row["series_id"]):
+        rows = list(group)
+        show = rows[0]
+        matched = matched_tv_torrents(show["title"], active_torrents)
+        episodes = [tv_episode_status(row, matched.get((row["season_number"], row["episode_number"])))
+                    for row in rows]
+        active = [ep for ep in episodes if ep["status"] in ("searching", "downloading")]
+        current = active[0] if active else {}
+        queues.append({
+            "tmdbId": show["tmdb_id"],
+            "seriesId": sid,
+            "title": show["title"],
+            "posterPath": next((row["poster_path"] for row in rows if row["poster_path"]), None),
+            "totalEpisodes": len(episodes),
+            "completedEpisodes": sum(ep["status"] == "completed" for ep in episodes),
+            "downloadingEpisodes": len(active),
+            "queuedEpisodes": sum(ep["status"] == "queued" for ep in episodes),
+            "failedEpisodes": sum(ep["status"] == "failed" for ep in episodes),
+            "overallProgress": sum(ep["progress"] for ep in episodes) / len(episodes),
+            "currentEpisodeCode": current.get("code"),
+            "currentEpisodeTitle": current.get("title"),
+            "currentProgress": current.get("progress", 0.0),
+            "dlspeed": current.get("dlspeed", 0),
+            "eta": current.get("eta"),
+            "readyToStart": current.get("readyToStart", False),
+            "streamPath": current.get("streamPath"),
+            "playNowHash": current.get("hash"),
+            "episodes": episodes,
+        })
+    return queues
+
+
+def advance_tv_show(store, services, rows, active_torrents, episodes, *, allow_overlap=True):
+    now = time.time()
+    matched = matched_tv_torrents(rows[0]["title"], active_torrents or ())
+    by_id = {ep["id"]: ep for ep in episodes or ()}
+    pending, in_flight = [], []
+
+    def update(row, status, started_at=None):
+        store.update_tv_episode_status(row["series_id"], row["season_number"], row["episode_number"],
+                                       status, started_at)
+
+    for row in rows:
+        numbers = row["season_number"], row["episode_number"]
+        torrent = matched.get(numbers)
+        status = row["status"]
+        episode = by_id.get(row["sonarr_episode_id"], {})
+        if status == "completed":
+            continue
+        if episode.get("hasFile"):
+            update(row, "completed")
+        elif status == "queued":
+            pending.append((row, torrent))
+        elif status in ("searching", "downloading"):
+            if torrent:
+                update(row, "downloading")
+                in_flight.append(torrent)
+            else:
+                since = row["search_started_at"] or row["updated_at"]
+                if active_torrents is not None and episode and now - since > 90:
+                    update(row, "failed")
+                else:
+                    in_flight.append(None)
+
+    if not pending and not in_flight:
+        if all(row["status"] in ("completed", "failed") and now - row["updated_at"] >= 90 for row in rows):
+            store.clear_tv_queue(series_id=rows[0]["series_id"])
+        return None
+
+    window_open = not in_flight or (allow_overlap and len(in_flight) == 1
+                                   and (in_flight[0] or {}).get("progress", 0) >= 0.80)
+    if pending and window_open and episodes and active_torrents is not None:
+        row, torrent = pending[0]
+        if torrent:
+            update(row, "downloading")
+        else:
+            episode_id = row["sonarr_episode_id"]
+            services._monitor_tv_episodes([episode_id], True, timeout=3)
+            # A lost response can still mean Sonarr accepted the command.
+            update(row, "searching", now)
+            services._search_tv_episode(episode_id, timeout=3)
+        return tv_episode_code(row)
+    return None
+
+
+def advance_tv_queues(store, services, active_torrents):
+    series_ids = {row["series_id"] for row in store.tv_queue_rows()}
+    for sid in sorted(series_ids):
+        with services.tv_queue_lock:
+            rows = store.tv_queue_rows(series_id=sid)
+            if not rows:
+                continue
+            try:
+                now = time.monotonic()
+                checked, episodes = services.tv_episode_checks.get(sid, (float("-inf"), None))
+                if any(row["status"] not in ("completed", "failed") for row in rows) and now - checked >= 15:
+                    services.tv_episode_checks[sid] = (now, None)
+                    episodes = services.arr("tv", f"episode?seriesId={sid}", timeout=3)
+                    services.tv_episode_checks[sid] = (now, episodes)
+                advance_tv_show(store, services, rows, active_torrents, episodes)
+            except (APIError, KeyError, OSError, TypeError, ValueError) as exc:
+                logging.warning("TV queue update failed for series %s (%s)", sid, type(exc).__name__)
+    for sid in services.tv_episode_checks.keys() - series_ids:
+        del services.tv_episode_checks[sid]
