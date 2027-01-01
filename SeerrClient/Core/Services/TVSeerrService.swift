@@ -131,6 +131,8 @@ public final class TVSeerrService {
     @ObservationIgnored
     private let session: URLSession
     @ObservationIgnored
+    private var requestPollTask: Task<Void, Never>?
+    @ObservationIgnored
     private var sessionCookieHeader: String? {
         didSet { UserDefaults.standard.set(sessionCookieHeader, forKey: Keys.sessionCookie) }
     }
@@ -225,6 +227,8 @@ public final class TVSeerrService {
     }
 
     public func signOut() {
+        requestPollTask?.cancel()
+        requestPollTask = nil
         isConnected = false
         sessionCookieHeader = nil
         trending = []
@@ -308,11 +312,24 @@ public final class TVSeerrService {
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.cannotLoadFromNetwork)
         }
-        await refreshDownloadsOnly()
+        let clock = ContinuousClock()
+        let start = clock.now
+        requestPollTask?.cancel()
+        requestPollTask = Task { @MainActor [weak self] in
+            for offset in [0] + PlayNowService.requestPollOffsets {
+                try? await clock.sleep(until: start + .seconds(offset))
+                guard let self, !Task.isCancelled, self.isConnected else { return }
+                async let playNowRefresh: Void = PlayNowService.shared.refresh()
+                await self.refreshDownloadsOnly()
+                await playNowRefresh
+            }
+        }
     }
 
     public func refreshDownloadsOnly() async {
-        activeDownloads = await fetchActiveDownloads()
+        let downloads = await fetchActiveDownloads()
+        guard !Task.isCancelled, isConnected else { return }
+        activeDownloads = downloads
     }
 
     public func isInWatchlist(_ item: TVMediaItem) -> Bool {

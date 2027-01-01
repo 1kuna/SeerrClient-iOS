@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  cleanDownloadTitle, filterQueuedRequests, formatPlayNowBuffer, hasDownloadHistory,
+  cleanDownloadTitle, filterPendingDownloads, filterQueuedRequests, formatPlayNowBuffer, hasDownloadHistory,
 } from '../src/downloadHelpers.mjs';
 
 test('cleans release titles and preserves the existing fallbacks', () => {
@@ -10,6 +10,13 @@ test('cleans release titles and preserves the existing fallbacks', () => {
     'The Iron Giant',
   );
   assert.equal(cleanDownloadTitle('[Group] The_Iron_Giant.Directors.Cut.1080p'), 'The Iron Giant');
+  assert.equal(cleanDownloadTitle('The Odyssey (2026) (2160p UHD BluRay REMUX)'), 'The Odyssey (2026)');
+  assert.equal(cleanDownloadTitle('The Odyssey (2026) [ -: .1080p WEB-DL'), 'The Odyssey (2026)');
+  assert.equal(
+    cleanDownloadTitle('Snowfall S01E01 Pilot 1080p DSNP WEB-DL DDP5 1 H 264-Kitsune'),
+    'Snowfall S01E01 Pilot',
+  );
+  assert.equal(cleanDownloadTitle('Ant-Man'), 'Ant-Man');
   assert.equal(cleanDownloadTitle('1080p'), '1080p');
   assert.equal(cleanDownloadTitle(), 'Downloading…');
 });
@@ -38,6 +45,26 @@ test('suppresses queued requests matching torrent or completed names during impo
   ];
   const downloadTitles = ['The.Iron.Giant.1999.1080p.BluRay', 'Prejudice.Pride.2005.1080p'];
   assert.deepEqual(filterQueuedRequests(queued, downloadTitles), [stillQueued, untitled]);
+});
+
+test('keeps a pending episode until its torrent appears or its search expires', () => {
+  const pending = {
+    seriesTitle: 'Snowfall', tmdbId: 71694, mediaType: 'tv',
+    episode: { seasonNumber: 1, episodeNumber: 1 }, expiresAt: 45000,
+  };
+  const downloads = [
+    { mediaType: 'tv', tmdbId: 71694, releaseTitle: 'Snowfall.S01E02.1080p' },
+    { mediaType: 'tv', releaseTitle: 'Snowfall Chronicles S01E01 1080p' },
+    { mediaType: 'tv', releaseTitle: 'Snowfall.S01E11.1080p' },
+  ];
+  assert.deepEqual(filterPendingDownloads([pending], downloads, 44999), [pending]);
+  assert.deepEqual(filterPendingDownloads([pending], downloads, 45000), []);
+  assert.deepEqual(filterPendingDownloads([pending], [
+    ...downloads, { mediaType: 'tv', releaseTitle: 'Snowfall_(2017)_S1E1_Pilot_1080p' },
+  ], 10000), []);
+  assert.deepEqual(filterPendingDownloads([pending], [
+    { mediaType: 'tv', tmdbId: 71694, episode: { seasonNumber: 1, episodeNumber: 1 } },
+  ], 10000), []);
 });
 
 test('formats contiguous start buffer progress and the estimate', () => {

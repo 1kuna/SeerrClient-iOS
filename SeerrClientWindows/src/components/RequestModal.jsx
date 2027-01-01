@@ -90,6 +90,12 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
     setError('');
     try {
       const pid = resolveProfileId();
+      const requested = {
+        tmdbId: item.id,
+        mediaType: isTV ? 'tv' : 'movie',
+        title: item.title || item.name || '',
+        posterPath: item.posterPath,
+      };
       if (isTV && tvMode === 'episodes') {
         const episodes = Array.from(selectedEpisodes).map((k) => {
           const [s, e] = k.split(':').map(Number);
@@ -103,7 +109,7 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
           episodes,
         });
         setSuccess(true);
-        onRequested?.();
+        onRequested?.({ ...requested, episodes });
         return;
       }
       const body = {
@@ -118,7 +124,7 @@ export default function RequestModal({ item, jellyfinMatch, profiles, inWatchlis
       }
       await window.kunaAPI.seerr({ method: 'POST', path: '/api/v1/request', body });
       setSuccess(true);
-      onRequested?.();
+      onRequested?.(requested);
     } catch (err) {
       setError(err.message || 'Download request failed');
     } finally {

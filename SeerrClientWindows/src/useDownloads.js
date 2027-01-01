@@ -1,10 +1,16 @@
-import { useCallback, useRef, useState } from 'react';
-import { cleanDownloadTitle, filterQueuedRequests, hasDownloadHistory } from './downloadHelpers.mjs';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  cleanDownloadTitle, filterPendingDownloads, filterQueuedRequests, hasDownloadHistory, matchesRequestedDownload,
+} from './downloadHelpers.mjs';
 import { seerrHttpStatus } from './seerrHttpStatus.js';
 
 export default function useDownloads({ libraryRef, libraryLoadedRef, tmdbCacheRef, refreshWatchlist }) {
   const [activeDownloads, setActiveDownloads] = useState([]);
   const [queuedRequests, setQueuedRequests] = useState([]);
+  const [pendingDownloads, setPendingDownloads] = useState([]);
+  const activeRef = useRef([]);
+  const burstsRef = useRef(new Map());
+  const refreshingRef = useRef(false);
   const [movingRequestIds, setMovingRequestIds] = useState(() => new Set());
   const [toast, setToast] = useState(null);
   const notifiedStuckRef = useRef(new Set());
@@ -14,6 +20,8 @@ export default function useDownloads({ libraryRef, libraryLoadedRef, tmdbCacheRe
   const playNowProgressRef = useRef({});
 
   const refreshDownloads = useCallback(async () => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
     try {
       const [reqs, torrents, pnRes] = await Promise.all([
         window.kunaAPI.seerr({ path: '/api/v1/request?take=200&skip=0&filter=all' }).catch(() => ({ results: [] })),
@@ -68,7 +76,9 @@ export default function useDownloads({ libraryRef, libraryLoadedRef, tmdbCacheRe
             id: key,
             tmdbId,
             mediaType: kind,
-            title: det?.title || det?.name || pnMatch?.displayTitle || cleanDownloadTitle(d.title),
+            title: det?.title || det?.name || cleanDownloadTitle(pnMatch?.displayTitle || d.title),
+            releaseTitle: d.title || pnMatch?.name,
+            episode: d.episode,
             posterPath: det?.posterPath || null,
             backdropPath: det?.backdropPath || null,
             year: (det?.releaseDate || det?.firstAirDate || '').slice(0, 4),
@@ -86,14 +96,16 @@ export default function useDownloads({ libraryRef, libraryLoadedRef, tmdbCacheRe
       const matchedHashes = new Set(items.map((it) => it.playNow?.hash).filter(Boolean));
       for (const pn of pnItems) {
         if (!pn.hash || matchedHashes.has(pn.hash)) continue;
+        matchedHashes.add(pn.hash);
         const size = pn.size || 0;
         const progress = pn.progress || 0;
         const isDone = progress >= 0.999 || /UP$/i.test(pn.state || '');
         items.push({
           id: `pn-${pn.hash}`,
           tmdbId: null,
-          mediaType: 'movie',
-          title: pn.displayTitle || cleanDownloadTitle(pn.name),
+          mediaType: /s\d{1,2}e\d{1,2}/i.test(pn.name || '') ? 'tv' : 'movie',
+          title: cleanDownloadTitle(pn.displayTitle || pn.name),
+          releaseTitle: pn.name,
           posterPath: null,
           backdropPath: null,
           year: '',
@@ -106,7 +118,15 @@ export default function useDownloads({ libraryRef, libraryLoadedRef, tmdbCacheRe
           playNow: pn,
         });
       }
+      activeRef.current = items;
       setActiveDownloads(items);
+      setPendingDownloads((pending) => filterPendingDownloads(pending, items));
+      for (const [key, { expected, timers }] of burstsRef.current) {
+        if (expected.every((request) => items.some((item) => matchesRequestedDownload(request, item)))) {
+          timers.forEach(clearTimeout);
+          burstsRef.current.delete(key);
+        }
+      }
       const hydratedQueued = await Promise.all(
         queued.map(async (r) => {
           const kind = r.type === 'tv' ? 'tv' : 'movie';
@@ -184,8 +204,55 @@ export default function useDownloads({ libraryRef, libraryLoadedRef, tmdbCacheRe
           }
         }
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      refreshingRef.current = false;
+    }
   }, [libraryRef, libraryLoadedRef, tmdbCacheRef]);
+
+  const onRequested = useCallback(({ title, mediaType, tmdbId, episodes, posterPath }) => {
+    const now = Date.now();
+    const key = `${mediaType}-${tmdbId}`;
+    const pending = (episodes || []).map((episode) => {
+      const code = `S${String(episode.seasonNumber).padStart(2, '0')}E${String(episode.episodeNumber).padStart(2, '0')}`;
+      return {
+        id: `pending-${key}-${code}`, title: `${title} ${code}`, seriesTitle: title,
+        episode, mediaType, tmdbId, posterPath, expiresAt: now + 45000, isPending: true,
+      };
+    });
+    if (pending.length) {
+      const ids = new Set(pending.map((entry) => entry.id));
+      setPendingDownloads((previous) => filterPendingDownloads(
+        [...previous.filter((entry) => !ids.has(entry.id)), ...pending], activeRef.current, now,
+      ));
+    }
+
+    const expected = pending.length ? pending : [{ title, mediaType, tmdbId }];
+    const burstKey = pending.length ? pending.map((entry) => entry.id).sort().join(',') : key;
+    burstsRef.current.get(burstKey)?.timers.forEach(clearTimeout);
+    const timers = [1500, 4000, 7000, 11000, 16000].map((delay, index, offsets) => setTimeout(() => {
+      if (index === offsets.length - 1) burstsRef.current.delete(burstKey);
+      refreshDownloads();
+    }, delay));
+    burstsRef.current.set(burstKey, { expected, timers });
+  }, [refreshDownloads]);
+
+  useEffect(() => {
+    const bursts = burstsRef.current;
+    return () => {
+      for (const { timers } of bursts.values()) timers.forEach(clearTimeout);
+      bursts.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pendingDownloads.length) return;
+    const deadline = Math.min(...pendingDownloads.map((entry) => entry.expiresAt));
+    const timer = setTimeout(() => {
+      setPendingDownloads((pending) => filterPendingDownloads(pending, activeRef.current));
+    }, Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [pendingDownloads]);
 
   const moveQueuedToWatchlist = useCallback(async (q) => {
     if (!q?.tmdbId || movingRequestIds.has(q.id)) return false;
@@ -232,7 +299,7 @@ export default function useDownloads({ libraryRef, libraryLoadedRef, tmdbCacheRe
   }
 
   return {
-    activeDownloads, queuedRequests, movingRequestIds, toast, setToast,
-    refreshDownloads, moveQueuedToWatchlist, findSavedPlayNowProgress,
+    activeDownloads, queuedRequests: [...pendingDownloads, ...queuedRequests], movingRequestIds, toast, setToast,
+    refreshDownloads, onRequested, moveQueuedToWatchlist, findSavedPlayNowProgress,
   };
 }

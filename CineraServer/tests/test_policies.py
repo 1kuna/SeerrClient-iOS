@@ -14,6 +14,17 @@ from cinera_server.recommendations import recommend
 from cinera_server.release_scorer import score_release
 
 
+class PlayNowTitleTests(unittest.TestCase):
+    def test_release_display_titles(self):
+        for release, title in [
+            ("The Odyssey (2026) (2160p UHD BluRay REMUX)", "The Odyssey (2026)"),
+            ("The Odyssey (2026) [ -: .1080p WEB-DL", "The Odyssey (2026)"),
+            ("Snowfall S01E01 Pilot 1080p DSNP WEB-DL DDP5 1 H 264-Kitsune", "Snowfall S01E01 Pilot"),
+        ]:
+            with self.subTest(release=release):
+                self.assertEqual(playnow.clean_release_title(release), title)
+
+
 class ReleaseScorerTests(unittest.TestCase):
     def test_capture_and_junk_tags(self):
         titles = [

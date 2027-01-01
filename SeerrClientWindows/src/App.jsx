@@ -233,7 +233,7 @@ export default function App() {
 
   const {
     activeDownloads, queuedRequests, movingRequestIds, toast, setToast,
-    refreshDownloads, moveQueuedToWatchlist, findSavedPlayNowProgress,
+    refreshDownloads, onRequested, moveQueuedToWatchlist, findSavedPlayNowProgress,
   } = useDownloads({ libraryRef, libraryLoadedRef, tmdbCacheRef, refreshWatchlist });
 
   const refreshWatched = useCallback(async () => {
@@ -795,7 +795,7 @@ export default function App() {
           rating={ratingsByKey[ratingKey(selectedSeerrItem)] || null}
           onRate={setRating}
           onPlay={(jfItem) => { setSelectedSeerrItem(null); startPlayback(jfItem); }}
-          onRequested={() => setTimeout(refreshDownloads, 1500)}
+          onRequested={onRequested}
           onClose={() => setSelectedSeerrItem(null)}
         />
       )}

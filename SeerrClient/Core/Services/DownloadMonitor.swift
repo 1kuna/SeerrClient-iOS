@@ -134,6 +134,53 @@ public struct RecentCompletedEntry: Identifiable, Hashable, Sendable {
     }
 }
 
+struct PendingDownload: Identifiable {
+    let id = UUID()
+    let title: String
+    let mediaType: MediaRequestMediaType
+    let tmdbID: Int
+    let episode: DownloadingEpisode?
+    let expiresAt: Date
+
+    var displayTitle: String {
+        episode?.shortCode.map { "\(title) \($0)" } ?? title
+    }
+
+    func isWaiting(for activeDownloads: [ActiveDownloadEntry], now: Date) -> Bool {
+        expiresAt > now && !activeDownloads.contains { download in
+            guard download.mediaType == mediaType else { return false }
+            if let activeID = download.tmdbID, activeID != tmdbID { return false }
+            guard let episode else {
+                return download.tmdbID == tmdbID || Self.normalize(download.title) == Self.normalize(title)
+            }
+            let release = Self.episodeRelease(download.item.title ?? "")
+            let activeEpisode = download.item.episode ?? release?.episode
+            guard activeEpisode?.shortCode == episode.shortCode else { return false }
+            return download.tmdbID == tmdbID || release?.series == Self.normalize(title)
+        }
+    }
+
+    static func episodeRelease(_ name: String) -> (series: String, episode: DownloadingEpisode)? {
+        let name = name.replacingOccurrences(of: "_", with: " ")
+        let pattern = #/(?i)\bS([0-9]{1,2})E([0-9]{1,2})(?![0-9])/#
+        guard let match = name.firstMatch(of: pattern) else { return nil }
+        let series = name[..<match.range.lowerBound].replacingOccurrences(
+            of: #"\s*\((?:19|20)\d{2}\)\W*$"#,
+            with: "",
+            options: .regularExpression
+        )
+        return (normalize(series), DownloadingEpisode(
+            seasonNumber: Int(match.output.1),
+            episodeNumber: Int(match.output.2)
+        ))
+    }
+
+    private static func normalize(_ title: String) -> String {
+        title.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
 // MARK: - DownloadMonitor
 
 @Observable
@@ -144,6 +191,7 @@ public final class DownloadMonitor {
 
     public private(set) var activeDownloads: [ActiveDownloadEntry] = []
     public private(set) var queuedRequests: [MediaRequest] = []
+    private(set) var pendingDownloads: [PendingDownload] = []
     public private(set) var recentCompleted: [RecentCompletedEntry] = []
     public private(set) var metadataByTmdbKey: [String: RequestMediaMetadata] = [:]
     public private(set) var isRefreshing: Bool = false
@@ -197,16 +245,46 @@ public final class DownloadMonitor {
         pollTask = nil
     }
 
-    /// Triggers rapid stepped polls right after a user submits a request so
-    /// download progress appears live as soon as Radarr/Sonarr grabs a release.
-    public func burstPollAfterRequest() {
+    @discardableResult
+    func registerPendingDownload(
+        title: String,
+        mediaType: MediaRequestMediaType,
+        tmdbID: Int,
+        episode: DownloadingEpisode? = nil
+    ) -> UUID {
+        let now = Date()
+        let pending = PendingDownload(
+            title: title, mediaType: mediaType, tmdbID: tmdbID,
+            episode: episode, expiresAt: now.addingTimeInterval(45)
+        )
+        if pending.isWaiting(for: activeDownloads, now: now) {
+            pendingDownloads.removeAll {
+                $0.tmdbID == tmdbID && $0.mediaType == mediaType && $0.episode?.shortCode == episode?.shortCode
+            }
+            pendingDownloads.append(pending)
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(45))
+                self?.pendingDownloads.removeAll { $0.id == pending.id }
+            }
+        }
+        return pending.id
+    }
+
+    /// Poll shortly after submission while Radarr or Sonarr searches for a release.
+    public func burstPollAfterRequest(pendingIDs: Set<UUID>? = nil) {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let previousIDs = Set(activeDownloads.map(\.id))
         Task { @MainActor [weak self] in
-            for delay in [1.5, 3.0, 4.0, 5.0, 6.0] {
-                guard let self else { break }
-                try? await Task.sleep(for: .seconds(delay))
-                await self.refreshNow()
-                if !self.activeDownloads.isEmpty {
-                    break
+            for offset in PlayNowService.requestPollOffsets {
+                try? await clock.sleep(until: start + .seconds(offset))
+                guard let self, !Task.isCancelled, self.appState?.showMainInterface == true else { return }
+                if let pendingIDs, !self.pendingDownloads.contains(where: { pendingIDs.contains($0.id) }) {
+                    return
+                }
+                if await self.refreshNow(), pendingIDs == nil,
+                   self.activeDownloads.contains(where: { !previousIDs.contains($0.id) }) {
+                    return
                 }
             }
         }
@@ -215,6 +293,7 @@ public final class DownloadMonitor {
     public func reset() {
         activeDownloads = []
         queuedRequests = []
+        pendingDownloads = []
         recentCompleted = []
         lastUpdated = nil
         lastError = nil
@@ -224,7 +303,7 @@ public final class DownloadMonitor {
 
     @discardableResult
     public func refreshNow() async -> Bool {
-        guard let client = appState?.apiClient,
+        guard !isRefreshing, let client = appState?.apiClient,
               appState?.showMainInterface == true else {
             return false
         }
@@ -390,7 +469,11 @@ public final class DownloadMonitor {
                 }
             }
 
+            newActive = Self.mergePlayNowDownloads(
+                newActive, playNowItems: PlayNowService.shared.items, matchedTorrentHashes: matchedTorrentHashes
+            )
             activeDownloads = newActive
+            pendingDownloads.removeAll { !$0.isWaiting(for: newActive, now: now) }
             queuedRequests = newQueued
             recentCompleted = Array(newCompleted.prefix(12))
             lastUpdated = Date()
@@ -402,6 +485,49 @@ public final class DownloadMonitor {
             lastError = error.localizedDescription
             AppLogger.debug("DownloadMonitor: refresh failed — \(error)")
             return false
+        }
+    }
+
+    static func mergePlayNowDownloads(
+        _ activeDownloads: [ActiveDownloadEntry],
+        playNowItems: [PlayNowItem],
+        matchedTorrentHashes: Set<String>
+    ) -> [ActiveDownloadEntry] {
+        var seenHashes = matchedTorrentHashes
+        for entry in activeDownloads {
+            if let match = PlayNowService.match(
+                in: playNowItems, releaseTitle: entry.item.title, mediaTitle: entry.title, size: entry.item.size
+            ) {
+                seenHashes.insert(match.hash)
+            }
+        }
+        return activeDownloads + playNowItems.compactMap { pn in
+            guard seenHashes.insert(pn.hash).inserted else { return nil }
+            let episode = PendingDownload.episodeRelease(pn.name)?.episode
+            let mediaType: MediaRequestMediaType = episode == nil ? .movie : .tv
+            let isFinishing = pn.progress >= 0.999 || pn.state?.lowercased().hasSuffix("up") == true
+            return ActiveDownloadEntry(
+                id: "pn-\(pn.hash)",
+                requestID: 0,
+                tmdbID: nil,
+                mediaType: mediaType,
+                title: PlayNowService.cleanDisplayTitle(pn.displayTitle ?? pn.name),
+                posterPath: nil,
+                is4K: pn.name.range(of: #"(?i)\b(?:2160p|4k)\b"#, options: .regularExpression) != nil,
+                item: DownloadingItem(
+                    mediaType: mediaType.rawValue,
+                    size: pn.size,
+                    sizeLeft: pn.size.map { max($0 * (1 - pn.progress), 0) },
+                    status: isFinishing ? "completed" : "downloading",
+                    title: pn.name,
+                    episode: episode
+                ),
+                liveProgress: pn.progress,
+                downloadSpeedBytesPerSec: isFinishing ? nil : pn.dlspeed,
+                accurateETASeconds: isFinishing ? nil : pn.eta.map(Double.init),
+                seeders: pn.seeders,
+                isStalled: pn.state == "stalledDL"
+            )
         }
     }
 

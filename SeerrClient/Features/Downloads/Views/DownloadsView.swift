@@ -33,10 +33,10 @@ struct DownloadsView: View {
                 if !monitor.activeDownloads.isEmpty {
                     activeSection
                 }
-                if !monitor.queuedRequests.isEmpty {
+                if !monitor.queuedRequests.isEmpty || !monitor.pendingDownloads.isEmpty {
                     queuedSection
                 }
-                if monitor.activeDownloads.isEmpty && monitor.queuedRequests.isEmpty {
+                if monitor.activeDownloads.isEmpty && monitor.queuedRequests.isEmpty && monitor.pendingDownloads.isEmpty {
                     Text("No active downloads")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -142,6 +142,21 @@ struct DownloadsView: View {
 
             AdaptiveGlassGroup(spacing: 12) {
                 LazyVGrid(columns: gridColumns, spacing: 12) {
+                    ForEach(monitor.pendingDownloads) { pending in
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(pending.displayTitle)
+                                    .font(.subheadline.weight(.semibold))
+                                Text("Finding best quality…")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(12)
+                        .liquidGlassCard(cornerRadius: 16, interactive: false)
+                    }
                     ForEach(monitor.queuedRequests, id: \.id) { req in
                         let mediaType = req.inferredMediaType ?? .movie
                         let meta = monitor.metadata(for: req.media?.tmdbId, mediaType: mediaType)

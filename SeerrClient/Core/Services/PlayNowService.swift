@@ -13,6 +13,7 @@ import Observation
 public struct PlayNowItem: Codable, Sendable, Identifiable, Hashable {
     public let hash: String
     public let name: String
+    public let displayTitle: String?
     public let size: Double?
     public let progress: Double
     public let contiguousProgress: Double
@@ -81,6 +82,7 @@ private struct PlayNowStatusResponse: Codable, Sendable {
 public final class PlayNowService {
 
     public static let shared = PlayNowService()
+    static let requestPollOffsets: [Double] = [1.5, 4, 7, 11, 16]
 
     public private(set) var items: [PlayNowItem] = []
     public private(set) var completedNames: [String] = []
@@ -208,7 +210,10 @@ public final class PlayNowService {
 
     /// Finds the matching PlayNow telemetry for an active download by release title or size.
     public func match(releaseTitle: String?, mediaTitle: String, size: Double?) -> PlayNowItem? {
-        guard !items.isEmpty else { return nil }
+        Self.match(in: items, releaseTitle: releaseTitle, mediaTitle: mediaTitle, size: size)
+    }
+
+    static func match(in items: [PlayNowItem], releaseTitle: String?, mediaTitle: String, size: Double?) -> PlayNowItem? {
         let normRel = normalize(releaseTitle ?? "")
         let normMed = normalize(mediaTitle)
         if !normRel.isEmpty, let exact = items.first(where: { normalize($0.name) == normRel }) {
@@ -269,7 +274,7 @@ public final class PlayNowService {
         }
     }
 
-    private func normalize(_ raw: String) -> String {
+    private static func normalize(_ raw: String) -> String {
         raw.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
@@ -284,12 +289,13 @@ public final class PlayNowService {
         var s = raw
         s = s.replacingOccurrences(of: "\\[[^\\]]*\\]", with: " ", options: .regularExpression)
         s = s.replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression)
-        let cutPattern = #"(?i)\b((19|20)\d{2}\b.*|director'?s?\s*cut\b.*|extended(\s+edition|\s+cut)?\b.*|unrated\b.*|theatrical\b.*|special\s+edition\b.*|remastered\b.*|repack\b.*|proper\b.*|2160p\b.*|1080p\b.*|720p\b.*|480p\b.*|4k\b.*|uhd\b.*|web[- ]?dl\b.*|webrip\b.*|bluray\b.*|blu[- ]?ray\b.*|bdrip\b.*|remux\b.*|hdr10?\+?\b.*|dovi\b.*|hevc\b.*|x265\b.*|x264\b.*|h\s?265\b.*|h\s?264\b.*|10bit\b.*|aac\b.*|ddp?\s?5\s?1\b.*|5\s+1\b.*|atmos\b.*|truehd\b.*|yts\b.*|yify\b.*|rarbg\b.*)"#
+        let cutPattern = #"(?i)\b((19|20)\d{2}\b(?!\s*\)).*|director'?s?\s*cut\b.*|extended(\s+edition|\s+cut)?\b.*|unrated\b.*|theatrical\b.*|special\s+edition\b.*|remastered\b.*|repack\b.*|proper\b.*|2160p\b.*|1080p\b.*|720p\b.*|480p\b.*|4k\b.*|uhd\b.*|web[- ]?dl\b.*|webrip\b.*|bluray\b.*|blu[- ]?ray\b.*|bdrip\b.*|remux\b.*|hdr10?\+?\b.*|dovi\b.*|hevc\b.*|x265\b.*|x264\b.*|h\s?265\b.*|h\s?264\b.*|10bit\b.*|aac\b.*|ddp?\s?5\s?1\b.*|5\s+1\b.*|atmos\b.*|truehd\b.*|yts\b.*|yify\b.*|rarbg\b.*)"#
         s = s.replacingOccurrences(of: cutPattern, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: #"\(\s*\)"#, with: "", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"-\s*[A-Za-z0-9]+$"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\s+-\s*[A-Za-z0-9]+$"#, with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—:(")))
+            .replacingOccurrences(of: #"[\s(\[–—:.\-]+$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         return s.isEmpty ? raw : s
     }
 }

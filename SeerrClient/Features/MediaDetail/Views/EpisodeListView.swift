@@ -19,6 +19,7 @@ struct EpisodeListView: View {
     var tvdbId: Int? = nil
     var showTitle: String = ""
 
+    @Environment(DownloadMonitor.self) private var monitor
     @State private var selectedEpisodeNumbers: Set<Int> = []
     @State private var isDownloading = false
     @State private var downloadMessage: String?
@@ -45,7 +46,18 @@ struct EpisodeListView: View {
                                     title: showTitle,
                                     episodes: eps
                                 )
-                                downloadMessage = "Downloading \(eps.count) episode\(eps.count == 1 ? "" : "s")…"
+                                let pendingIDs = Set(eps.map { episode in
+                                    monitor.registerPendingDownload(
+                                        title: showTitle,
+                                        mediaType: .tv,
+                                        tmdbID: tmdbId,
+                                        episode: DownloadingEpisode(
+                                            seasonNumber: episode.seasonNumber, episodeNumber: episode.episodeNumber
+                                        )
+                                    )
+                                })
+                                monitor.burstPollAfterRequest(pendingIDs: pendingIDs)
+                                downloadMessage = "Requested \(eps.count) episode\(eps.count == 1 ? "" : "s")."
                                 selectedEpisodeNumbers.removeAll()
                             } catch {
                                 downloadMessage = error.localizedDescription

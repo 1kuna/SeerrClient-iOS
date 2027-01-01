@@ -107,10 +107,10 @@ struct UnifiedDownload: Identifiable {
         }
 
         // Show new Play Now downloads before Seerr’s next poll.
-        for pn in PlayNowService.shared.items where !matchedHashes.contains(pn.hash) {
+        for pn in PlayNowService.shared.items where matchedHashes.insert(pn.hash).inserted {
             result.append(UnifiedDownload(
                 id: "pn-\(pn.hash)",
-                title: PlayNowService.cleanDisplayTitle(pn.name),
+                title: PlayNowService.cleanDisplayTitle(pn.displayTitle ?? pn.name),
                 progress: pn.progress,
                 speedBytesPerSec: pn.dlspeed,
                 etaSeconds: pn.eta,

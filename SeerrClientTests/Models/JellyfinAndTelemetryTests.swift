@@ -65,8 +65,64 @@ final class JellyfinAndTelemetryTests: XCTestCase {
         )
         XCTAssertEqual(PlayNowService.cleanDisplayTitle("[Group] The_Iron_Giant.REPACK.1080p"), "The Iron Giant")
         XCTAssertEqual(PlayNowService.cleanDisplayTitle("The Iron Giant"), "The Iron Giant")
+        XCTAssertEqual(
+            PlayNowService.cleanDisplayTitle("The Odyssey (2026) (2160p UHD BluRay REMUX)"),
+            "The Odyssey (2026)"
+        )
+        XCTAssertEqual(
+            PlayNowService.cleanDisplayTitle("The Odyssey (2026) [ -: .1080p WEB-DL"),
+            "The Odyssey (2026)"
+        )
+        XCTAssertEqual(
+            PlayNowService.cleanDisplayTitle("Snowfall S01E01 Pilot 1080p DSNP WEB-DL DDP5 1 H 264-Kitsune"),
+            "Snowfall S01E01 Pilot"
+        )
+        XCTAssertEqual(PlayNowService.cleanDisplayTitle("Ant-Man"), "Ant-Man")
         XCTAssertEqual(PlayNowService.cleanDisplayTitle(nil), "Downloading…")
         XCTAssertEqual(PlayNowService.cleanDisplayTitle("  "), "Downloading…")
+    }
+
+    @MainActor
+    func testPlayNowMergeShowsDirectEpisodesAndDeduplicatesSeerrDownloads() throws {
+        let torrents = try JSONDecoder().decode([PlayNowItem].self, from: Data("""
+        [
+          {"hash":"episode","name":"Snowfall_S01E01_Pilot_1080p","displayTitle":"Snowfall S01E01 Pilot",
+           "progress":0.25,"contiguousProgress":0.1,"firstLastReady":false,"readyThreshold":0.2,"readyToStart":false},
+          {"hash":"movie","name":"The Odyssey (2026) (2160p UHD BluRay REMUX)","size":200,
+           "progress":0.5,"contiguousProgress":0.2,"firstLastReady":false,"readyThreshold":0.2,"readyToStart":false},
+          {"hash":"matched-qbit","name":"Other Movie 1080p",
+           "progress":0.5,"contiguousProgress":0.2,"firstLastReady":false,"readyThreshold":0.2,"readyToStart":false}
+        ]
+        """.utf8))
+        let seerrMovie = ActiveDownloadEntry(
+            id: "seerr-movie", requestID: 1, tmdbID: 2, mediaType: .movie,
+            title: "The Odyssey", posterPath: nil, is4K: true,
+            item: DownloadingItem(size: 200, title: "Odyssey release")
+        )
+        let merged = DownloadMonitor.mergePlayNowDownloads(
+            [seerrMovie], playNowItems: torrents + [torrents[0]], matchedTorrentHashes: ["matched-qbit"]
+        )
+        XCTAssertEqual(merged.map(\.id), ["seerr-movie", "pn-episode"])
+        let episode = try XCTUnwrap(merged.last)
+        XCTAssertEqual(episode.mediaType, .tv)
+        XCTAssertEqual(episode.title, "Snowfall S01E01 Pilot")
+        XCTAssertEqual(episode.effectiveProgress, 0.25)
+        XCTAssertEqual(episode.item.episode?.shortCode, "S01E01")
+
+        let now = Date()
+        let pending = PendingDownload(
+            title: "Snowfall", mediaType: .tv, tmdbID: 71694,
+            episode: DownloadingEpisode(seasonNumber: 1, episodeNumber: 1),
+            expiresAt: now.addingTimeInterval(45)
+        )
+        let otherEpisode = ActiveDownloadEntry(
+            id: "other-episode", requestID: 2, tmdbID: 71694, mediaType: .tv,
+            title: "Snowfall", posterPath: nil, is4K: false,
+            item: DownloadingItem(title: "Snowfall S01E02 1080p")
+        )
+        XCTAssertTrue(pending.isWaiting(for: [seerrMovie, otherEpisode], now: now))
+        XCTAssertFalse(pending.isWaiting(for: merged, now: now))
+        XCTAssertFalse(pending.isWaiting(for: [], now: pending.expiresAt))
     }
 
     func testJellyfinCleanDisplayNameStripsOnlyAMatchingTrailingYear() {

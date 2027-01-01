@@ -31,7 +31,7 @@ def clean_release_title(raw: str) -> str:
     s = re.sub(r"\[[^\]]*\]", " ", raw)
     s = re.sub(r"\b(2160p|1080p|720p|4K|UHD|WEB[-.]?DL|WEBRip|BluRay|BDRip|HDR10?\+?|DV|DoVi|HEVC|x265|x264|H\.?265|H\.?264|10bit|AAC|DDP5\.?1|DD5\.?1|Atmos|TrueHD|YTS(\.MX|\.GG|\.BZ)?|YIFY|RARBG|EXTENDED|REMASTERED|PROPER|REPACK)\b.*", "", s, flags=re.I)
     s = s.replace(".", " ")
-    s = re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"\s+", " ", s).strip().rstrip(" ([–—-:.")
     return s or raw
 
 

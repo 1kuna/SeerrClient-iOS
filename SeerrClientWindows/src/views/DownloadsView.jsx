@@ -143,20 +143,22 @@ export default function DownloadsView({
                           <Bookmark size={13} /> {movingRequestIds.has(q.id) ? 'Moving…' : 'Move to Watchlist'}
                         </button>
                       )}
-                      <button
-                        className="btn-secondary"
-                        style={{ padding: '6px 12px', fontSize: 12, color: '#f87171', borderColor: 'rgba(248,113,113,0.35)' }}
-                        disabled={movingRequestIds.has(q.id)}
-                        onClick={async () => {
-                          await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
-                          if (q.mediaId) {
-                            await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/media/${q.mediaId}` }).catch(() => {});
-                          }
-                          refreshDownloads();
-                        }}
-                      >
-                        Cancel
-                      </button>
+                      {!q.isPending && (
+                        <button
+                          className="btn-secondary"
+                          style={{ padding: '6px 12px', fontSize: 12, color: '#f87171', borderColor: 'rgba(248,113,113,0.35)' }}
+                          disabled={movingRequestIds.has(q.id)}
+                          onClick={async () => {
+                            await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/request/${q.id}` }).catch(() => {});
+                            if (q.mediaId) {
+                              await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/media/${q.mediaId}` }).catch(() => {});
+                            }
+                            refreshDownloads();
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
