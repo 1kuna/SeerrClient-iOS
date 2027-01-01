@@ -71,6 +71,8 @@ struct MacDownloadsTab: View {
                                                 initialResumeSeconds: (saved?.positionSeconds ?? 0) > 15 ? saved?.positionSeconds : nil,
                                                 overrideDirectHLSURL: url,
                                                 playNowHash: pn.hash,
+                                                playNowTmdbId: dl.tmdbId,
+                                                playNowMediaType: dl.mediaType ?? "movie",
                                                 isGuestPlayback: true
                                             ))
                                         } label: {

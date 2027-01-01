@@ -15,7 +15,7 @@ struct DownloadsView: View {
     @Environment(JellyfinService.self) private var jellyfin
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var playingItem: JellyfinItem?
-    @State private var playNowTarget: (title: String, url: URL, hash: String, tmdbId: Int?, durationSeconds: Double?, resumeSeconds: Double?)?
+    @State private var playNowTarget: (title: String, url: URL, hash: String, tmdbId: Int?, mediaType: String, durationSeconds: Double?, resumeSeconds: Double?)?
 
     private var gridColumns: [GridItem] {
         if horizontalSizeClass == .regular {
@@ -67,6 +67,7 @@ struct DownloadsView: View {
                     initialResumeSeconds: target.resumeSeconds,
                     playNowHash: target.hash,
                     playNowTmdbId: target.tmdbId,
+                    playNowMediaType: target.mediaType,
                     isGuestPlayback: true
                 )
             }
@@ -120,6 +121,7 @@ struct DownloadsView: View {
                                         url: url,
                                         hash: pn.hash,
                                         tmdbId: entry.tmdbID,
+                                        mediaType: entry.mediaType.rawValue,
                                         durationSeconds: pn.durationSeconds,
                                         resumeSeconds: (saved?.positionSeconds ?? 0) > 15 ? saved?.positionSeconds : nil
                                     )

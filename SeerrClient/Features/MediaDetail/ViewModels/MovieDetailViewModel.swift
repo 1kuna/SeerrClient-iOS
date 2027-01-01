@@ -131,7 +131,21 @@ public final class MovieDetailViewModel {
     /// Uses optimistic UI — the state flips immediately, then the API call confirms.
     /// If the call fails the state is reverted and a log warning is emitted.
     /// Uses the TMDB movie ID directly; no Seerr media record is required.
+    func syncWatchlistMembership(_ isMember: Bool) {
+        guard !isTogglingWatchlist else { return }
+        isOnWatchlist = isMember
+    }
+
     public func toggleWatchlist() {
+        updateWatchlist()
+    }
+
+    func removeWatchedFromWatchlist() {
+        guard isOnWatchlist else { return }
+        updateWatchlist(notifyImmediately: true)
+    }
+
+    private func updateWatchlist(notifyImmediately: Bool = false) {
         guard allowsWatchlistMutations else {
             AppLogger.info("MovieDetailViewModel: watchlist mutation skipped — unsupported by active backend")
             return
@@ -145,6 +159,7 @@ public final class MovieDetailViewModel {
         let wasOnWatchlist = isOnWatchlist
         isOnWatchlist = !wasOnWatchlist      // Optimistic update
         isTogglingWatchlist = true
+        if notifyImmediately { onWatchlistChanged?(movieId, !wasOnWatchlist) }
 
         Task {
             defer { isTogglingWatchlist = false }
@@ -157,10 +172,11 @@ public final class MovieDetailViewModel {
                     AppLogger.info("MovieDetailViewModel: added movie \(movieId) to watchlist")
                 }
                 // Notify the view so AppState.watchlistedTmdbIds stays in sync.
-                onWatchlistChanged?(movieId, !wasOnWatchlist)
+                if !notifyImmediately { onWatchlistChanged?(movieId, !wasOnWatchlist) }
             } catch {
                 // Revert on failure
                 isOnWatchlist = wasOnWatchlist
+                if notifyImmediately { onWatchlistChanged?(movieId, wasOnWatchlist) }
                 AppLogger.warning("MovieDetailViewModel: watchlist toggle failed for movie \(movieId) — \(error)")
             }
         }

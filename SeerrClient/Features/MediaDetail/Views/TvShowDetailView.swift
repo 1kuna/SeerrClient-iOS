@@ -45,7 +45,7 @@ struct TvShowDetailView: View {
                     Button {
                         let matchId = jellyfin.findItem(tmdbId: tmdb, mediaType: .tv)?.id
                         Task {
-                            _ = await HandoffManager.shared.setWatched(
+                            let saved = await HandoffManager.shared.setWatched(
                                 tmdbId: tmdb,
                                 mediaType: "tv",
                                 title: show.name ?? showTitle,
@@ -53,6 +53,7 @@ struct TvShowDetailView: View {
                                 itemId: matchId,
                                 jellyfin: jellyfin
                             )
+                            if saved && !watched { vm.removeWatchedFromWatchlist() }
                         }
                     } label: {
                         Image(systemName: watched ? "checkmark.circle.fill" : "checkmark.circle")
@@ -77,6 +78,9 @@ struct TvShowDetailView: View {
                     }
                 }
             }
+        }
+        .onChange(of: appState.watchlistedTmdbIds) { _, ids in
+            viewModel?.syncWatchlistMembership(ids.contains(tvId))
         }
         .task {
             if viewModel == nil {

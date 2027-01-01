@@ -200,7 +200,10 @@ public final class HandoffManager {
         isPlaying: Bool,
         streamURL: String?,
         streamCodec: String = "hevc",
-        force: Bool = false
+        force: Bool = false,
+        tmdbId: Int? = nil,
+        playSessionId: String? = nil,
+        completionOnly: Bool = false
     ) async -> (shouldPause: Bool, preserveEncoding: Bool, handedOffTo: String?) {
         guard let token = (jellyfin ?? .shared).accessToken, !token.isEmpty else { return (false, false, nil) }
         let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
@@ -218,6 +221,9 @@ public final class HandoffManager {
             "force": force
         ]
         if let seriesName { body["seriesName"] = seriesName }
+        if let tmdbId { body["tmdbId"] = tmdbId }
+        if let playSessionId { body["playSessionId"] = playSessionId }
+        if completionOnly { body["completionOnly"] = true }
         if let durationSeconds, durationSeconds.isFinite { body["durationSeconds"] = durationSeconds }
         if let streamURL { body["streamURL"] = streamURL }
 
@@ -427,37 +433,40 @@ public final class HandoffManager {
         }
     }
 
-    /// Removes a movie or TV show from the NAS (Radarr/Sonarr files, qBittorrent torrent,
-    /// Seerr media record, and triggers a Jellyfin library refresh).
-    public func deleteFromLibrary(
-        item: JellyfinItem,
-        jellyfin: JellyfinService? = nil,
-        routeManager: NetworkRouteManager? = nil
-    ) async -> Bool {
-        let jellyfin = jellyfin ?? .shared
-        guard let token = jellyfin.accessToken, !token.isEmpty else { return false }
-        let base = PlayNowService.shared.activeBaseURL(routeManager: routeManager)
-        guard let url = URL(string: "\(base)/api/library/delete?api_key=\(token)") else { return false }
-        var body: [String: Any] = [
-            "mediaType": item.isSeries ? "tv" : "movie",
-            "title": item.name
-        ]
-        if let tmdb = item.tmdbId {
-            body["tmdbId"] = tmdb
-        }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = 20
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        do {
-            let (_, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return false }
-            try? await Task.sleep(for: .seconds(1.5))
-            await jellyfin.refreshLibrary()
-            return true
-        } catch {
-            return false
+    func removeFromLibrary(item: JellyfinItem, jellyfin: JellyfinService, routeManager: NetworkRouteManager) {
+        jellyfin.removeFromLibrary(item: item) {
+            guard let url = CineraServerClient.shared.gatewayURL(
+                path: "/api/library/delete", jellyfin: jellyfin, routeManager: routeManager
+            ) else { throw URLError(.userAuthenticationRequired) }
+
+            struct DeletionResult: Decodable {
+                let ok: Bool
+                struct Effects: Decodable { let arrError: String? }
+                let deleted: Effects?
+            }
+
+            var body: [String: Any] = ["mediaType": item.isSeries ? "tv" : "movie", "title": item.name]
+            if let tmdb = item.tmdbId { body["tmdbId"] = tmdb }
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.timeoutInterval = 60
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            if !(200..<300).contains(http.statusCode) {
+                let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
+                throw LibraryDeletionError(message: message ?? "Server returned HTTP \(http.statusCode).")
+            }
+            let result = try JSONDecoder().decode(DeletionResult.self, from: data)
+            if !result.ok || result.deleted?.arrError != nil {
+                throw LibraryDeletionError(message: result.deleted?.arrError ?? "The server could not remove this title.")
+            }
         }
     }
+}
+
+private struct LibraryDeletionError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }

@@ -28,12 +28,18 @@ struct JellyfinPlayerSheet: View {
     var overrideHotStreamURL: URL? = nil
     var playNowHash: String? = nil
     var playNowTmdbId: Int? = nil
+    var playNowMediaType: String = "movie"
     var isGuestPlayback: Bool = false
     var syncLeaderDeviceId: String? = nil
     var syncLeaderDeviceName: String? = nil
     var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+#if os(iOS)
+    @Environment(AppState.self) private var appState
+#else
+    @Environment(TVSeerrService.self) private var seerr
+#endif
 
     @State private var activeItem: JellyfinItem?
     @State private var nextEpisode: JellyfinItem?
@@ -252,6 +258,7 @@ struct JellyfinPlayerSheet: View {
         let prev = currentPlayingItem
         let prevSecs = player?.currentTime().seconds ?? lastValidPositionSeconds
         let prevSession = playSessionId
+        let prevDuration = player?.currentItem?.duration.seconds
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
@@ -269,6 +276,7 @@ struct JellyfinPlayerSheet: View {
                     positionSeconds: prevSecs,
                     preserveEncoding: false
                 )
+                await reportCompletion(item: prev, seconds: prevSecs, duration: prevDuration, sessionId: prevSession)
             }
             await startPlayback(for: nextEp, isNextTransition: true)
         }
@@ -452,6 +460,8 @@ struct JellyfinPlayerSheet: View {
                                 title: pnTitle,
                                 positionSeconds: secs,
                                 durationSeconds: knownDur ?? ((dur?.isFinite == true) ? dur : nil),
+                                mediaType: playNowMediaType,
+                                sessionId: playSessionId,
                                 jellyfin: jellyfin
                             )
                         }
@@ -612,7 +622,9 @@ struct JellyfinPlayerSheet: View {
                     isPlaying: isPlaying,
                     streamURL: handoffStreamURL,
                     streamCodec: "hevc",
-                    force: beatCount == 0
+                    force: beatCount == 0,
+                    tmdbId: item.isEpisode ? nil : item.tmdbId,
+                    playSessionId: sessionId
                 )
                 if beatCount > 0, beatCount % 5 == 0, pos > 0 {
                     await jellyfin.reportPlaybackProgress(
@@ -750,6 +762,7 @@ struct JellyfinPlayerSheet: View {
     private func flushProgressInBackground(isPaused: Bool) {
         guard !didStop, !isSyncFollowing, jellyfin.isConnected else { return }
         let liveSecs = player?.currentTime().seconds ?? 0
+        let liveDuration = player?.currentItem?.duration.seconds
         let pos = (liveSecs.isFinite && liveSecs > 0) ? liveSecs : lastValidPositionSeconds
         guard pos > 0 else { return }
         lastValidPositionSeconds = pos
@@ -758,7 +771,8 @@ struct JellyfinPlayerSheet: View {
             let pnHash = playNowHash ?? ""
             let pnTmdb = playNowTmdbId
             let pnTitle = currentPlayingItem.name
-            let knownDur = currentPlayingItem.runTimeTicks.map { Double($0) / 10_000_000.0 }
+            let progressSession = playSessionId
+            let knownDur = currentPlayingItem.runTimeTicks.map { Double($0) / 10_000_000.0 } ?? liveDuration
             Task {
                 await PlayNowService.shared.savePlayNowProgress(
                     hash: pnHash,
@@ -766,6 +780,8 @@ struct JellyfinPlayerSheet: View {
                     title: pnTitle,
                     positionSeconds: pos,
                     durationSeconds: knownDur,
+                    mediaType: playNowMediaType,
+                    sessionId: progressSession,
                     jellyfin: jellyfin
                 )
             }
@@ -813,6 +829,36 @@ struct JellyfinPlayerSheet: View {
 #endif
     }
 
+    private func reportCompletion(item: JellyfinItem, seconds: Double, duration: Double?, sessionId: String) async {
+        let duration = (duration?.isFinite == true && (duration ?? 0) > 0) ? duration
+            : item.runTimeTicks.map { Double($0) / 10_000_000 }
+        guard let duration, duration > 60, seconds.isFinite, seconds / duration >= 0.85 else { return }
+        _ = await HandoffManager.shared.sendHeartbeat(
+            jellyfin: jellyfin,
+            itemId: item.id,
+            mediaSourceId: item.primaryMediaSourceId,
+            title: item.name,
+            seriesName: item.seriesName,
+            positionSeconds: seconds,
+            durationSeconds: duration,
+            isPlaying: false,
+            streamURL: nil,
+            tmdbId: item.isEpisode ? nil : item.tmdbId,
+            playSessionId: sessionId,
+            completionOnly: true
+        )
+    }
+
+    private func refreshWatchedAndWatchlist() async {
+        async let watched: Void = HandoffManager.shared.refreshWatchedHistory(jellyfin: jellyfin)
+#if os(iOS)
+        async let watchlist: Void = appState.loadWatchlistCache()
+#else
+        async let watchlist: Void = seerr.refreshWatchlist()
+#endif
+        _ = await (watched, watchlist)
+    }
+
     private func stopPlayback() {
         guard !didStop else { return }
         didStop = true
@@ -827,6 +873,7 @@ struct JellyfinPlayerSheet: View {
         captionTask = nil
         activeCaptionText = ""
         let liveSecs = player?.currentTime().seconds ?? 0
+        let liveDuration = player?.currentItem?.duration.seconds
         let seconds = (liveSecs.isFinite && liveSecs > 0) ? liveSecs : lastValidPositionSeconds
         player?.pause()
         player?.replaceCurrentItem(with: nil)
@@ -836,7 +883,8 @@ struct JellyfinPlayerSheet: View {
             let pnHash = playNowHash ?? ""
             let pnTmdb = playNowTmdbId
             let pnTitle = currentPlayingItem.name
-            let knownDur = currentPlayingItem.runTimeTicks.map { Double($0) / 10_000_000.0 }
+            let progressSession = playSessionId
+            let knownDur = currentPlayingItem.runTimeTicks.map { Double($0) / 10_000_000.0 } ?? liveDuration
             Task {
                 await PlayNowService.shared.savePlayNowProgress(
                     hash: pnHash,
@@ -844,17 +892,21 @@ struct JellyfinPlayerSheet: View {
                     title: pnTitle,
                     positionSeconds: seconds,
                     durationSeconds: knownDur,
+                    mediaType: playNowMediaType,
+                    sessionId: progressSession,
                     jellyfin: jellyfin
                 )
                 await PlayNowService.shared.refresh(jellyfin: jellyfin)
+                await refreshWatchedAndWatchlist()
             }
             return
         }
 
         guard !isGuestPlayback, !isSyncFollowing, jellyfin.isConnected else { return }
         let sessionId = playSessionId
-        let itemId = currentPlayingItem.id
-        let sourceId = currentPlayingItem.primaryMediaSourceId
+        let playedItem = currentPlayingItem
+        let itemId = playedItem.id
+        let sourceId = playedItem.primaryMediaSourceId
         let preserve = handedOffPreserveEncoding
 
 #if os(macOS)
@@ -880,7 +932,12 @@ struct JellyfinPlayerSheet: View {
                     isPaused: true
                 )
             }
-            await jellyfin.refreshLibrary()
+            if !preserve {
+                await reportCompletion(item: playedItem, seconds: seconds, duration: liveDuration, sessionId: sessionId)
+            }
+            async let library: Void = jellyfin.refreshLibrary()
+            await refreshWatchedAndWatchlist()
+            await library
         }
 #else
         var bgTask: UIBackgroundTaskIdentifier = .invalid
@@ -912,7 +969,12 @@ struct JellyfinPlayerSheet: View {
                     isPaused: true
                 )
             }
-            await jellyfin.refreshLibrary()
+            if !preserve {
+                await reportCompletion(item: playedItem, seconds: seconds, duration: liveDuration, sessionId: sessionId)
+            }
+            async let library: Void = jellyfin.refreshLibrary()
+            await refreshWatchedAndWatchlist()
+            await library
             if bgTask != .invalid {
                 UIApplication.shared.endBackgroundTask(bgTask)
                 bgTask = .invalid

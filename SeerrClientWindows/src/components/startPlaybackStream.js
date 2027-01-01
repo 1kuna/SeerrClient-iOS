@@ -2,8 +2,30 @@ import Hls from 'hls.js';
 import { buildSubtitleTracks } from './vttParser.mjs';
 import { computeSyncCorrection } from './syncHelpers.mjs';
 
+function playbackIdentity(item, playbackId) {
+  const isTV = item.Type === 'Episode' || item.Type === 'Series';
+  return {
+    itemId: item.Id,
+    playSessionId: playbackId,
+    title: item.Name || 'Playing',
+    seriesName: item.SeriesName || null,
+    mediaType: isTV ? 'tv' : 'movie',
+    tmdbId: item.Type === 'Episode' ? null : item.ProviderIds?.Tmdb || item.ProviderIds?.tmdb || null,
+  };
+}
+
+export function reportCompletion(item, playbackId, positionSeconds, durationSeconds) {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 60 || positionSeconds / durationSeconds < 0.85) return;
+  return window.kunaAPI.handoff.heartbeat({
+    ...playbackIdentity(item, playbackId),
+    positionSeconds,
+    durationSeconds,
+    completionOnly: true,
+  }).catch(() => {});
+}
+
 export default function startPlaybackStream({
-  item, volume, videoRef, hlsRef, sessionRef, stoppedRef, lastTimeRef,
+  item, playbackId, volume, videoRef, hlsRef, sessionRef, stoppedRef, lastTimeRef,
   handoffPausedRef, resumeHeartbeatRef, onHandedOff, onSyncStatus,
   bumpControls, reportStopped, onClose, setStatus, setBuffering, setErrorMsg, setSubtitleTracks,
 }) {
@@ -175,16 +197,21 @@ export default function startPlaybackStream({
       }
 
       if (item.directHLSURL) {
-        progressTimer = setInterval(() => {
-          if (!video || !Number.isFinite(video.currentTime) || video.currentTime <= 5) return;
+        const saveProgress = () => {
+          if (!video || stoppedRef.current || !Number.isFinite(video.currentTime) || video.currentTime <= 5) return;
           window.kunaAPI.savePlayNowProgress?.({
             hash: item.playNowHash || '',
             tmdbId: item.tmdbId || null,
+            mediaType: item.mediaType || 'movie',
+            sessionId: playbackId,
             title: item.Name || '',
             positionSeconds: video.currentTime,
             durationSeconds: item.durationSeconds || video.duration || 0,
           }).catch(() => {});
-        }, 10000);
+        };
+        progressTimer = setInterval(saveProgress, 10000);
+        video.addEventListener('ended', saveProgress);
+        cleanupHeartbeatEvents = () => video.removeEventListener('ended', saveProgress);
         return;
       }
 
@@ -279,10 +306,8 @@ export default function startPlaybackStream({
             : (lastTimeRef.current || resumeSeconds || 0);
           const dur = video && Number.isFinite(video.duration) ? video.duration : 0;
           const res = await window.kunaAPI.handoff.heartbeat({
-            itemId: item.Id,
+            ...playbackIdentity(item, playbackId),
             mediaSourceId: resolved.mediaSourceId,
-            title: item.Name || 'Playing',
-            seriesName: item.SeriesName || null,
             positionSeconds: pos,
             durationSeconds: dur,
             isPlaying: video ? !video.paused : true,
@@ -329,10 +354,17 @@ export default function startPlaybackStream({
       const onImmediateState = () => {
         if (!handoffPausedRef?.current) sendBeat(false);
       };
+      const onEnded = () => {
+        if (!handoffPausedRef?.current && !stoppedRef.current) {
+          void reportCompletion(item, playbackId, video.currentTime, video.duration);
+        }
+      };
+      video.addEventListener('ended', onEnded);
       video.addEventListener('play', onImmediateState);
       video.addEventListener('pause', onImmediateState);
       video.addEventListener('seeked', onImmediateState);
       cleanupHeartbeatEvents = () => {
+        video.removeEventListener('ended', onEnded);
         video.removeEventListener('play', onImmediateState);
         video.removeEventListener('pause', onImmediateState);
         video.removeEventListener('seeked', onImmediateState);

@@ -5,7 +5,7 @@ import SwiftUI
 struct TVDownloadsTab: View {
     @Environment(TVSeerrService.self) private var seerr
     @Environment(JellyfinService.self) private var jellyfin
-    @State private var playNowTarget: (title: String, url: URL, hash: String, durationSeconds: Double?, resumeSeconds: Double?)?
+    @State private var playNowTarget: (title: String, url: URL, hash: String, tmdbId: Int?, mediaType: String, durationSeconds: Double?, resumeSeconds: Double?)?
 
     var body: some View {
         ScrollView {
@@ -56,6 +56,8 @@ struct TVDownloadsTab: View {
                                                 title: dl.title,
                                                 url: url,
                                                 hash: pn.hash,
+                                                tmdbId: dl.tmdbId,
+                                                mediaType: dl.mediaType ?? "movie",
                                                 durationSeconds: pn.durationSeconds,
                                                 resumeSeconds: (saved?.positionSeconds ?? 0) > 15 ? saved?.positionSeconds : nil
                                             )
@@ -93,6 +95,8 @@ struct TVDownloadsTab: View {
                     overrideDirectHLSURL: target.url,
                     initialResumeSeconds: target.resumeSeconds,
                     playNowHash: target.hash,
+                    playNowTmdbId: target.tmdbId,
+                    playNowMediaType: target.mediaType,
                     isGuestPlayback: true
                 )
             }

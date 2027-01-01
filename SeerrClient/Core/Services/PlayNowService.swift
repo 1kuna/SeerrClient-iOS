@@ -152,6 +152,8 @@ public final class PlayNowService {
         title: String,
         positionSeconds: Double,
         durationSeconds: Double? = nil,
+        mediaType: String = "movie",
+        sessionId: String? = nil,
         jellyfin: JellyfinService? = nil,
         routeManager: NetworkRouteManager? = nil
     ) async {
@@ -164,6 +166,8 @@ public final class PlayNowService {
             "positionSeconds": positionSeconds
         ]
         if let tmdbId { body["tmdbId"] = tmdbId }
+        if let sessionId { body["sessionId"] = sessionId }
+        body["mediaType"] = mediaType
         if let durationSeconds, durationSeconds.isFinite, durationSeconds > 0 {
             body["durationSeconds"] = durationSeconds
         }

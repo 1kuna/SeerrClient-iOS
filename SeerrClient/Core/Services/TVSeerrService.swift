@@ -53,6 +53,8 @@ public struct TVDownloadItem: Codable, Sendable, Hashable, Identifiable {
     public let status: String?
     public let timeLeft: String?
     public let externalId: Int?
+    var tmdbId: Int?
+    var mediaType: String?
 
     public var id: String { "\(externalId ?? 0)-\(title ?? "dl")" }
     public var progress: Double {
@@ -121,6 +123,8 @@ public final class TVSeerrService {
     public private(set) var popularMovies: [TVMediaItem] = []
     public private(set) var popularTV: [TVMediaItem] = []
     public private(set) var watchlist: [TVMediaItem] = []
+    @ObservationIgnored private var watchlistRevision = 0
+    @ObservationIgnored private var watchlistRemovals: Set<String> = []
     public private(set) var searchResults: [TVMediaItem] = []
     public private(set) var activeDownloads: [TVDownloadItem] = []
     public private(set) var movieProfiles: [TVQualityProfile] = []
@@ -235,6 +239,8 @@ public final class TVSeerrService {
         popularMovies = []
         popularTV = []
         watchlist = []
+        watchlistRevision += 1
+        watchlistRemovals.removeAll()
         activeDownloads = []
     }
 
@@ -337,6 +343,8 @@ public final class TVSeerrService {
     }
 
     public func refreshWatchlist() async {
+        watchlistRevision += 1
+        let revision = watchlistRevision
         struct WLRow: Decodable {
             let tmdbId: Int
             let mediaType: String
@@ -419,21 +427,35 @@ public final class TVSeerrService {
                 hydrated.map { ("\($0.isTV ? "tv" : "movie")-\($0.id)", $0) },
                 uniquingKeysWith: { first, _ in first }
             )
-            self.watchlist = allRows.compactMap { byKey["\($0.mediaType.lowercased() == "tv" ? "tv" : "movie")-\($0.tmdbId)"] }
+            guard watchlistRevision == revision else { return }
+            self.watchlist = allRows.compactMap { row in
+                let key = "\(row.mediaType.lowercased() == "tv" ? "tv" : "movie")-\(row.tmdbId)"
+                return watchlistRemovals.contains(key) ? nil : byKey[key]
+            }
         } catch {}
+    }
+
+    public func removeFromWatchlist(tmdbId: Int, isTV: Bool) async {
+        let kind = isTV ? "tv" : "movie"
+        let key = "\(kind)-\(tmdbId)"
+        guard let url = URL(string: "\(baseURL)/api/v1/watchlist/\(tmdbId)?mediaType=\(kind)"),
+              watchlistRemovals.insert(key).inserted else { return }
+        watchlistRevision += 1
+        watchlist.removeAll { $0.id == tmdbId && $0.isTV == isTV }
+        let response = try? await session.data(for: authorizedRequest(url: url, method: "DELETE", timeout: 10))
+        guard watchlistRemovals.remove(key) != nil else { return }
+        watchlistRevision += 1
+        if let http = response?.1 as? HTTPURLResponse, (200..<300).contains(http.statusCode) || http.statusCode == 404 {
+            return
+        }
+        await refreshWatchlist()
     }
 
     public func toggleWatchlist(_ item: TVMediaItem) async {
         let kind = item.isTV ? "tv" : "movie"
+        guard !watchlistRemovals.contains("\(kind)-\(item.id)") else { return }
         if isInWatchlist(item) {
-            guard let url = URL(string: "\(baseURL)/api/v1/watchlist/\(item.id)?mediaType=\(kind)") else { return }
-            let req = authorizedRequest(url: url, method: "DELETE", timeout: 10)
-            guard let (_, resp) = try? await session.data(for: req),
-                  let http = resp as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode) || http.statusCode == 404 else {
-                return
-            }
-            watchlist.removeAll { $0.id == item.id && $0.isTV == item.isTV }
+            await removeFromWatchlist(tmdbId: item.id, isTV: item.isTV)
         } else {
             guard let url = URL(string: "\(baseURL)/api/v1/watchlist") else { return }
             var req = authorizedRequest(url: url, method: "POST", timeout: 10)
@@ -449,6 +471,7 @@ public final class TVSeerrService {
                 return
             }
             if !isInWatchlist(item) {
+                watchlistRevision += 1
                 watchlist.insert(item, at: 0)
             }
         }
@@ -487,8 +510,10 @@ public final class TVSeerrService {
             var result: [TVDownloadItem] = []
             for r in reqs {
                 let items = (r.media?.downloadStatus ?? []) + (r.media?.downloadStatus4k ?? [])
-                for d in items where seen.insert(d.id).inserted {
-                    result.append(d)
+                for var download in items where seen.insert(download.id).inserted {
+                    download.tmdbId = r.media?.tmdbId
+                    download.mediaType = r.type
+                    result.append(download)
                 }
             }
             return result

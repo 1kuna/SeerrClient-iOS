@@ -38,6 +38,7 @@ export default function DownloadsView({
                                   Id: 'playnow',
                                   Name: dl.title,
                                   tmdbId: dl.tmdbId,
+                                  mediaType: dl.mediaType,
                                   playNowHash: pn.hash,
                                   directHLSURL: pn.streamURL,
                                   durationSeconds: pn.durationSeconds,
@@ -197,7 +198,7 @@ export function DownloadToast({ toast, movingRequestIds, moveQueuedToWatchlist, 
           <X size={14} />
         </button>
       </div>
-      <div style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.45 }}>{toast.body}</div>
+      <div role={toast.error ? 'alert' : undefined} style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.45 }}>{toast.body}</div>
       <div style={{ display: 'flex', gap: 8 }}>
         {toast.request?.tmdbId && (
           <button
@@ -212,13 +213,11 @@ export function DownloadToast({ toast, movingRequestIds, moveQueuedToWatchlist, 
             <Bookmark size={13} /> {movingRequestIds.has(toast.request.id) ? 'Moving…' : 'Move to Watchlist'}
           </button>
         )}
-        <button
-          className="btn-secondary"
-          style={{ padding: '7px 12px', fontSize: 12 }}
-          onClick={onView}
-        >
-          View
-        </button>
+        {onView && (
+          <button className="btn-secondary" style={{ padding: '7px 12px', fontSize: 12 }} onClick={onView}>
+            View
+          </button>
+        )}
       </div>
     </div>
   );

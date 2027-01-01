@@ -9,7 +9,7 @@
     "build": "vite build",
     "test": "node --test test/*.test.mjs",
     "start": "electron .",
-    "check:start": "node check-start.mjs",
+    "check:start": "node check-start.mjs && node check-start.mjs --library",
     "dist:win": "vite build && electron-builder --win --x64"
   },
   "dependencies": {

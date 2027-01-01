@@ -118,7 +118,7 @@ def _external(data, source):
                "completed": completed}
 
 
-def import_history(store: Store, source: str, data, resolver=None) -> dict:
+def import_history(store: Store, source: str, data, resolver=None, *, completed=None) -> dict:
     """Import CSV text or parsed JSON, optionally resolving unlinked titles."""
     if source not in SOURCES:
         raise ValueError("Unknown import provider")
@@ -148,4 +148,4 @@ def import_history(store: Store, source: str, data, resolver=None) -> dict:
         key = json.dumps([source, kind, identity, event.get("ts"), event.get("rating"),
                           event["completed"]], ensure_ascii=False)
         normalized.append((key, event))
-    return store.import_events(source, normalized)
+    return store.import_events(source, normalized, completed=completed)

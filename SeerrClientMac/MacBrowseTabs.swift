@@ -249,7 +249,13 @@ struct MacLibraryTab: View {
                 try? await Task.sleep(for: .seconds(4))
             }
         }
-        .libraryActionAlert(message: $libraryActionError)
+        .libraryActionAlert(message: Binding(
+            get: { libraryActionError ?? jellyfin.lastDeleteError },
+            set: {
+                libraryActionError = $0
+                jellyfin.lastDeleteError = $0
+            }
+        ))
     }
 
     private func downloadingShelf(items: [PlayNowItem]) -> some View {

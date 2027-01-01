@@ -19,7 +19,7 @@ from . import playnow
 from .db import Store, timestamp
 from .handoff import Handoff
 from .importers import SOURCES, import_history
-from .integrations import APIError, Services
+from .integrations import APIError, Services, watchlist_media_id
 from .playback_profile import plan_playback
 from .recommendations import recommend
 from .release_scorer import PRESETS, score_release
@@ -42,11 +42,39 @@ class CineraServer(ThreadingHTTPServer):
         )
         self.fetcher = fetcher if fetcher is not None else self.tmdb
         self.handoff = Handoff(store, self.services)
+        self.playnow_completion_lock = threading.Lock()
+        self.playnow_completions = {}
         self.telemetry = deque(maxlen=500)
         self.telemetry_lock = threading.Lock()
         self.recs_lock = threading.Lock()
         self.recs_cache: tuple[tuple, float, dict] | None = None
         super().__init__(address, Handler)
+
+    def track_playnow_completion(self, data, user_id, key, pos, duration):
+        media_id = watchlist_media_id(data.get("tmdbId"))
+        kind = data.get("mediaType") or "movie"
+        if not media_id or kind not in ("movie", "tv") or duration <= 60:
+            return
+        session = data.get("sessionId")
+        explicit_session = isinstance(session, str) and 0 < len(session) <= 128
+        identity = user_id, key, kind, media_id, session if explicit_session else None
+        with self.playnow_completion_lock:
+            if pos / duration < 0.85:
+                if not explicit_session and pos / duration < 0.25:
+                    self.playnow_completions.pop(identity, None)
+                return
+            now = time.monotonic()
+            previous = self.playnow_completions.get(identity)
+            if previous is not None and (explicit_session or now - previous < 6 * 3600):
+                return
+            self.store.record({"ts": timestamp(), "source": "watched_complete", "userId": user_id,
+                               "tmdbId": media_id, "mediaType": kind, "title": data.get("title") or "",
+                               "watchedPercent": round(pos / duration * 100, 1), "completed": True})
+            self.playnow_completions.pop(identity, None)
+            self.playnow_completions[identity] = now
+            if len(self.playnow_completions) > 2048:
+                self.playnow_completions.pop(next(iter(self.playnow_completions)))
+        threading.Thread(target=self.services.remove_from_watchlist, args=(media_id, kind), daemon=True).start()
 
     def get_recommendations(self, library: list[str]) -> dict:
         key = (self.store.version, tuple(sorted(set(str(x) for x in library))))
@@ -183,7 +211,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/subtitles/status":
             return self._send(services.subtitles())
         if path == "/api/history":
+            played = services.played_library_ids(token)
             history = store.history()
+            history["watchedTmdbIds"] = sorted(set(history["watchedTmdbIds"]) | {
+                int(media_id) for kind, media_id in played - history["explicitlyUnwatched"]
+            })
             return self._send({key: history[key] for key in ("entries", "watchedTmdbIds", "ratings", "ratingsByTmdbId")})
         if path == "/api/handoff/current":
             return self._send(self.server.handoff.current(user_id))
@@ -207,7 +239,11 @@ class Handler(BaseHTTPRequestHandler):
             provider = path.removeprefix("/api/import/")
             if provider not in SOURCES:
                 return self._send({"error": "not_found"}, 404)
-            run = import_history(store, provider, self._body(provider), self.server.tmdb.resolve)
+            completed = set()
+            run = import_history(store, provider, self._body(provider), self.server.tmdb.resolve, completed=completed)
+            if completed:
+                threading.Thread(target=services.remove_imported_from_watchlist,
+                                 args=(completed,), daemon=True).start()
             return self._send({"ok": True, **run})
         data = self._body()
         if path == "/api/releases/score":
@@ -247,6 +283,7 @@ class Handler(BaseHTTPRequestHandler):
                                 mark_watched=mark_watched, item_id=item_id or None)
             if mark_watched:
                 services.sync_watched(token, rating["mediaType"], rating["tmdbId"], item_id, True)
+                services.remove_from_watchlist(rating["tmdbId"], rating["mediaType"])
             return self._send({"ok": True, **rating})
         if path == "/api/history/watched":
             media_id = str(data.get("tmdbId") or "").strip()
@@ -258,6 +295,8 @@ class Handler(BaseHTTPRequestHandler):
                           "mediaType": kind, "title": title, "itemId": item_id or None,
                           "watched": watched, "completed": watched, "played": watched})
             services.sync_watched(token, kind, media_id, item_id, watched)
+            if watched and watchlist_media_id(media_id):
+                services.remove_from_watchlist(media_id, kind)
             return self._send({"ok": True, "tmdbId": media_id, "watched": watched})
         if path == "/api/continue-watching/remove":
             item_id = data.get("itemId")
@@ -289,6 +328,7 @@ class Handler(BaseHTTPRequestHandler):
                                           "title": title, "positionSeconds": round(pos, 2),
                                           "durationSeconds": round(duration, 2) if duration > 0 else None,
                                           "updatedAt": time.time()})
+            self.server.track_playnow_completion(data, user_id, key, pos, duration)
             return self._send({"ok": True})
         if path == "/api/tv/download-episodes":
             try:

@@ -1,12 +1,12 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDownCircle, Info, Play, ThumbsDown, Trash2, X } from 'lucide-react';
+import { ArrowDownCircle, Info, Play, Trash2, X } from 'lucide-react';
 
 export default function LibraryView({
   activeJellyfinURL, continueWatching, libMovies, libShows, libFilter, setLibFilter,
   activeDownloads, findSavedPlayNowProgress, startPlayback, openSeries,
   scheduleHoverPrewarm, onShowDownloads, onConfirmDelete,
-  canRate, onDetails, onDislike, onRemoveResume, removingDownloadResumes,
+  canRate, onDetails, onRemoveResume, removingDownloadResumes,
 }) {
   const [menu, setMenu] = useState(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -271,7 +271,6 @@ export default function LibraryView({
           canRate={canRate(menu.item)}
           onClose={closeMenu}
           onDetails={() => onDetails(menu.item)}
-          onDislike={() => onDislike(menu.item)}
           onRemoveResume={() => onRemoveResume(menu.item)}
           onConfirmDelete={() => {
             const item = menu.item.Type === 'Episode'
@@ -288,7 +287,7 @@ export default function LibraryView({
   );
 }
 
-function LibraryContextMenu({ menu, canRate, canDelete, onClose, onDetails, onDislike, onRemoveResume, onConfirmDelete }) {
+function LibraryContextMenu({ menu, canRate, canDelete, onClose, onDetails, onRemoveResume, onConfirmDelete }) {
   const menuRef = useRef(null);
   useLayoutEffect(() => {
     const panel = menuRef.current;
@@ -340,7 +339,6 @@ function LibraryContextMenu({ menu, canRate, canDelete, onClose, onDetails, onDi
       onContextMenu={(event) => event.preventDefault()}>
       <button role="menuitem" onClick={() => run(menu.play)}><Play size={15} /> {playLabel}</button>
       <button role="menuitem" disabled={!canRate} onClick={() => run(onDetails)}><Info size={15} /> View Details &amp; Rate</button>
-      <button role="menuitem" disabled={!canRate} onClick={() => run(onDislike)}><ThumbsDown size={15} /> Not for me</button>
       {menu.resume && (
         <button role="menuitem" onClick={() => run(onRemoveResume)}><X size={15} /> Remove from Continue Watching</button>
       )}

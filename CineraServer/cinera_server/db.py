@@ -124,10 +124,15 @@ class Store:
         old_identity = media_identity(event)
         enriched = {**event, **details}
         identity = media_identity(enriched)
-        if old_identity[1].isdigit() or not identity[1].isdigit():
+        if not identity[1].isdigit() or (old_identity[1].isdigit() and (backfill or old_identity != identity)):
+            return False
+        if enriched == event:
             return False
         conn.execute("UPDATE watch_events SET payload=? WHERE id=?",
                      (json.dumps(enriched), row["id"]))
+        self._bump_version()
+        if identity == old_identity:
+            return True
         # Remove the stale title-only watched_state key if no remaining events still use it.
         if old_identity[1]:
             still_used = any(
@@ -232,6 +237,9 @@ class Store:
             watched = {(row[0], row[1]) for row in conn.execute(
                 "SELECT kind, media_id FROM watched_state WHERE watched=1"
             )}
+            explicitly_unwatched = {(row[0], row[1]) for row in conn.execute(
+                "SELECT kind, media_id FROM watched_state WHERE watched=0"
+            )}
             rating_rows = conn.execute(
                 "SELECT kind, media_id, tier FROM ratings ORDER BY updated_at, rowid"
             ).fetchall()
@@ -253,20 +261,28 @@ class Store:
                     legacy[int(media_id)] = True
         return {"entries": entries, "watchedTmdbIds": sorted(
             media_id for media_id, done in legacy.items() if done
-        ), "watched": watched, "ratings": ratings, "ratingsByTmdbId": ratings_by_id}
+        ), "watched": watched, "explicitlyUnwatched": explicitly_unwatched,
+            "ratings": ratings, "ratingsByTmdbId": ratings_by_id}
 
-    def import_events(self, source: str, events: list[tuple[str, dict]]) -> dict:
+    def import_events(self, source: str, events: list[tuple[str, dict]], *, completed=None) -> dict:
         with self._connection(write=True) as conn:
             imported = 0
             for key, event in events:
                 dedupe_key = f"import:{key}"
                 if self._record(conn, event, dedupe_key):
                     imported += 1
+                    changed = True
                 elif event.get("tmdbId"):
                     row = conn.execute("SELECT id, payload FROM watch_events WHERE dedupe_key=?",
                                        (dedupe_key,)).fetchone()
                     details = {"tmdbId": event["tmdbId"], "year": event.get("year")}
-                    imported += self._enrich(conn, row, details, backfill=True)
+                    changed = self._enrich(conn, row, details, backfill=True)
+                    imported += changed
+                else:
+                    changed = False
+                if changed and completed is not None and event.get("completed") and event.get("tmdbId"):
+                    kind, media_id = media_identity(event)
+                    completed.add((media_id, kind))
             run = {"source": source, "createdAt": timestamp(), "imported": imported,
                    "skipped": len(events) - imported}
             run["id"] = conn.execute(

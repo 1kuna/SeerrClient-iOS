@@ -21,6 +21,15 @@ class StoreTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.path = self.root / "cinera.db"
 
+    def test_enriching_completed_watch_updates_store_version(self):
+        store = Store(self.path)
+        event_id = store.record_event({"source": "watched_complete", "title": "Legacy",
+                                       "mediaType": "movie", "completed": True})
+        version = store.version
+        store.enrich_event(event_id, {"tmdbId": "121", "mediaType": "movie"})
+        self.assertGreater(store.version, version)
+        self.assertEqual(store.history()["watchedTmdbIds"], [121])
+
     def test_legacy_migration_preserves_order_and_progress(self):
         history = self.root / "watch_history.jsonl"
         entries = [{"source": "watched_complete", "tmdbId": "21", "watchedPercent": 85},

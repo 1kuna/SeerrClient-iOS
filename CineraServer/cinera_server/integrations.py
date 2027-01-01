@@ -79,6 +79,11 @@ class APIError(Exception):
         self.status = status
 
 
+def watchlist_media_id(value) -> str:
+    value = str(value or "")
+    return value.lstrip("0") if value.isascii() and value.isdigit() else ""
+
+
 class Services:
     def __init__(self):
         self.jellyfin_url = os.environ.get("JELLYFIN_URL", "").rstrip("/")
@@ -118,12 +123,28 @@ class Services:
                 "isAdmin": policy.get("IsAdministrator") is True,
                 "canDelete": policy.get("EnableContentDeletion") is True}
 
-    def jellyfin_items(self, token, kind=None):
+    def jellyfin_items(self, token, kind=None, *, played_only=False):
         uid = urllib.parse.quote(str(self.user(token)["Id"]), safe="")
         item_types = {"movie": "Movie", "tv": "Series"}.get(kind, "Movie,Series")
-        query = urllib.parse.urlencode({"Recursive": "true", "IncludeItemTypes": item_types,
-                                       "Fields": "ProviderIds,Genres,ProductionYear,UserData"})
-        return self.jellyfin(f"/Users/{uid}/Items?{query}", token, timeout=8).get("Items", [])
+        params = {"Recursive": "true", "IncludeItemTypes": item_types,
+                  "Fields": "ProviderIds,Genres,ProductionYear,UserData"}
+        if played_only:
+            params["IsPlayed"] = "true"
+        query = urllib.parse.urlencode(params)
+        return self.jellyfin(f"/Users/{uid}/Items?{query}", token, timeout=3 if played_only else 8).get("Items", [])
+
+    def played_library_ids(self, token):
+        try:
+            items = self.jellyfin_items(token, played_only=True)
+            return {
+                ("tv" if item["Type"] == "Series" else "movie", media_id)
+                for item in items
+                if item.get("Type") in ("Movie", "Series")
+                and (item.get("UserData") or {}).get("Played") is True
+                and (media_id := watchlist_media_id(tmdb_id(item)))
+            }
+        except (OSError, ValueError):
+            return set()
 
     def jellyfin_match(self, token, kind, media_id, title=""):
         items = self.jellyfin_items(token, kind)
@@ -167,6 +188,44 @@ class Services:
                 self.jellyfin(path, token, method="POST" if watched else "DELETE", timeout=5)
         except (OSError, ValueError):
             pass
+
+    @staticmethod
+    def _watchlist_connection():
+        return (os.environ.get("SEERR_URL", "").rstrip("/"), os.environ.get("SEERR_API_KEY", ""))
+
+    def remove_from_watchlist(self, media_id, kind):
+        base, key = self._watchlist_connection()
+        media_id = watchlist_media_id(media_id)
+        if not (base and key and media_id and kind in ("movie", "tv")):
+            return
+        try:
+            request_json(f"{base}/api/v1/watchlist/{media_id}?mediaType={kind}", method="DELETE",
+                         headers={"X-Api-Key": key}, timeout=3)
+        except (OSError, ValueError):
+            pass
+
+    def remove_imported_from_watchlist(self, completed):
+        base, key = self._watchlist_connection()
+        if not (base and key and completed):
+            return
+        matches = set()
+        page = 1
+        try:
+            while True:
+                result = request_json(f"{base}/api/v1/discover/watchlist?page={page}",
+                                      headers={"X-Api-Key": key}, timeout=3)
+                for row in result.get("results", []):
+                    identity = (watchlist_media_id(row.get("tmdbId")), row.get("mediaType"))
+                    if identity in completed:
+                        matches.add(identity)
+                if matches == completed or page >= int(result.get("totalPages") or 1):
+                    break
+                page += 1
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        # Read all pages first because deleting rows can shift later pages.
+        for media_id, kind in matches:
+            self.remove_from_watchlist(media_id, kind)
 
     def completion_details(self, token, item_id):
         try:

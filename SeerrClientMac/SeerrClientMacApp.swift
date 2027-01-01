@@ -79,6 +79,8 @@ struct MacPlaybackTarget: Identifiable {
     var overrideHotStreamURL: URL? = nil
     var overrideDirectHLSURL: URL? = nil
     var playNowHash: String? = nil
+    var playNowTmdbId: Int? = nil
+    var playNowMediaType: String = "movie"
     var groupSession: GroupSession<WatchTogetherActivity>? = nil
     var overrideBaseURL: String? = nil
     var overrideToken: String? = nil
@@ -167,6 +169,8 @@ private struct MacRootView: View {
                         initialResumeSeconds: target.initialResumeSeconds,
                         overrideHotStreamURL: target.overrideHotStreamURL,
                         playNowHash: target.playNowHash,
+                        playNowTmdbId: target.playNowTmdbId,
+                        playNowMediaType: target.playNowMediaType,
                         isGuestPlayback: target.isGuestPlayback,
                         onClose: { activePlayback = nil }
                     )

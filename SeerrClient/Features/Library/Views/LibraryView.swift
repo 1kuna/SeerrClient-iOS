@@ -28,7 +28,7 @@ struct LibraryView: View {
     @State private var selectedFilter: LibraryFilter = .all
     @State private var searchText = ""
     @State private var playingItem: JellyfinItem?
-    @State private var playNowTarget: (title: String, url: URL, hash: String, tmdbId: Int?, durationSeconds: Double?, resumeSeconds: Double?)?
+    @State private var playNowTarget: (title: String, url: URL, hash: String, tmdbId: Int?, mediaType: String, durationSeconds: Double?, resumeSeconds: Double?)?
     @State private var selectedItemForDetail: JellyfinItem?
     @State private var selectedRatingDetail: RatingDetail?
     @State private var libraryActionError: String?
@@ -76,6 +76,7 @@ struct LibraryView: View {
                     initialResumeSeconds: target.resumeSeconds,
                     playNowHash: target.hash,
                     playNowTmdbId: target.tmdbId,
+                    playNowMediaType: target.mediaType,
                     isGuestPlayback: true
                 )
             }
@@ -104,7 +105,13 @@ struct LibraryView: View {
                 }
             }
         }
-        .libraryActionAlert(message: $libraryActionError)
+        .libraryActionAlert(message: Binding(
+            get: { libraryActionError ?? jellyfin.lastDeleteError },
+            set: {
+                libraryActionError = $0
+                jellyfin.lastDeleteError = $0
+            }
+        ))
         .task {
             jellyfin.prefillServerURLIfNeeded(fromSeerrBaseURL: appState.activeServer?.baseURL)
             if urlInput.isEmpty {
@@ -281,6 +288,7 @@ struct LibraryView: View {
                                         url: url,
                                         hash: pn.hash,
                                         tmdbId: entry.tmdbID,
+                                        mediaType: entry.mediaType.rawValue,
                                         durationSeconds: pn.durationSeconds,
                                         resumeSeconds: (saved?.positionSeconds ?? 0) > 15 ? saved?.positionSeconds : nil
                                     )
@@ -582,7 +590,6 @@ struct LibraryItemDetailSheet: View {
     @State private var episodes: [JellyfinItem] = []
     @State private var isLoadingEpisodes = false
     @State private var confirmDelete = false
-    @State private var isDeleting = false
 
     var body: some View {
         NavigationStack {
@@ -759,29 +766,16 @@ struct LibraryItemDetailSheet: View {
                     Button(role: .destructive) {
                         confirmDelete = true
                     } label: {
-                        if isDeleting {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "trash")
-                                .foregroundStyle(.red)
-                        }
+                        Image(systemName: "trash")
+                            .foregroundStyle(.red)
                     }
-                    .disabled(isDeleting)
                     .accessibilityLabel("Remove from Library")
                 }
             }
             .alert("Remove \"\(item.name)\"?", isPresented: $confirmDelete) {
                 Button("Remove", role: .destructive) {
-                    isDeleting = true
-                    Task {
-                        _ = await HandoffManager.shared.deleteFromLibrary(
-                            item: item,
-                            jellyfin: jellyfin,
-                            routeManager: routeManager
-                        )
-                        isDeleting = false
-                        dismiss()
-                    }
+                    dismiss()
+                    HandoffManager.shared.removeFromLibrary(item: item, jellyfin: jellyfin, routeManager: routeManager)
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {

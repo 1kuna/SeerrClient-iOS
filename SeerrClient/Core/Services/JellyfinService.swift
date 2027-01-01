@@ -63,6 +63,9 @@ public final class JellyfinService {
     public private(set) var continueWatching: [JellyfinItem] = []
     @ObservationIgnored private var removingResumeIDs: Set<String> = []
     @ObservationIgnored private var resumeRevision = 0
+    @ObservationIgnored private var libraryRevision = 0
+    @ObservationIgnored private var pendingDeletionIds: [String: Date] = [:]
+    var lastDeleteError: String?
     public private(set) var movies: [JellyfinItem] = []
     public private(set) var tvShows: [JellyfinItem] = []
     public private(set) var isLoading: Bool = false
@@ -197,6 +200,10 @@ public final class JellyfinService {
         accessToken = nil
         resumeRevision += 1
         removingResumeIDs.removeAll()
+        libraryRevision += 1
+        isLoading = false
+        pendingDeletionIds.removeAll()
+        lastDeleteError = nil
         continueWatching = []
         movies = []
         tvShows = []
@@ -209,9 +216,11 @@ public final class JellyfinService {
     public func refreshLibrary() async {
         guard isConnected, let uid = userId else { return }
         let revision = resumeRevision
+        libraryRevision += 1
+        let request = libraryRevision
         let token = accessToken
         isLoading = true
-        defer { isLoading = false }
+        defer { if request == libraryRevision { isLoading = false } }
 
         do {
             async let resumeTask = fetchItems(
@@ -245,12 +254,14 @@ public final class JellyfinService {
             )
 
             let (resumeItems, movieItems, showItems) = try await (resumeTask, moviesTask, showsTask)
-            guard accessToken == token else { return }
+            guard accessToken == token, request == libraryRevision else { return }
+            let now = Date()
+            pendingDeletionIds = pendingDeletionIds.filter { $0.value > now }
             if resumeRevision == revision {
-                continueWatching = resumeItems.filter { !removingResumeIDs.contains($0.id) }
+                continueWatching = resumeItems.filter { isVisibleInLibrary($0) && !removingResumeIDs.contains($0.id) }
             }
-            movies = movieItems
-            tvShows = showItems
+            movies = movieItems.filter(isVisibleInLibrary)
+            tvShows = showItems.filter(isVisibleInLibrary)
             lastSyncedAt = Date()
             lastError = nil
             // Silently pre-warm the #1 Continue Watching movie so tapping it starts in <500ms
@@ -258,8 +269,54 @@ public final class JellyfinService {
                 prewarmPlayback(for: top)
             }
         } catch {
+            guard request == libraryRevision else { return }
             lastError = error.localizedDescription
             AppLogger.warning("JellyfinService: refreshLibrary failed — \(error)")
+        }
+    }
+
+    private func isVisibleInLibrary(_ item: JellyfinItem) -> Bool {
+        pendingDeletionIds[item.id] == nil && item.seriesId.flatMap { pendingDeletionIds[$0] } == nil
+    }
+
+    @discardableResult
+    func removeFromLibrary(
+        item: JellyfinItem,
+        delete: @escaping @MainActor () async throws -> Void
+    ) -> Task<Void, Never>? {
+        guard pendingDeletionIds[item.id] == nil else { return nil }
+        let token = accessToken
+        lastDeleteError = nil
+        pendingDeletionIds[item.id] = .distantFuture
+        func hide(_ rows: inout [JellyfinItem]) -> [(offset: Int, element: JellyfinItem)] {
+            let removed = rows.enumerated().filter { $0.element.id == item.id || $0.element.seriesId == item.id }
+            rows.removeAll { $0.id == item.id || $0.seriesId == item.id }
+            return removed
+        }
+        let removedMovies = hide(&movies)
+        let removedShows = hide(&tvShows)
+        let removedResume = hide(&continueWatching)
+
+        func restore(_ removed: [(offset: Int, element: JellyfinItem)], in rows: inout [JellyfinItem]) {
+            for (index, row) in removed where !rows.contains(where: { $0.id == row.id }) {
+                rows.insert(row, at: min(index, rows.endIndex))
+            }
+        }
+
+        return Task {
+            do {
+                try await delete()
+                guard accessToken == token, pendingDeletionIds[item.id] != nil else { return }
+                pendingDeletionIds[item.id] = Date().addingTimeInterval(15)
+            } catch {
+                guard accessToken == token, pendingDeletionIds.removeValue(forKey: item.id) != nil else { return }
+                restore(removedMovies, in: &movies)
+                restore(removedShows, in: &tvShows)
+                restore(removedResume.filter { isVisibleInLibrary($0.element) && !removingResumeIDs.contains($0.element.id) },
+                        in: &continueWatching)
+                lastDeleteError = "Couldn’t remove \(item.cleanDisplayName). \(error.localizedDescription)"
+            }
+            await refreshLibrary()
         }
     }
 
@@ -286,7 +343,9 @@ public final class JellyfinService {
             if accessToken == token {
                 resumeRevision += 1
                 removingResumeIDs.remove(item.id)
-                continueWatching.insert(item, at: min(index, continueWatching.endIndex))
+                if isVisibleInLibrary(item) {
+                    continueWatching.insert(item, at: min(index, continueWatching.endIndex))
+                }
             }
             throw error
         }

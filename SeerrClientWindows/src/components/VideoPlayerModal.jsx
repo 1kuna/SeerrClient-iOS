@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, Loader2, AlertTriangle, RefreshCw } from 'lucide-react';
 import PlayerControls, { PlayerTitlebar } from './PlayerControls.jsx';
-import startPlaybackStream from './startPlaybackStream.js';
+import startPlaybackStream, { reportCompletion } from './startPlaybackStream.js';
 import { findActiveCueText, parseVTT } from './vttParser.mjs';
 
 export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext = null, onClose }) {
@@ -9,6 +9,7 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const sessionRef = useRef(null);
+  const progressSession = useRef(null);
   const hideTimerRef = useRef(null);
   const stoppedRef = useRef(false);
   const lastTimeRef = useRef(0);
@@ -153,8 +154,10 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
 
   useEffect(() => {
     let cancelled = false;
+    const playbackId = window.crypto.randomUUID();
+    progressSession.current = playbackId;
     const stopStream = startPlaybackStream({
-      item, volume, videoRef, hlsRef, sessionRef, stoppedRef, lastTimeRef,
+      item, playbackId, volume, videoRef, hlsRef, sessionRef, stoppedRef, lastTimeRef,
       handoffPausedRef, resumeHeartbeatRef,
       onHandedOff: (devName) => {
         setHandedOffTo(devName || 'another device');
@@ -261,6 +264,8 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
         await window.kunaAPI.savePlayNowProgress?.({
           hash: item.playNowHash || '',
           tmdbId: item.tmdbId || null,
+          mediaType: item.mediaType || 'movie',
+          sessionId: progressSession.current,
           title: item.Name || '',
           positionSeconds: secs,
           durationSeconds: item.durationSeconds || (video && Number.isFinite(video.duration) ? video.duration : 0),
@@ -301,6 +306,7 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
           }).catch(() => {}),
         ];
     if (!preserveEncoding) {
+      reqs.push(reportCompletion(item, progressSession.current, secs, video?.duration));
       reqs.push(window.kunaAPI.handoff.clear().catch(() => {}));
       if (sess.playSessionId && sess.deviceId) {
         reqs.push(
@@ -320,11 +326,9 @@ export default function VideoPlayerModal({ item, nextEpisode = null, onPlayNext 
     }
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     // Await Jellyfin stop report (capped at 1.2s) so Continue Watching updates immediately on close
-    await Promise.race([
-      reportStopped(),
-      new Promise((r) => setTimeout(r, 1200)),
-    ]);
-    onClose();
+    const stopped = reportStopped();
+    await Promise.race([stopped, new Promise((r) => setTimeout(r, 1200))]);
+    onClose(stopped);
   }
 
   async function resumeHereFromHandoff() {

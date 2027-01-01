@@ -98,19 +98,6 @@ struct LibraryCardActions: View {
             Label("View Details & Rate", systemImage: "info.circle")
         }
         .disabled(onDetails == nil)
-        if let identity = jellyfin.ratingIdentity(for: item) {
-            Button {
-                Task {
-                    let saved = await HandoffManager.shared.setRating(
-                        tmdbId: identity.tmdbId, mediaType: identity.mediaType,
-                        title: identity.displayTitle, tier: .dislike, jellyfin: jellyfin, toggle: false
-                    )
-                    if !saved { onFailure("Couldn’t save rating. Try again.") }
-                }
-            } label: {
-                Label("Not for me", systemImage: "hand.thumbsdown")
-            }
-        }
         if isContinueWatching {
             Button {
                 Task {

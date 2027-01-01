@@ -45,7 +45,7 @@ class LocalServices(Services):
         if "/Items?" in path:
             return {"Items": [{"Id": "local-film", "Name": "Example", "Type": "Movie",
                                "ProviderIds": {"Tmdb": "121"}, "Genres": ["Drama"],
-                               "ProductionYear": 2020, "UserData": {"Played": True}}]}
+                               "ProductionYear": 2020, "UserData": dict(self.resume)}]}
         if path.endswith("/Items/local-film"):
             return {"Type": "Movie", "ProviderIds": {"Tmdb": "121"}, "Genres": ["Drama"]}
         return None
@@ -143,12 +143,12 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.call(path, body), {"ok": True})
         self.assertEqual(self.services.resume, {"PlaybackPositionTicks": 0, "Played": False})
         self.assertEqual(self.store.progress(), {})
-        self.assertEqual(self.call("/api/history"), before)
         self.assertEqual(movie.read_bytes(), b"fixture media")
         self.assertEqual(self.services.calls, [(
             "jellyfin", "/Users/local-user/Items/local-film/UserData",
             {"method": "POST", "payload": {"PlaybackPositionTicks": 0, "Played": False}, "timeout": 5},
         )] * 2)
+        self.assertEqual(self.call("/api/history"), before)
 
     def test_remove_continue_watching_uses_legacy_played_state_when_needed(self):
         self.services.supports_user_data = False
@@ -389,6 +389,116 @@ class HTTPTests(unittest.TestCase):
         event = history["entries"][0]
         self.assertEqual((event["source"], event["tmdbId"], event["watchedPercent"]),
                          ("watch_progress", "121", 35.0))
+
+    def test_watchlist_removal_follows_manual_watched_and_rating_flags(self):
+        movie = {"tmdbId": 121, "mediaType": "movie", "title": "Example"}
+        series = {"tmdbId": 15, "mediaType": "tv", "title": "Series", "tier": "like"}
+        with patch.object(self.services, "remove_from_watchlist") as remove:
+            self.call("/api/history/watched", {**movie, "watched": False})
+            self.call("/api/history/rating", {**series, "markWatched": False})
+            self.call("/api/history/watched", {**movie, "tmdbId": "invalid", "watched": True})
+            remove.assert_not_called()
+            self.call("/api/history/watched", {**movie, "watched": True})
+            self.call("/api/history/rating", {**series, "markWatched": True})
+        self.assertEqual([call.args for call in remove.call_args_list], [("121", "movie"), ("15", "tv")])
+
+    def test_history_merges_played_jellyfin_media_and_respects_manual_unwatch(self):
+        played_items = [
+            {"Type": "Movie", "ProviderIds": {"Tmdb": "121"}, "UserData": {"Played": True}},
+            {"Type": "Series", "ProviderIds": {"Tmdb": "15"}, "UserData": {"Played": True}},
+            {"Type": "Series", "ProviderIds": {"Tmdb": "16"}, "UserData": {"Played": False}},
+        ]
+        with patch.object(self.services, "jellyfin_items", return_value=played_items):
+            self.assertEqual(self.call("/api/history")["watchedTmdbIds"], [15, 121])
+            self.call("/api/history/watched", {"tmdbId": 121, "watched": False})
+            self.assertEqual(self.call("/api/history")["watchedTmdbIds"], [15])
+        with patch.object(self.services, "jellyfin_items", side_effect=OSError):
+            self.call("/api/history/watched", {"tmdbId": 99, "watched": True, "itemId": "local-film"})
+            self.assertEqual(self.call("/api/history")["watchedTmdbIds"], [99])
+
+    def test_handoff_completion_syncs_jellyfin_and_removes_movie_and_series_from_watchlist(self):
+        def metadata(_token, item_id):
+            return {"mediaType": "tv", "tmdbId": "15"} if item_id == "episode" else {"mediaType": "movie"}
+
+        with (
+            patch.object(self.services, "completion_details", side_effect=metadata),
+            patch.object(self.services, "sync_watched") as sync,
+            patch.object(self.services, "remove_from_watchlist") as remove,
+        ):
+            for item, kind, media_id in [("local-film", "movie", "121"), ("episode", "tv", "15")]:
+                beat = {"itemId": item, "durationSeconds": 100, "playSessionId": "first",
+                        "mediaType": kind, "completionOnly": True}
+                if kind == "movie":
+                    beat["tmdbId"] = media_id
+                self.call("/api/handoff/heartbeat", {**beat, "positionSeconds": 84.9})
+                self.assertEqual(remove.call_count, 0 if kind == "movie" else 1)
+                self.call("/api/handoff/heartbeat", {**beat, "positionSeconds": 85})
+                self.call("/api/handoff/heartbeat", {**beat, "positionSeconds": 95})
+                remove.assert_called_with(media_id, kind)
+                self.assertEqual(sync.call_args.args[1:], (kind, media_id, item, True))
+            self.assertEqual(remove.call_count, 2)
+            self.assertEqual(self.call("/api/history")["watchedTmdbIds"], [15, 121])
+            self.call("/api/handoff/heartbeat", {**beat, "playSessionId": "rewatch", "positionSeconds": 95})
+            self.assertEqual(remove.call_count, 3)
+            self.assertIsNone(self.call("/api/handoff/current")["active"])
+
+    def test_playnow_completion_records_once_per_session_and_removes_from_watchlist(self):
+        completed = threading.Event()
+        progress = {"hash": "sample", "tmdbId": 15, "mediaType": "tv", "title": "Series",
+                    "durationSeconds": 100, "sessionId": "first"}
+        with patch.object(self.services, "remove_from_watchlist", side_effect=lambda *_: completed.set()) as remove:
+            self.call("/api/playnow/progress", {**progress, "positionSeconds": 84.9})
+            remove.assert_not_called()
+            self.call("/api/playnow/progress", {**progress, "positionSeconds": 85})
+            self.assertTrue(completed.wait(2))
+            self.call("/api/playnow/progress", {**progress, "positionSeconds": 99})
+            remove.assert_called_once_with("15", "tv")
+            history = self.call("/api/history")
+            self.assertEqual(history["watchedTmdbIds"], [15])
+            self.assertEqual([entry["source"] for entry in history["entries"]], ["watched_complete"])
+            completed.clear()
+            self.call("/api/playnow/progress", {**progress, "sessionId": "rewatch", "positionSeconds": 90})
+            self.assertTrue(completed.wait(2))
+            self.assertEqual(remove.call_count, 2)
+
+    def test_import_removes_completed_watchlist_matches_from_all_pages_and_ignores_404(self):
+        watched = [{"type": "movie", "watched_at": "2025-12-27", "ids": {"tmdb": 121}},
+                   {"type": "show", "watched_at": "2025-12-28", "ids": {"tmdb": 15}}]
+        payload = {"history": watched, "ratings": [{"type": "movie", "ids": {"tmdb": 44}, "rating": 8}]}
+        requested = []
+        finished = threading.Event()
+
+        def seerr(url, **options):
+            requested.append((url, options))
+            if url.endswith("page=1"):
+                return {"results": [{"tmdbId": 121, "mediaType": "tv"}, {"tmdbId": 44, "mediaType": "movie"}],
+                        "totalPages": 2}
+            if url.endswith("page=2"):
+                return {"results": [{"tmdbId": 15, "mediaType": "tv"}, {"tmdbId": 121, "mediaType": "movie"}],
+                        "totalPages": 2}
+            if len(requested) == 4:
+                finished.set()
+            raise urllib.error.HTTPError(url, 404, "Missing", None, None)
+
+        with (
+            patch.dict("os.environ", {"SEERR_URL": "https://seerr.invalid", "SEERR_API_KEY": "test"}),
+            patch("cinera_server.integrations.request_json", side_effect=seerr),
+        ):
+            self.assertEqual(self.call("/api/import/trakt", payload)["imported"], 3)
+            self.assertTrue(finished.wait(2))
+            self.assertEqual(self.call("/api/import/trakt", payload)["imported"], 0)
+        self.assertEqual({url.split("/watchlist/")[1] for url, _ in requested[2:]},
+                         {"121?mediaType=movie", "15?mediaType=tv"})
+        self.assertTrue(all(opts["headers"] == {"X-Api-Key": "test"} for _, opts in requested))
+        self.assertTrue(all(opts["method"] == "DELETE" for _, opts in requested[2:]))
+
+    def test_watchlist_mutations_skip_unconfigured_seerr_and_invalid_ids(self):
+        with patch("cinera_server.integrations.request_json") as request:
+            self.services.remove_imported_from_watchlist({("121", "movie")})
+            self.services.remove_from_watchlist("121", "movie")
+            with patch.dict("os.environ", {"SEERR_URL": "https://seerr.invalid", "SEERR_API_KEY": "test"}):
+                self.services.remove_from_watchlist("not-numeric", "movie")
+            request.assert_not_called()
 
     def test_history_progress_telemetry_and_delete(self):
         self.call("/api/history/watched", {"tmdbId": 121, "title": "Example", "itemId": "local-film"})

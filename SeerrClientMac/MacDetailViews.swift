@@ -77,7 +77,7 @@ struct MacSeerrDetailView: View {
                     let watched = HandoffManager.shared.isWatched(tmdbId: item.id)
                     Button {
                         Task {
-                            _ = await HandoffManager.shared.setWatched(
+                            let saved = await HandoffManager.shared.setWatched(
                                 tmdbId: item.id,
                                 mediaType: item.isTV ? "tv" : "movie",
                                 title: item.displayTitle,
@@ -85,6 +85,7 @@ struct MacSeerrDetailView: View {
                                 itemId: jellyfinMatch?.id,
                                 jellyfin: jellyfin
                             )
+                            if saved && !watched { await seerr.removeFromWatchlist(tmdbId: item.id, isTV: item.isTV) }
                         }
                     } label: {
                         Label(watched ? "Watched" : "Mark Watched", systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle")
@@ -177,6 +178,7 @@ struct MacSeerrDetailView: View {
 struct MacLibraryDetailView: View {
     @Environment(JellyfinService.self) private var jellyfin
     @Environment(NetworkRouteManager.self) private var routeManager
+    @Environment(TVSeerrService.self) private var seerr
 
     let item: JellyfinItem
     let onClose: () -> Void
@@ -184,7 +186,6 @@ struct MacLibraryDetailView: View {
 
     @State private var episodes: [JellyfinItem] = []
     @State private var confirmDelete = false
-    @State private var isDeleting = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -238,7 +239,7 @@ struct MacLibraryDetailView: View {
                                 let watched = HandoffManager.shared.isWatched(tmdbId: tmdb)
                                 Button {
                                     Task {
-                                        _ = await HandoffManager.shared.setWatched(
+                                        let saved = await HandoffManager.shared.setWatched(
                                             tmdbId: tmdb,
                                             mediaType: item.isSeries ? "tv" : "movie",
                                             title: item.cleanDisplayName,
@@ -247,6 +248,7 @@ struct MacLibraryDetailView: View {
                                             jellyfin: jellyfin,
                                             routeManager: routeManager
                                         )
+                                        if saved && !watched { await seerr.removeFromWatchlist(tmdbId: tmdb, isTV: item.isSeries) }
                                     }
                                 } label: {
                                     Label(watched ? "Watched" : "Mark Watched", systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle")
@@ -258,15 +260,10 @@ struct MacLibraryDetailView: View {
                             Button(role: .destructive) {
                                 confirmDelete = true
                             } label: {
-                                if isDeleting {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Label("Remove", systemImage: "trash")
-                                }
+                                Label("Remove", systemImage: "trash")
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.large)
-                            .disabled(isDeleting)
                         }
                         .padding(.top, 6)
 
@@ -374,12 +371,8 @@ struct MacLibraryDetailView: View {
         }
         .alert("Remove \"\(item.cleanDisplayName)\"?", isPresented: $confirmDelete) {
             Button("Remove", role: .destructive) {
-                isDeleting = true
-                Task {
-                    _ = await HandoffManager.shared.deleteFromLibrary(item: item, jellyfin: jellyfin, routeManager: routeManager)
-                    isDeleting = false
-                    onClose()
-                }
+                onClose()
+                HandoffManager.shared.removeFromLibrary(item: item, jellyfin: jellyfin, routeManager: routeManager)
             }
             Button("Cancel", role: .cancel) {}
         } message: {

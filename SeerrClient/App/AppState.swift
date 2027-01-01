@@ -62,6 +62,7 @@ final class AppState {
     /// this cache so the bookmark icon is correct immediately on open, without
     /// requiring a separate network call.
     var watchlistedTmdbIds: Set<Int> = []
+    private var watchlistRevision = 0
 
     /// Set after a local watchlist toggle succeeds so the Watchlist tab knows it
     /// should perform a targeted re-sync the next time it becomes visible.
@@ -122,6 +123,7 @@ final class AppState {
         activeServerCapabilities = resolvedCapabilities
         currentUser = nil
         authError = nil
+        watchlistRevision += 1
         watchlistedTmdbIds = []
         watchlistNeedsRefresh = false
         apiClient = SeerrAPIClient(server: selectedServer, serverStore: serverStore)
@@ -154,6 +156,7 @@ final class AppState {
     /// starts as unfilled until the user explicitly toggles it.
     func loadWatchlistCache() async {
         guard activeServerCapabilities?.supportsWatchlistRead ?? false else {
+            watchlistRevision += 1
             watchlistedTmdbIds = []
             watchlistNeedsRefresh = false
             AppLogger.info("AppState: skipping watchlist cache — backend does not expose watchlist read")
@@ -161,8 +164,11 @@ final class AppState {
         }
         guard let client = apiClient else { return }
         let repo = DiscoverRepository(apiClient: client)
+        watchlistRevision += 1
+        let revision = watchlistRevision
         do {
             let ids = try await repo.fetchAllWatchlistTmdbIds()
+            guard watchlistRevision == revision else { return }
             watchlistedTmdbIds = ids
             watchlistNeedsRefresh = false
             AppLogger.info("AppState: watchlist cache loaded — \(ids.count) item(s)")
@@ -176,6 +182,7 @@ final class AppState {
     /// This keeps the bookmark cache accurate immediately and signals the
     /// Watchlist tab to reconcile/refresh its paginated content.
     func recordWatchlistMembershipChange(tmdbId: Int, isOnWatchlist: Bool) {
+        watchlistRevision += 1
         if isOnWatchlist {
             watchlistedTmdbIds.insert(tmdbId)
         } else {
@@ -191,6 +198,7 @@ final class AppState {
         currentUser = nil
         authError = nil
         isAuthenticating = false
+        watchlistRevision += 1
         watchlistedTmdbIds = []
         watchlistNeedsRefresh = false
         AppLogger.info("AppState: signed out from '\(activeServer?.displayName ?? "unknown")'")
@@ -208,6 +216,7 @@ final class AppState {
         apiClient = nil
         authError = nil
         isAuthenticating = false
+        watchlistRevision += 1
         watchlistedTmdbIds = []
         watchlistNeedsRefresh = false
         AppLogger.info("AppState: returned to server list")

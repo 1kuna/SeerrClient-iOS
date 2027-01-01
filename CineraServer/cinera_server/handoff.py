@@ -9,6 +9,7 @@ import time
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from .db import timestamp
+from .integrations import watchlist_media_id
 
 
 def response(payload, status=200):
@@ -37,24 +38,34 @@ class Handoff:
         self.playback = {}
 
     def _track_playback(self, data, item_id, progress, token, user_id, now):
-        key = user_id, item_id
+        session_id = data.get("playSessionId")
+        key = user_id, item_id, session_id if isinstance(session_id, str) else None
         stage = int(progress >= 0.25) + int(progress > 0.55) + int(progress >= 0.85)
         with self.lock:
             previous = self.playback.pop(key, None)
-            self.playback[key] = (stage, now)
+            if previous:
+                previous_stage, previous_time, finished = previous
+                if previous_stage == 3 and (key[2] or stage == 3):
+                    self.playback[key] = (previous_stage, now, finished)
+                    return finished
+                if stage == previous_stage and now - previous_time < 6 * 3600:
+                    self.playback[key] = (stage, now, finished)
+                    return finished
+            finished = threading.Event()
+            self.playback[key] = (stage, now, finished)
             if len(self.playback) > 2048:
                 self.playback.pop(next(iter(self.playback)))
-            if (previous is None and stage == 0 and not data.get("seriesName")) or (
-                previous and previous[0] == stage and (stage == 3 or now - previous[1] < 6 * 3600)
-            ):
-                return
+            if previous is None and stage == 0 and not data.get("seriesName"):
+                return None
 
+        media_id = watchlist_media_id(data.get("tmdbId"))
         event = {
             "ts": timestamp(), "source": "watched_complete" if stage == 3 else "watch_progress",
             "itemId": item_id,
             "userId": user_id, "title": data.get("seriesName") or data.get("title") or "",
             "episodeTitle": data.get("title") if data.get("seriesName") else None,
-            "mediaType": "tv" if data.get("seriesName") else "movie",
+            "mediaType": "tv" if data.get("seriesName") or data.get("mediaType") == "tv" else "movie",
+            "tmdbId": media_id,
             "watchedPercent": round(progress * 100, 1) if stage == 3 else min(progress * 100, 84.9),
             "completed": stage == 3,
         }
@@ -64,16 +75,27 @@ class Handoff:
                 event_id = self.store.record_event(event)
             except Exception as exc:
                 with self.lock:
-                    if self.playback.get(key) == (stage, now):
+                    if self.playback.get(key, (None, None, None))[2] is finished:
                         self.playback.pop(key)
+                finished.set()
                 logging.warning("Could not record playback event (%s)", type(exc).__name__)
                 return
+            details = {}
             try:
                 details = self.services.completion_details(token, item_id)
                 if details.get("tmdbId"):
                     self.store.enrich_event(event_id, details)
             except Exception as exc:
                 logging.warning("Could not enrich playback event (%s)", type(exc).__name__)
+            try:
+                if stage == 3:
+                    resolved_id = details.get("tmdbId") or media_id
+                    kind = details.get("mediaType") or event["mediaType"]
+                    self.services.sync_watched(token, kind, resolved_id, item_id, True)
+                    if resolved_id:
+                        self.services.remove_from_watchlist(resolved_id, kind)
+            finally:
+                finished.set()
 
         worker = threading.Thread(target=record_playback, daemon=True)
         try:
@@ -82,6 +104,7 @@ class Handoff:
             with self.lock:
                 self.playback.pop(key, None)
             raise
+        return finished
 
     def current(self, user_id):
         now = time.time()
@@ -102,8 +125,15 @@ class Handoff:
             duration = float(data.get("durationSeconds") or 0)
             if not math.isfinite(pos) or not math.isfinite(duration):
                 raise ValueError("Invalid playback position or duration")
-            stream_url = strip_stream_credentials(data.get("streamURL"))
+            item_id = str(data.get("itemId") or "")
             now = time.time()
+            if data.get("completionOnly") is True:
+                if item_id and item_id != "playnow" and duration > 60 and pos / duration >= 0.85:
+                    finished = self._track_playback(data, item_id, min(1, pos / duration), token, user_id, now)
+                    if finished:
+                        finished.wait(timeout=3)
+                return response({"ok": True, "shouldPause": False})
+            stream_url = strip_stream_credentials(data.get("streamURL"))
             with self.lock:
                 state = self.sessions.setdefault(user_id, {
                     "active": None, "pauseTargetDeviceId": None, "pauseByDeviceName": None,
@@ -131,7 +161,6 @@ class Handoff:
                         "streamCodec": data.get("streamCodec", "h264"),
                         "updatedAt": now,
                     }
-            item_id = str(data.get("itemId") or "")
             if item_id and item_id != "playnow" and duration > 60 and pos > 0:
                 self._track_playback(data, item_id, min(1, pos / duration), token, user_id, now)
             return response({"ok": True, "shouldPause": False})

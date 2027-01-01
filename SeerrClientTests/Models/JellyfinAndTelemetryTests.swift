@@ -18,6 +18,49 @@ final class JellyfinAndTelemetryTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testOptimisticSeriesDeletionSuppressesStaleRefreshAndRestoresOnFailure() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["serverURL", "userId", "username", "accessToken", "deviceId"].map { "SeerrClient.jellyfin.\($0)" }
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) }
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DeletionLibraryURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let service = JellyfinService(session: session)
+        service.isFullscreenPlaybackActive = true
+        try await service.signIn(url: "https://library.invalid", username: "viewer", password: "fixture")
+        let series = try XCTUnwrap(service.tvShows.first)
+        XCTAssertEqual(service.continueWatching.map(\.id), ["episode", "movie"])
+
+        let gate = AsyncStream<Void>.makeStream()
+        let deletion = try XCTUnwrap(service.removeFromLibrary(item: series) {
+            for await _ in gate.stream { break }
+            throw URLError(.cannotConnectToHost)
+        })
+        XCTAssertTrue(service.tvShows.isEmpty)
+        XCTAssertEqual(service.continueWatching.map(\.id), ["movie"])
+        XCTAssertEqual(service.movies.map(\.id), ["movie"])
+
+        await service.refreshLibrary()
+        XCTAssertTrue(service.tvShows.isEmpty)
+        XCTAssertEqual(service.continueWatching.map(\.id), ["movie"])
+
+        gate.continuation.finish()
+        await deletion.value
+        XCTAssertEqual(service.tvShows.map(\.id), ["series"])
+        XCTAssertEqual(service.continueWatching.map(\.id), ["episode", "movie"])
+        XCTAssertTrue(service.lastDeleteError?.contains("Couldn’t remove Example Series") == true)
+
+        let retry = try XCTUnwrap(service.removeFromLibrary(item: series) {})
+        await retry.value
+        XCTAssertTrue(service.tvShows.isEmpty)
+        XCTAssertEqual(service.continueWatching.map(\.id), ["movie"])
+    }
+
     func testJellyfinItemMetadataCalculations() {
         let item = JellyfinItem(
             id: "abc123",
@@ -142,4 +185,36 @@ final class JellyfinAndTelemetryTests: XCTestCase {
         XCTAssertEqual(ActiveDownloadEntry.formatDuration(252), "4m 12s left")
         XCTAssertEqual(ActiveDownloadEntry.formatDuration(3900), "1h 5m left")
     }
+}
+
+
+private final class DeletionLibraryURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, url.host == "library.invalid" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        let payload: String
+        if url.path == "/Users/AuthenticateByName" {
+            payload = #"{"AccessToken":"fixture","User":{"Id":"viewer"}}"#
+        } else if url.path.hasSuffix("/Resume") {
+            payload = #"{"Items":[{"Id":"episode","Name":"Pilot","Type":"Episode","SeriesId":"series"},{"Id":"movie","Name":"Film","Type":"Movie"}]}"#
+        } else if url.query?.contains("IncludeItemTypes=Series") == true {
+            payload = #"{"Items":[{"Id":"series","Name":"Example Series","Type":"Series"}]}"#
+        } else {
+            payload = #"{"Items":[{"Id":"movie","Name":"Film","Type":"Movie"}]}"#
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

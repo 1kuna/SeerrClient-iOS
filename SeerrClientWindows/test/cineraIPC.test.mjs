@@ -146,3 +146,24 @@ test('Continue Watching removal never sends a download ID to the media server', 
   assert.equal((await cinera.removeFromContinueWatching({ itemId: 'playnow', hash: 'fixture-hash' })).ok, false);
   assert.deepEqual(requests, ['/api/continue-watching/remove']);
 });
+
+test('watched and Play Now reports retain media identity and playback session', async () => {
+  const requests = [];
+  const api = loadBridge(async (url, options) => {
+    const parsed = new URL(url);
+    assert.equal(parsed.searchParams.get('api_key'), 'fixture+token&more');
+    requests.push([parsed.pathname, JSON.parse(options.body)]);
+    return Response.json({ ok: true });
+  });
+  const watched = { tmdbId: 121, mediaType: 'movie', watched: true, itemId: 'fixture-item' };
+  const progress = { tmdbId: 15, mediaType: 'tv', sessionId: 'playback', positionSeconds: 85, durationSeconds: 100 };
+  const heartbeat = { itemId: 'fixture-item', playSessionId: 'playback', completionOnly: true };
+  await api.history.setWatched(watched);
+  await api.savePlayNowProgress(progress);
+  await api.handoff.heartbeat(heartbeat);
+  assert.deepEqual(requests, [
+    ['/api/history/watched', watched],
+    ['/api/playnow/progress', progress],
+    ['/api/handoff/heartbeat', { ...heartbeat, deviceId: 'fixture-device', deviceName: 'Windows PC', platform: 'windows' }],
+  ]);
+});

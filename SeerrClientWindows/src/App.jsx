@@ -20,6 +20,18 @@ function ratingKey(item) {
   return `${kind}-${Number(item.id)}`;
 }
 
+function matchesDeletion(item, id) {
+  return item.Id === id || item.SeriesId === id;
+}
+
+function restoreLibraryRows(rows, removed) {
+  const updated = [...rows];
+  for (const { item, index } of removed) {
+    if (!updated.some((row) => row.Id === item.Id)) updated.splice(index, 0, item);
+  }
+  return updated;
+}
+
 export default function App() {
   const [cfg, setCfg] = useState(null);
   const [tab, setTab] = useState('discover');
@@ -53,6 +65,8 @@ export default function App() {
   const [libShows, setLibShows] = useState([]);
   const [libFilter, setLibFilter] = useState('all');
   const [watchlist, setWatchlist] = useState([]);
+  const watchlistRemovals = useRef(new Set());
+  const watchlistRequest = useRef(0);
   const [watchedIds, setWatchedIds] = useState(() => new Set());
   const [ratingsByKey, setRatingsByKey] = useState({});
   const historyRequest = useRef(0);
@@ -73,7 +87,7 @@ export default function App() {
   const [selectedSeries, setSelectedSeries] = useState(null);
   const [seriesEpisodes, setSeriesEpisodes] = useState([]);
   const [confirmDeleteItem, setConfirmDeleteItem] = useState(null);
-  const [deletingLibraryItem, setDeletingLibraryItem] = useState(false);
+  const pendingDeleteIds = useRef(new Map());
   const [handoffRemote, setHandoffRemote] = useState(null);
   const [handoffWarmURL, setHandoffWarmURL] = useState(null);
   const prewarmMapRef = useRef(new Map());
@@ -129,9 +143,14 @@ export default function App() {
       window.kunaAPI.jellyfin({ path: `/Users/${uid}/Items?IncludeItemTypes=Series&Recursive=true&SortBy=DateCreated,SortName&SortOrder=Descending&Fields=${fields}` }).catch(() => ({ Items: [] })),
     ]);
     if (request !== libraryRequest.current) return;
-    const resumeItems = (cw.Items || []).filter((item) => !resumeRemovals.current.has(item.Id));
-    const movies = mv.Items || [];
-    const shows = tv.Items || [];
+    const now = Date.now();
+    for (const [id, until] of pendingDeleteIds.current) {
+      if (until <= now) pendingDeleteIds.current.delete(id);
+    }
+    const visible = (item) => !pendingDeleteIds.current.has(item.Id) && !pendingDeleteIds.current.has(item.SeriesId);
+    const resumeItems = (cw.Items || []).filter((item) => visible(item) && !resumeRemovals.current.has(item.Id));
+    const movies = (mv.Items || []).filter(visible);
+    const shows = (tv.Items || []).filter(visible);
     libraryRef.current = { movies, shows };
     setContinueWatching(resumeItems);
     setLibMovies(movies);
@@ -167,6 +186,7 @@ export default function App() {
   }, []);
 
   const refreshWatchlist = useCallback(async () => {
+    const request = ++watchlistRequest.current;
     try {
       const first = await window.kunaAPI.seerr({ path: '/api/v1/discover/watchlist?page=1' });
       const totalPages = Math.max(1, first?.totalPages || 1);
@@ -199,7 +219,9 @@ export default function App() {
           }
         })
       );
-      setWatchlist(hydrated);
+      if (request === watchlistRequest.current) {
+        setWatchlist(hydrated.filter((item) => !watchlistRemovals.current.has(ratingKey(item))));
+      }
     } catch (_) {}
   }, []);
 
@@ -209,6 +231,7 @@ export default function App() {
   }, [watchlist]);
 
   const toggleWatchlist = useCallback(async (item) => {
+    if (watchlistRemovals.current.has(ratingKey(item))) return;
     const kind = item.mediaType === 'tv' || (!item.title && !!item.name) ? 'tv' : 'movie';
     if (isInWatchlist(item)) {
       try {
@@ -250,7 +273,10 @@ export default function App() {
 
   const toggleWatched = useCallback(async (item, jellyfinItemId) => {
     const tmdbId = Number(item.id);
-    if (!Number.isFinite(tmdbId)) return;
+    if (!Number.isSafeInteger(tmdbId) || tmdbId <= 0) return;
+    const key = ratingKey(item);
+    const removals = watchlistRemovals.current;
+    if (removals.has(key)) return;
     const nextWatched = !watchedIds.has(tmdbId);
     const kind = item.mediaType === 'tv' || (!item.title && !!item.name) ? 'tv' : 'movie';
     setWatchedIds((prev) => {
@@ -259,24 +285,47 @@ export default function App() {
       else next.delete(tmdbId);
       return next;
     });
+    if (nextWatched) {
+      removals.add(key);
+      ++watchlistRequest.current;
+      setWatchlist((prev) => prev.filter((row) => ratingKey(row) !== key));
+    }
     try {
-      await window.kunaAPI.history?.setWatched({
+      const result = await window.kunaAPI.history?.setWatched({
         tmdbId,
         mediaType: kind,
         title: item.title || item.name || '',
         watched: nextWatched,
-        jellyfinItemId: jellyfinItemId || null,
+        itemId: jellyfinItemId || null,
       });
+      if (!result?.ok) throw new Error('Couldn’t update watched status');
       if (jellyfinItemId) refreshLibrary();
     } catch (_) {
+      if (watchlistRemovals.current !== removals) return;
+      removals.delete(key);
+      if (nextWatched) void refreshWatchlist();
       setWatchedIds((prev) => {
         const next = new Set(prev);
         if (nextWatched) next.delete(tmdbId);
         else next.add(tmdbId);
         return next;
       });
+      return;
     }
-  }, [watchedIds, refreshLibrary]);
+    if (!nextWatched || watchlistRemovals.current !== removals) return;
+    let shouldRefresh = false;
+    try {
+      await window.kunaAPI.seerr({ method: 'DELETE', path: `/api/v1/watchlist/${tmdbId}?mediaType=${kind}` });
+    } catch (error) {
+      shouldRefresh = seerrHttpStatus(error) !== 404;
+    } finally {
+      if (watchlistRemovals.current === removals) {
+        ++watchlistRequest.current;
+        removals.delete(key);
+        if (shouldRefresh) void refreshWatchlist();
+      }
+    }
+  }, [watchedIds, refreshLibrary, refreshWatchlist]);
 
   const lastRecRefreshAtRef = useRef(0);
   const recDebounceRef = useRef(null);
@@ -494,6 +543,9 @@ export default function App() {
     await window.kunaAPI.auth.signOut();
     ++libraryRequest.current;
     resumeRemovals.current = new Set();
+    pendingDeleteIds.current = new Map();
+    watchlistRemovals.current = new Set();
+    ++watchlistRequest.current;
     setRemovingDownloadResumes(new Set());
     ++recommendationRequest.current;
     setRecommendationShelves([]);
@@ -567,10 +619,50 @@ export default function App() {
     if (target) setSelectedSeerrItem(target);
   }
 
-  async function dislikeLibraryItem(item) {
-    const target = libraryDetailItem(item);
-    if (target && !(await setRating(target, 'dislike', { toggle: false }))) {
-      setToast({ title: 'Couldn’t save rating', body: 'Try again.' });
+  async function removeFromLibrary(target) {
+    setConfirmDeleteItem(null);
+    const pending = pendingDeleteIds.current;
+    if (pending.has(target.Id)) return;
+    const matches = (item) => matchesDeletion(item, target.Id);
+    const snapshot = (rows) => rows.flatMap((item, index) => matches(item) ? [{ item, index }] : []);
+    const removedMovies = snapshot(libMovies);
+    const removedShows = snapshot(libShows);
+    const removedResume = snapshot(continueWatching);
+    const hide = (rows) => rows.filter((item) => !matches(item));
+    pending.set(target.Id, Infinity);
+    setLibMovies(hide);
+    setLibShows(hide);
+    setContinueWatching(hide);
+    setSelectedSeries((item) => item && matches(item) ? null : item);
+    libraryRef.current = {
+      movies: hide(libraryRef.current.movies),
+      shows: hide(libraryRef.current.shows),
+    };
+
+    try {
+      const tmdbId = target.ProviderIds?.Tmdb || target.ProviderIds?.tmdb;
+      const result = await window.kunaAPI.deleteFromLibrary({
+        tmdbId: tmdbId ? Number(tmdbId) : null,
+        mediaType: target.Type === 'Series' ? 'tv' : 'movie',
+        title: target.Name,
+      });
+      const detail = result?.deleted?.arrError;
+      if (!result?.ok || detail) throw new Error(detail || 'The server could not remove this title.');
+      if (pendingDeleteIds.current !== pending) return;
+      pending.set(target.Id, Date.now() + 15000);
+      void refreshLibrary();
+      void refreshDownloads();
+    } catch (error) {
+      if (pendingDeleteIds.current !== pending) return;
+      pending.delete(target.Id);
+      setLibMovies((rows) => restoreLibraryRows(rows, removedMovies));
+      setLibShows((rows) => restoreLibraryRows(rows, removedShows));
+      setContinueWatching((rows) => restoreLibraryRows(rows, removedResume));
+      libraryRef.current = {
+        movies: restoreLibraryRows(libraryRef.current.movies, removedMovies),
+        shows: restoreLibraryRows(libraryRef.current.shows, removedShows),
+      };
+      setToast({ title: `Couldn’t remove ${target.Name}`, body: error?.message || 'Try again.', error: true });
     }
   }
 
@@ -740,7 +832,6 @@ export default function App() {
                 onConfirmDelete={setConfirmDeleteItem}
                 canRate={(item) => libraryDetailItem(item) !== null}
                 onDetails={openDetailsForLibraryItem}
-                onDislike={dislikeLibraryItem}
                 onRemoveResume={removeFromContinueWatching}
                 removingDownloadResumes={removingDownloadResumes}
               />
@@ -835,7 +926,7 @@ export default function App() {
           movingRequestIds={movingRequestIds}
           moveQueuedToWatchlist={moveQueuedToWatchlist}
           onDismiss={() => setToast(null)}
-          onView={() => { setTab('downloads'); setToast(null); }}
+          onView={toast.error ? undefined : () => { setTab('downloads'); setToast(null); }}
         />
       )}
 
@@ -942,7 +1033,7 @@ export default function App() {
       {/* Confirm Remove from Library Modal */}
       {confirmDeleteItem && (
         <div
-          onClick={() => !deletingLibraryItem && setConfirmDeleteItem(null)}
+          onClick={() => setConfirmDeleteItem(null)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -969,38 +1060,16 @@ export default function App() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <button
                 className="btn-secondary"
-                disabled={deletingLibraryItem}
                 onClick={() => setConfirmDeleteItem(null)}
               >
                 Cancel
               </button>
               <button
                 className="btn-primary"
-                disabled={deletingLibraryItem}
                 style={{ background: '#dc2626', borderColor: '#ef4444' }}
-                onClick={async () => {
-                  const target = confirmDeleteItem;
-                  setDeletingLibraryItem(true);
-                  try {
-                    const tmdbId = target.ProviderIds?.Tmdb || target.ProviderIds?.tmdb || null;
-                    await window.kunaAPI.deleteFromLibrary({
-                      tmdbId: tmdbId ? Number(tmdbId) : null,
-                      mediaType: target.Type === 'Series' ? 'tv' : 'movie',
-                      title: target.Name,
-                    });
-                    setLibMovies((prev) => prev.filter((m) => m.Id !== target.Id));
-                    setLibShows((prev) => prev.filter((s) => s.Id !== target.Id));
-                    setContinueWatching((prev) => prev.filter((c) => c.Id !== target.Id && c.SeriesId !== target.Id));
-                    setConfirmDeleteItem(null);
-                    setTimeout(() => refreshLibrary(), 2500);
-                  } catch (err) {
-                    alert(err?.message || 'Failed to remove from library');
-                  } finally {
-                    setDeletingLibraryItem(false);
-                  }
-                }}
+                onClick={() => void removeFromLibrary(confirmDeleteItem)}
               >
-                {deletingLibraryItem ? 'Removing…' : 'Remove'}
+                Remove
               </button>
             </div>
           </div>
@@ -1013,11 +1082,15 @@ export default function App() {
           item={playingItem}
           nextEpisode={nextEpisode}
           onPlayNext={(ep) => startPlayback(ep)}
-          onClose={() => {
+          onClose={(stopped) => {
             setPlayingItem(null);
             setNextEpisode(null);
             refreshLibrary();
             refreshDownloads();
+            void Promise.resolve(stopped).finally(() => {
+              refreshWatchlist();
+              refreshWatched();
+            });
           }}
         />
       )}

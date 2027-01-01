@@ -221,7 +221,21 @@ public final class TvShowDetailViewModel {
     /// Uses optimistic UI — the state flips immediately, then the API call confirms.
     /// If the call fails the state is reverted and a log warning is emitted.
     /// Uses the TMDB TV show ID directly; no Seerr media record is required.
+    func syncWatchlistMembership(_ isMember: Bool) {
+        guard !isTogglingWatchlist else { return }
+        isOnWatchlist = isMember
+    }
+
     public func toggleWatchlist() {
+        updateWatchlist()
+    }
+
+    func removeWatchedFromWatchlist() {
+        guard isOnWatchlist else { return }
+        updateWatchlist(notifyImmediately: true)
+    }
+
+    private func updateWatchlist(notifyImmediately: Bool = false) {
         guard allowsWatchlistMutations else {
             AppLogger.info("TvShowDetailViewModel: watchlist mutation skipped — unsupported by active backend")
             return
@@ -235,6 +249,7 @@ public final class TvShowDetailViewModel {
         let wasOnWatchlist = isOnWatchlist
         isOnWatchlist = !wasOnWatchlist      // Optimistic update
         isTogglingWatchlist = true
+        if notifyImmediately { onWatchlistChanged?(tvId, !wasOnWatchlist) }
 
         Task {
             defer { isTogglingWatchlist = false }
@@ -247,10 +262,11 @@ public final class TvShowDetailViewModel {
                     AppLogger.info("TvShowDetailViewModel: added TV \(tvId) to watchlist")
                 }
                 // Notify the view so AppState.watchlistedTmdbIds stays in sync.
-                onWatchlistChanged?(tvId, !wasOnWatchlist)
+                if !notifyImmediately { onWatchlistChanged?(tvId, !wasOnWatchlist) }
             } catch {
                 // Revert on failure
                 isOnWatchlist = wasOnWatchlist
+                if notifyImmediately { onWatchlistChanged?(tvId, wasOnWatchlist) }
                 AppLogger.warning("TvShowDetailViewModel: watchlist toggle failed for TV \(tvId) — \(error)")
             }
         }

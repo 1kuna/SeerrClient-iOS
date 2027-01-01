@@ -72,6 +72,8 @@ struct UnifiedDownload: Identifiable {
     let speedBytesPerSec: Double?
     let etaSeconds: Int?
     let playNow: PlayNowItem?
+    var tmdbId: Int? = nil
+    var mediaType: String? = nil
 
     var formattedSpeed: String? {
         guard let bps = speedBytesPerSec, bps > 1024 else { return nil }
@@ -102,7 +104,9 @@ struct UnifiedDownload: Identifiable {
                 progress: pn?.progress ?? dl.progress,
                 speedBytesPerSec: pn?.dlspeed,
                 etaSeconds: pn?.eta,
-                playNow: pn
+                playNow: pn,
+                tmdbId: dl.tmdbId,
+                mediaType: dl.mediaType
             ))
         }
 
