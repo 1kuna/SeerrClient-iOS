@@ -175,3 +175,21 @@ class RecommendationV2Tests(unittest.TestCase):
         top, related = recommend(self.store, fetcher, now=NOW)["shelves"]
         self.assertEqual(len(top["items"]), 1)
         self.assertEqual(len(related["items"]), 2)
+
+    def test_loved_and_liked_titles_are_excluded_from_recommendations(self):
+        loved = movie(10, "Project Hail Mary", genreIds=[878], genres=["Sci-Fi"])
+        liked = movie(11, "Arrival", genreIds=[878], genres=["Sci-Fi"])
+        unseen = movie(12, "The Expanse", genreIds=[878], genres=["Sci-Fi"])
+        self.rate(loved, "love")
+        self.rate(liked, "like")
+        fetcher = Fetcher(
+            [loved, liked, unseen],
+            related={10: [loved, liked, unseen], 11: [loved, liked, unseen]},
+            trending={"movie": [loved, liked, unseen]},
+        )
+        result = recommend(self.store, fetcher, now=NOW)
+        for shelf in result["shelves"]:
+            ids = {item["tmdbId"] for item in shelf["items"]}
+            self.assertNotIn(10, ids)
+            self.assertNotIn(11, ids)
+            self.assertIn(12, ids)

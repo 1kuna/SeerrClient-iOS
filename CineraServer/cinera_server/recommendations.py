@@ -195,7 +195,7 @@ def recommend(store: Store, fetcher, library_ids=(), now: datetime | None = None
     history = store.history()
     signals = list(_signals(history, now))
     excluded = _excluded(library_ids, history["watched"])
-    excluded.update(identity for identity, _, signal, _ in signals if signal == "dislike")
+    excluded.update(identity for identity, _, signal, _ in signals if signal in ("dislike", "like", "love"))
     excluded_titles = {(kind, identity[6:].rsplit(":", 1)[0]) for kind, identity in excluded
                        if identity.startswith("title:")}
 
@@ -337,6 +337,20 @@ def recommend(store: Store, fetcher, library_ids=(), now: datetime | None = None
         total = affinity + quality_bonus + sum(strength for strength, _ in pools.values())
         return total, {**item, "reason": reason}
 
+    # Pre-rank candidates using list-level fields so cold requests only hydrate top candidates.
+    def pre_score(pair):
+        identity, item = pair
+        traits = _features(item)
+        affinity = sum(scores[key] for key in traits) / sqrt(max(1, len(traits)))
+        pool_sum = sum(strength for strength, _ in sources[identity].values())
+        avg = _number(item.get("voteAverage"), 6.5)
+        return affinity + pool_sum + (avg - 6.5) * 0.2
+
+    ordered_candidates = sorted(candidates.items(), key=pre_score, reverse=True)
+    hydrate_limit = 32
+    to_hydrate = ordered_candidates[:hydrate_limit]
+    passthrough = ordered_candidates[hydrate_limit:]
+
     with ThreadPoolExecutor(max_workers=8) as workers:
         def candidate_details(pair):
             identity, item = pair
@@ -345,9 +359,14 @@ def recommend(store: Store, fetcher, library_ids=(), now: datetime | None = None
                 info["title"] = item["title"]
             return info
 
-        enriched = workers.map(candidate_details, candidates.items())
-        ranked = {identity: result for identity, item in zip(candidates, enriched)
-                  if (result := rank(identity, item)) is not None}
+        enriched = list(workers.map(candidate_details, to_hydrate))
+        ranked = {}
+        for (identity, _), item in zip(to_hydrate, enriched):
+            if (result := rank(identity, item)) is not None:
+                ranked[identity] = result
+        for identity, item in passthrough:
+            if (result := rank(identity, item)) is not None:
+                ranked[identity] = result
 
     prefix_collections = defaultdict(set)
     for _, item in ranked.values():

@@ -272,38 +272,86 @@ export default function App() {
     }
   }, [watchedIds, refreshLibrary]);
 
-  const refreshRecommendations = useCallback(async () => {
+  const lastRecRefreshAtRef = useRef(0);
+  const recDebounceRef = useRef(null);
+
+  const refreshRecommendations = useCallback(async ({ force = false } = {}) => {
+    const now = Date.now();
+    if (!force && now - lastRecRefreshAtRef.current < 10000) return;
     const request = ++recommendationRequest.current;
-    let shelves = [];
     try {
       const result = await window.kunaAPI.cinera?.recommendations();
-      shelves = result?.shelves || [];
-    } catch (_) {}
-    if (request === recommendationRequest.current) setRecommendationShelves(shelves);
+      if (request !== recommendationRequest.current) return;
+      if (result?.ok === false || !Array.isArray(result?.shelves)) return;
+      lastRecRefreshAtRef.current = Date.now();
+      setRecommendationShelves(result.shelves);
+    } catch (_) {
+      // Keep existing shelves visible on transient errors/timeouts.
+    }
   }, []);
+
+  const scheduleRecommendationsRefresh = useCallback(() => {
+    if (recDebounceRef.current) clearTimeout(recDebounceRef.current);
+    recDebounceRef.current = setTimeout(() => {
+      recDebounceRef.current = null;
+      void refreshRecommendations({ force: true });
+    }, 350);
+  }, [refreshRecommendations]);
 
   const setRating = useCallback(async (item, nextTier) => {
     const tmdbId = Number(item.id);
     const key = ratingKey(item);
     if (!Number.isSafeInteger(tmdbId) || tmdbId <= 0 || ratingWrites.current.has(key)) return false;
     const mediaType = key.startsWith('tv-') ? 'tv' : 'movie';
-    const tier = ratingsByKey[key] === nextTier ? null : nextTier;
+    const prevTier = ratingsByKey[key] ?? null;
+    const tier = prevTier === nextTier ? null : nextTier;
     const write = Symbol();
     ratingWrites.current.set(key, write);
+
+    // Optimistic instant UI update (no freeze waiting on network) + immediately hide newly rated items from recommendations
+    setRatingsByKey((previous) => {
+      const next = { ...previous };
+      if (tier === null) delete next[key];
+      else next[key] = tier;
+      return next;
+    });
+    if (tier !== null) {
+      setRecommendationShelves((prev) =>
+        prev
+          .map((shelf) => ({
+            ...shelf,
+            items: (shelf.items || []).filter((entry) => !(Number(entry.tmdbId) === tmdbId && (entry.mediaType || 'movie') === mediaType)),
+          }))
+          .filter((shelf) => shelf.items.length > 0)
+      );
+    }
+
     try {
       const result = await window.kunaAPI.history?.setRating({
         tmdbId, mediaType, title: item.title || item.name || '', tier,
       });
-      if (!result?.ok || ratingWrites.current.get(key) !== write) return false;
-      setRatingsByKey((previous) => {
-        const next = { ...previous };
-        if (tier === null) delete next[key];
-        else next[key] = tier;
-        return next;
-      });
-      void refreshRecommendations();
+      if (!result?.ok || ratingWrites.current.get(key) !== write) {
+        if (ratingWrites.current.get(key) === write) {
+          setRatingsByKey((previous) => {
+            const next = { ...previous };
+            if (prevTier === null) delete next[key];
+            else next[key] = prevTier;
+            return next;
+          });
+        }
+        return false;
+      }
+      scheduleRecommendationsRefresh();
       return true;
     } catch (_) {
+      if (ratingWrites.current.get(key) === write) {
+        setRatingsByKey((previous) => {
+          const next = { ...previous };
+          if (prevTier === null) delete next[key];
+          else next[key] = prevTier;
+          return next;
+        });
+      }
       return false;
     } finally {
       if (ratingWrites.current.get(key) === write) {
@@ -311,15 +359,17 @@ export default function App() {
         ratingWrites.current.delete(key);
       }
     }
-  }, [ratingsByKey, refreshRecommendations]);
+  }, [ratingsByKey, scheduleRecommendationsRefresh]);
 
   useEffect(() => {
     if (!signedIn) return;
-    refreshRecommendations();
-    window.addEventListener('focus', refreshRecommendations);
+    refreshRecommendations({ force: true });
+    const onFocus = () => refreshRecommendations();
+    window.addEventListener('focus', onFocus);
     return () => {
       ++recommendationRequest.current;
-      window.removeEventListener('focus', refreshRecommendations);
+      if (recDebounceRef.current) clearTimeout(recDebounceRef.current);
+      window.removeEventListener('focus', onFocus);
     };
   }, [signedIn, cfg?.jellyfinToken, cfg?.activeRoute, refreshRecommendations]);
 

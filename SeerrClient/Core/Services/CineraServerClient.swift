@@ -164,11 +164,19 @@ final class CineraServerClient {
         let id = UUID()
         refreshID = id
         var request = URLRequest(url: url)
-        request.timeoutInterval = 8
+        request.timeoutInterval = 25
         let response = try? await send(request, decoding: CineraRecommendations.self)
         guard !Task.isCancelled, refreshID == id, recommendationsURL(jellyfin: jellyfin) == url else { return }
+        guard let response else { return }
         shelfURL = url
-        storedShelves = response?.shelves.filter { !$0.items.isEmpty } ?? []
+        storedShelves = response.shelves.filter { !$0.items.isEmpty }
+    }
+
+    func removeRecommendedItem(mediaType: String, tmdbId: Int) {
+        storedShelves = storedShelves.compactMap { shelf in
+            let remaining = shelf.items.filter { !($0.tmdbId == tmdbId && $0.mediaType == mediaType) }
+            return remaining.isEmpty ? nil : CineraRecommendationShelf(title: shelf.title, items: remaining)
+        }
     }
 
     func importHistory(provider: CineraImportProvider, data: Data, jellyfin: JellyfinService) async throws -> CineraImportResult {

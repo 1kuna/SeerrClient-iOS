@@ -44,7 +44,21 @@ class CineraServer(ThreadingHTTPServer):
         self.handoff = Handoff(store, self.services)
         self.telemetry = deque(maxlen=500)
         self.telemetry_lock = threading.Lock()
+        self.recs_lock = threading.Lock()
+        self.recs_cache: tuple[tuple, float, dict] | None = None
         super().__init__(address, Handler)
+
+    def get_recommendations(self, library: list[str]) -> dict:
+        key = (self.store.version, tuple(sorted(set(str(x) for x in library))))
+        now = time.monotonic()
+        with self.recs_lock:
+            if self.recs_cache and self.recs_cache[0] == key and now - self.recs_cache[1] < 300:
+                return self.recs_cache[2]
+        result = recommend(self.store, self.fetcher, library)
+        with self.recs_lock:
+            if self.store.version == key[0]:
+                self.recs_cache = (key, time.monotonic(), result)
+        return result
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -158,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
                                "releasePresets": list(PRESETS), "importProviders": list(SOURCES)})
         if path == "/api/recommendations":
             library = services.library_ids(token) + query.get("inLibrary", [])
-            return self._send(recommend(store, self.server.fetcher, library))
+            return self._send(self.server.get_recommendations(library))
         if path == "/api/import/runs":
             return self._send({"runs": store.import_runs()})
         if path == "/api/preferences/device":

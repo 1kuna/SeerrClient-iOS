@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import threading
 import time
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
@@ -38,6 +39,10 @@ class Store:
                  progress_path: Path | None = None):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._mem_cache: dict[str, tuple[float, object]] = {}
+        self._mem_lock = threading.Lock()
+        self._version_lock = threading.Lock()
+        self.version = 0
         with closing(sqlite3.connect(self.path)) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript("""
@@ -70,6 +75,10 @@ class Store:
             """)
         self._migrate_history(history_path or self.path.with_name("watch_history.jsonl"))
         self._migrate_progress(progress_path or self.path.with_name("playnow_progress.json"))
+
+    def _bump_version(self):
+        with self._version_lock:
+            self.version += 1
 
     @contextmanager
     def _connection(self, write: bool = False):
@@ -104,6 +113,7 @@ class Store:
         )
         if cursor.rowcount:
             self._set_watched(conn, event, backfill=bool(key and key.startswith("import:")))
+            self._bump_version()
             return cursor.lastrowid
         return None
 
@@ -210,6 +220,7 @@ class Store:
             if mark_watched:
                 self._record(conn, {**event, "source": "manual_watched", "itemId": item_id,
                                     "watched": True, "completed": True, "played": True})
+        self._bump_version()
         return {"tmdbId": media_id, "mediaType": kind, "tier": tier}
 
     def history(self) -> dict:
@@ -304,12 +315,35 @@ class Store:
         return {"deviceId": device_id, "hdr": hdr}
 
     def cache_get(self, key: str):
+        now = time.time()
+        with self._mem_lock:
+            hit = self._mem_cache.get(key)
+            if hit is not None:
+                if hit[0] > now:
+                    return hit[1]
+                self._mem_cache.pop(key, None)
         with self._connection() as conn:
-            row = conn.execute("SELECT payload FROM tmdb_cache WHERE key=? AND expires_at>?",
-                               (key, time.time())).fetchone()
-        return json.loads(row[0]) if row else None
+            row = conn.execute("SELECT payload, expires_at FROM tmdb_cache WHERE key=? AND expires_at>?",
+                               (key, now)).fetchone()
+        if not row:
+            return None
+        value = json.loads(row[0])
+        with self._mem_lock:
+            if len(self._mem_cache) > 2048:
+                self._mem_cache.clear()
+            self._mem_cache[key] = (float(row[1]), value)
+        return value
 
     def cache_put(self, key: str, payload, ttl: int = 7 * 86400):
-        with self._connection(write=True) as conn:
-            conn.execute("INSERT OR REPLACE INTO tmdb_cache VALUES (?, ?, ?)",
-                         (key, json.dumps(payload), time.time() + ttl))
+        expires = time.time() + ttl
+        with self._mem_lock:
+            if len(self._mem_cache) > 2048:
+                self._mem_cache.clear()
+            self._mem_cache[key] = (expires, payload)
+        try:
+            with closing(sqlite3.connect(self.path, timeout=2)) as conn, conn:
+                conn.execute("INSERT OR REPLACE INTO tmdb_cache VALUES (?, ?, ?)",
+                             (key, json.dumps(payload), expires))
+        except sqlite3.OperationalError:
+            # Never stall user writes on a cache persistence contention.
+            pass

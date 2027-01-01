@@ -343,6 +343,9 @@ public final class HandoffManager {
         let previous = ratings[key]
         let next = previous == tier ? nil : tier
         ratings[key] = next
+        if next != nil {
+            client.removeRecommendedItem(mediaType: mediaType, tmdbId: tmdbId)
+        }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

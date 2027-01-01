@@ -526,7 +526,9 @@ async function cineraRequest(path, { body, contentType, timeout = 8000 } = {}) {
 }
 
 ipcMain.handle('cinera:recommendations', () =>
-  cineraRequest('/api/recommendations').catch(() => ({ shelves: [] }))
+  cineraRequest('/api/recommendations', { timeout: 25000 })
+    .then((data) => ({ ok: true, ...(data || {}), shelves: Array.isArray(data?.shelves) ? data.shelves : [] }))
+    .catch(() => ({ ok: false, shelves: [] }))
 );
 
 ipcMain.handle('cinera:importHistory', async (_, { provider, content }) => {
