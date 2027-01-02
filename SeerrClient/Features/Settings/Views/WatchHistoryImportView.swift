@@ -27,7 +27,9 @@ struct WatchHistoryImportView: View {
                 Label(errorMessage, systemImage: "exclamationmark.circle")
                     .foregroundStyle(.secondary)
             } else if let result {
-                Text("Imported \(result.imported) · Skipped \(result.skipped)")
+                Text(result.skipped == 0
+                     ? "Imported \(result.imported)"
+                     : "Imported \(result.imported) · \(result.skipped) duplicates")
                     .foregroundStyle(.secondary)
             }
         }

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -14,6 +15,90 @@ from cinera_server.tmdb import TMDB
 
 
 class TMDBTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.client = TMDB("test", Store(Path(folder.name) / "cinera.db"))
+
+    def test_exact_matches_rank_by_votes_and_use_year_and_popularity(self):
+        def row(media_id, year, votes, average, popularity):
+            return {"id": media_id, "title": "Queen’s   Gambit", "release_date": f"{year}-01-01",
+                    "vote_count": votes, "vote_average": average, "popularity": popularity}
+        rows = [row(1, 2020, 400, 8.0, 40), row(2, 2020, 400, 7.0, 80),
+                row(3, 2010, 1000, 8.0, 40), row(4, 2020, 10, 10, 100)]
+        with patch.object(self.client, "_get", return_value={"results": rows}):
+            self.assertEqual(self.client.resolve("movie", "Queen's Gambit", None)["tmdbId"], 3)
+            self.assertEqual(self.client.resolve("movie", "Queen's Gambit", 2020)["tmdbId"], 2)
+            self.assertIsNone(self.client.resolve("movie", "Queen's Gambit", 1980))
+            self.assertEqual(self.client.resolve("movie", "Queen's Gambit", 2010)["tmdbId"], 3)
+
+    def test_netflix_resolves_named_seasons_episodes_and_full_movies(self):
+        examples = [
+            ("Monster: The Lizzie Borden Story: Whack Job!", "tv", "Monster: The Lizzie Borden Story"),
+            ("One Piece: East Blue", "tv", "ONE PIECE"),
+            ("The Queen's Gambit: Openings", "tv", "The Queen's Gambit"),
+            ("The Queen's Gambit", "tv", "The Queen's Gambit"),
+            ("Avengers: Infinity War", "movie", "Avengers: Infinity War"),
+        ]
+        matches = {(kind, title.casefold()): {"id": i, "name": title, "media_type": kind}
+                   for i, (_, kind, title) in enumerate(examples, 1)}
+
+        def search(path, *, query):
+            item = matches.get((path.split("/")[-1], query.casefold()))
+            return {"results": [item] if item else []}
+
+        with patch.object(self.client, "_get", side_effect=search) as request:
+            for query, kind, title in examples:
+                with self.subTest(query=query):
+                    item = self.client.resolve_for_import("movie", query, None, source="netflix")
+                    self.assertEqual((item["mediaType"], item["title"]), (kind, title))
+            self.assertEqual(request.call_args.args, ("search/movie",))
+            self.assertEqual(request.call_args.kwargs, {"query": "Avengers: Infinity War"})
+            self.assertIsNone(self.client.resolve_for_import("movie", "One Piece: East Blue", None,
+                                                             source="letterboxd"))
+
+    def test_isolated_timeout_and_rate_limit_do_not_open_breaker(self):
+        limit = HTTPError("https://example.test", 429, "", None, None)
+        replies = [TimeoutError(), limit, limit, limit, io.BytesIO(b'{"results": []}'),
+                   io.BytesIO(b'{"results": []}')]
+        with (patch("cinera_server.tmdb.urllib.request.urlopen", side_effect=replies) as request,
+              patch("cinera_server.tmdb.time.sleep") as delay):
+            self.assertEqual(self.client._get("first"), {})
+            self.assertEqual(self.client._get("second"), {})
+            self.assertEqual(self.client._get("third"), {"results": []})
+            self.assertEqual(self.client._get("fourth"), {"results": []})
+        self.assertEqual(request.call_count, 6)
+        self.assertEqual([call.args for call in delay.call_args_list], [(0.8,), (0.8,)])
+        self.assertEqual(self.client.retry_at, float("-inf"))
+
+    def test_breaker_resets_on_success_and_keeps_auth_backoff(self):
+        unavailable = HTTPError("https://example.test", 503, "", None, None)
+        unauthorized = HTTPError("https://example.test", 401, "", None, None)
+        replies = [unavailable, TimeoutError(), io.BytesIO(b"{}"), unavailable,
+                   TimeoutError(), unavailable, unauthorized]
+        with (patch("cinera_server.tmdb.urllib.request.urlopen", side_effect=replies) as request,
+              patch("cinera_server.tmdb.time.monotonic", return_value=100) as clock):
+            for i in range(6):
+                self.client._get(str(i))
+                self.assertEqual(self.client.retry_at, 110 if i == 5 else float("-inf"))
+            self.client._get("blocked")
+            self.assertEqual(request.call_count, 6)
+            clock.return_value = 111
+            self.client._get("auth")
+            self.assertEqual(self.client.retry_at, 141)
+
+    def test_credits_filter_guest_appearances_and_low_votes(self):
+        def item(media_id, genre, votes=100):
+            return {"id": media_id, "media_type": "tv", "genre_ids": [genre], "vote_count": votes}
+        credits = {"cast": [item(1, 10767), item(2, 10763), item(3, 10764), item(4, 18, 39),
+                            item(5, 18), item(6, 18)],
+                   "crew": [{**item(5, 18), "job": "Director"},
+                            {**item(5, 18), "job": "Writer"}]}
+        with patch.object(self.client, "_get", side_effect=[credits, {"genres": []}]):
+            items = self.client.person_credits(123)
+        self.assertEqual([(row["tmdbId"], row["creditRoles"]) for row in items],
+                         [(5, ["cast", "director", "writer"]), (6, ["cast"])])
+
     def test_enriched_metadata_from_both_routes_is_cached(self):
         for proxy in (False, True):
             with self.subTest(proxy=proxy), tempfile.TemporaryDirectory() as folder:

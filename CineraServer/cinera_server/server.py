@@ -243,12 +243,18 @@ class Handler(BaseHTTPRequestHandler):
             if provider not in SOURCES:
                 return self._send({"error": "not_found"}, 404)
             completed = set()
-            run = import_history(store, provider, self._body(provider), self.server.tmdb.resolve, completed=completed)
+            resolver = partial(self.server.tmdb.resolve_for_import, source=provider)
+            run = import_history(store, provider, self._body(provider), resolver, completed=completed)
             if completed:
                 threading.Thread(target=services.remove_imported_from_watchlist,
                                  args=(completed,), daemon=True).start()
             return self._send({"ok": True, **run})
         data = self._body()
+        if path == "/api/history/backfill-tmdb":
+            resolver = self.server.tmdb.resolve_for_import
+            result = store.backfill_unlinked(resolver, limit=data.get("limit", 500),
+                                             netflix_resolver=partial(resolver, source="netflix"))
+            return self._send({"ok": True, **result})
         if path == "/api/releases/score":
             releases = data.get("releases")
             if releases is None:

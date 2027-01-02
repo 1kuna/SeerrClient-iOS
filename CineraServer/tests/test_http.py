@@ -348,10 +348,37 @@ class HTTPTests(unittest.TestCase):
         self.call("/api/history/rating", {"tmdbId": 121, "mediaType": "movie"}, expected=400)
         self.assertEqual(self.call("/api/history")["entries"], [])
 
+    def test_backfill_http_updates_rows_and_respects_manual_unwatch(self):
+        data = b"Title,Date\nOne Piece: East Blue,1/1/26\nOne Piece: East Blue,1/2/26\nUnknown,1/3/26\n"
+        kwargs = {"headers": {"Content-Type": "text/csv"}}
+        response = self.call("/api/import/netflix", data, **kwargs)
+        self.assertEqual((response["imported"], response["matched"]), (3, 0))
+        self.call("/api/history/backfill-tmdb", {}, auth=False, expected=401)
+        for invalid in (0, True, 1.5, "50"):
+            self.call("/api/history/backfill-tmdb", {"limit": invalid}, expected=400)
+        self.store.record({"source": "manual_watched", "tmdbId": 42, "mediaType": "tv", "watched": False})
+        self.store.cache_put("tmdb:search/tv?query=One+Piece", {"results": [
+            {"id": 42, "name": "ONE PIECE", "first_air_date": "1999-01-01", "vote_count": 850}
+        ]})
+
+        result = self.call("/api/history/backfill-tmdb", {"limit": 1500})
+        self.assertEqual(result, {"ok": True, "checked": 2, "enrichedEvents": 2,
+                                  "matchedTitles": 1, "remaining": 1})
+        history = self.call("/api/history")
+        self.assertEqual(len(history["entries"]), 4)
+        for event in history["entries"][:2]:
+            self.assertEqual((event["title"], event["mediaType"], event["tmdbId"], event["year"]),
+                             ("ONE PIECE", "tv", 42, "1999"))
+        self.assertNotIn(42, history["watchedTmdbIds"])
+        self.assertEqual(self.store.history()["explicitlyUnwatched"], {("tv", "42")})
+        self.assertNotIn(("movie", "title:one piece: east blue:"), self.store.history()["watched"])
+        response = self.call("/api/import/netflix", data, **kwargs)
+        self.assertEqual((response["imported"], response["skipped"]), (0, 3))
+
     def test_recommendations_http_excludes_disliked_titles_and_anchors(self):
         liked = {"tmdbId": 500, "mediaType": "movie", "title": "Favorite"}
         disliked = {**liked, "tmdbId": 501, "title": "Disliked"}
-        candidate = {**liked, "tmdbId": 502, "title": "Related"}
+        candidate = {**liked, "tmdbId": 502, "title": "Related", "voteCount": 100}
         self.call("/api/history/rating", {**liked, "tier": "love"})
         self.call("/api/history/rating", {**disliked, "tier": "dislike"})
 
@@ -360,9 +387,10 @@ class HTTPTests(unittest.TestCase):
             patch.object(self.server.fetcher, "trending", return_value=[]),
         ):
             shelves = self.call("/api/recommendations")["shelves"]
-            related.assert_called_once_with("movie", 500)
+            self.assertCountEqual([call.args for call in related.call_args_list],
+                                  [("movie", 500), ("movie", 501)])
         self.assertEqual([shelf["title"] for shelf in shelves],
-                         ["Top Picks For You", "Because You Watched Favorite"])
+                         ["Top Picks For You", "Because You Loved Favorite"])
         for shelf in shelves:
             self.assertEqual([(item["tmdbId"], item["reason"]) for item in shelf["items"]],
                              [(502, "Because you loved Favorite")])

@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from .db import Store, media_identity
@@ -58,12 +59,16 @@ def _netflix(raw: str):
         re.I,
     )
     for row in _csv(raw, {"Title", "Date"}):
-        title = row["Title"] or ""
-        match = tv_marker.search(title)
-        if match:
-            title = title[:match.start()]
-        yield {"title": title, "mediaType": "tv" if match else "movie",
-               "ts": _date(row["Date"]), "completed": True}
+        raw_title = row["Title"] or ""
+        match = tv_marker.search(raw_title)
+        title = raw_title[:match.start()] if match else raw_title
+        event = {"title": title, "mediaType": "tv" if match else "movie",
+                 "ts": _date(row["Date"]), "completed": True}
+        if match and re.fullmatch(r":\s*(?:part|volume|chapter|episode)\s+\d+\s*",
+                                  raw_title[match.start():], re.I):
+            # A final numbered part can be the complete movie title. Keep the legacy dedupe key.
+            event["_lookupTitle"] = raw_title.strip()
+        yield event
 
 
 def _letterboxd(raw: str):
@@ -128,24 +133,31 @@ def import_history(store: Store, source: str, data, resolver=None, *, completed=
         events = (_netflix if source == "netflix" else _letterboxd)(data)
     else:
         events = _external(data, source)
-    normalized = []
-    matches = {}
+    normalized, lookups = [], {}
+    pending = []
     for event in events:
         event["title"] = str(event["title"] or "").strip()
         event["source"] = source
         if not event["title"] and not event.get("tmdbId"):
             continue
         kind, identity = media_identity(event)
-        # Use the source identity for deduplication even when TMDB resolution
-        # becomes available partway through a later import.
-        if resolver and not event.get("tmdbId"):
-            if (kind, identity) not in matches:
-                matches[kind, identity] = resolver(kind, event["title"], event.get("year"))
-            match = matches[kind, identity]
-            if match:
-                event["tmdbId"] = match.get("tmdbId")
-                event["year"] = event.get("year") or match.get("year")
+        # Keep the source identity even when canonical metadata changes on a later import.
         key = json.dumps([source, kind, identity, event.get("ts"), event.get("rating"),
                           event["completed"]], ensure_ascii=False)
         normalized.append((key, event))
+        lookup_title = event.pop("_lookupTitle", event["title"])
+        if resolver and not identity.isdigit():
+            lookup_key = media_identity({**event, "title": lookup_title})
+            lookups.setdefault(lookup_key, (kind, lookup_title, event.get("year")))
+            pending.append((lookup_key, event))
+    if lookups:
+        with ThreadPoolExecutor(max_workers=8) as workers:
+            matches = dict(zip(lookups, workers.map(lambda args: resolver(*args), lookups.values())))
+        for lookup_key, event in pending:
+            match = matches[lookup_key]
+            if match and match.get("tmdbId"):
+                event.update(tmdbId=match["tmdbId"], year=event.get("year") or match.get("year"))
+                if source == "netflix":
+                    event.update(mediaType=match.get("mediaType") or event["mediaType"],
+                                 title=match.get("title") or event["title"])
     return store.import_events(source, normalized, completed=completed)

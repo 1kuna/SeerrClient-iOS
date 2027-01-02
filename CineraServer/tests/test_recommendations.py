@@ -13,7 +13,8 @@ NOW = datetime(2026, 12, 31, tzinfo=timezone.utc)
 
 
 def movie(media_id, title, **extra):
-    return {"tmdbId": media_id, "title": title, "mediaType": "movie", **extra}
+    return {"tmdbId": media_id, "title": title, "mediaType": "movie",
+            "voteCount": 200, "voteAverage": 7.2, **extra}
 
 
 class Fetcher:
@@ -46,7 +47,7 @@ class Fetcher:
         return self.trends.get(kind, [])
 
 
-class RecommendationV2Tests(unittest.TestCase):
+class RecommendationTests(unittest.TestCase):
     def setUp(self):
         with_dir = tempfile.TemporaryDirectory()
         self.addCleanup(with_dir.cleanup)
@@ -73,7 +74,7 @@ class RecommendationV2Tests(unittest.TestCase):
         self.assertGreater(profile["featureScores"]["collection:50"], 0)
         for trait in ("director:77", "writer:78", "keyword:79", "cast:80"):
             self.assertLess(profile["featureScores"][trait], 0)
-        self.assertNotIn(("movie", 4), fetcher.related_calls)
+        self.assertIn(("movie", 4), fetcher.related_calls)
         self.assertNotIn(77, fetcher.credit_calls)
         self.assertNotIn("Because You Watched Star Wars: Prequel",
                          [shelf["title"] for shelf in result["shelves"]])
@@ -125,7 +126,7 @@ class RecommendationV2Tests(unittest.TestCase):
         fetcher = Fetcher()
         profile = recommend(self.store, fetcher, now=NOW)["profile"]
         self.assertEqual(profile["signals"], {"dislike": 2, "like": 1})
-        self.assertEqual(fetcher.related_calls, [("movie", 2)])
+        self.assertCountEqual(fetcher.related_calls, [("movie", 1), ("movie", 2), ("movie", 3)])
         self.rate(movie(1, "Imported 1"), None)
         profile = recommend(self.store, Fetcher(), now=NOW)["profile"]
         self.assertEqual(profile["signals"], {"love": 1, "dislike": 1, "like": 1})
@@ -161,12 +162,11 @@ class RecommendationV2Tests(unittest.TestCase):
         low = movie(20, "Low-rated clone", voteAverage=4, voteCount=400)
         fetcher = Fetcher([anchor, *clones], related={1: [*clones, *others, low]})
         result = recommend(self.store, fetcher, now=NOW)
+        top, related, *_ = result["shelves"]
+        self.assertEqual(sum(item.get("collectionId") == 50 for item in top["items"]), 1)
+        self.assertEqual(sum(item.get("collectionId") == 50 for item in related["items"]), 2)
         for shelf in result["shelves"]:
-            items = shelf["items"]
-            self.assertEqual(sum(item.get("collectionId") == 50 for item in items), 2)
-            self.assertNotIn(20, [item["tmdbId"] for item in items])
-        self.assertEqual(sum(item.get("collectionId") == 50
-                             for item in result["shelves"][0]["items"][:6]), 1)
+            self.assertNotIn(20, [item["tmdbId"] for item in shelf["items"]])
 
     def test_franchise_prefix_cap_without_collection_metadata(self):
         self.rate(movie(1, "Favorite"), "love")
@@ -175,6 +175,110 @@ class RecommendationV2Tests(unittest.TestCase):
         top, related = recommend(self.store, fetcher, now=NOW)["shelves"]
         self.assertEqual(len(top["items"]), 1)
         self.assertEqual(len(related["items"]), 2)
+
+    def test_consensus_penalizes_disliked_neighbors_unless_loved_anchors_agree(self):
+        for media_id in (1, 2, 3):
+            self.rate(movie(media_id, f"Favorite {media_id}"), "love")
+        self.rate(movie(4, "Disliked"), "dislike")
+        shared = movie(10, "Shared", voteAverage=8.3, voteCount=1800)
+        clean = movie(11, "Clean")
+        negative = movie(12, "Negative overlap")
+        flop = movie(13, "Flop", voteAverage=5.8, voteCount=100)
+        unrated = movie(14, "Too few votes", voteAverage=9, voteCount=30)
+        fetcher = Fetcher(related={1: [negative, clean, unrated],
+                                   2: [flop, shared], 3: [shared], 4: [shared, negative]})
+        def order():
+            top = recommend(self.store, fetcher, now=NOW)["shelves"][0]
+            return [item["tmdbId"] for item in top["items"]]
+        with_penalty = order()
+        self.assertEqual(with_penalty[0], 10)
+        self.assertLess(with_penalty.index(10), with_penalty.index(13))
+        self.assertLess(with_penalty.index(11), with_penalty.index(12))
+        fetcher.relations[4] = []
+        without_penalty = order()
+        self.assertLess(without_penalty.index(12), without_penalty.index(11))
+        self.assertNotIn(14, with_penalty)
+        shelves = recommend(self.store, fetcher, now=NOW)["shelves"]
+        self.assertTrue(any(row["title"].startswith("Because You Loved") for row in shelves[1:]))
+
+    def test_top_picks_balance_and_anchor_cap_and_fresh_shelves(self):
+        related = {}
+        for anchor_id in range(1, 17):
+            kind = "movie" if anchor_id <= 4 else "tv"
+            self.rate(movie(anchor_id, f"{kind} anchor {anchor_id}", mediaType=kind), "love")
+            related[anchor_id] = [
+                movie(anchor_id * 100 + index, f"Title {anchor_id} crop {index}",
+                      mediaType=kind, voteAverage=9.0 if anchor_id == 5 else 7.5,
+                      voteCount=5000)
+                for index in range(8)]
+        fetcher = Fetcher(related=related)
+        shelves = recommend(self.store, fetcher, now=NOW)["shelves"]
+        calls = [kind for kind, _ in fetcher.related_calls]
+        self.assertEqual((len(calls), calls.count("movie"), calls.count("tv")), (12, 4, 8))
+        top = shelves[0]["items"]
+        self.assertEqual(len(top), 20)
+        early = [item["tmdbId"] // 100 for item in top[:10]]
+        self.assertLessEqual(max(early.count(anchor_id) for anchor_id in early), 2)
+        self.assertGreaterEqual(sum(item["mediaType"] == "movie" for item in top[:12]), 5)
+        self.assertGreaterEqual(sum(item["mediaType"] == "tv" for item in top[:12]), 5)
+        early_ids = {item["tmdbId"] for item in top[:6]}
+        self.assertEqual(len(shelves), 4)
+        self.assertTrue(any(row["title"].startswith("Because You Loved movie") for row in shelves[1:]))
+        self.assertEqual(sum(row["title"].startswith("Because You Loved tv") for row in shelves[1:]), 2)
+        for row in shelves[1:]:
+            self.assertFalse(early_ids & {item["tmdbId"] for item in row["items"]})
+
+    def test_people_spread_across_anchors_and_creators_shelf_uses_actual_roles(self):
+        anchors, credits = [], {}
+        for anchor_id in range(1, 5):
+            people = [{"id": anchor_id * 10 + index, "name": f"Person {anchor_id}/{index}"}
+                      for index in range(4)]
+            anchor = movie(anchor_id, f"Favorite {anchor_id}", directors=people)
+            anchors.append(anchor)
+            self.rate(anchor, "love")
+            # Each person has a real directed title and an acting cameo.
+            for person in people:
+                media_id = person["id"] * 100
+                credits[person["id"]] = [
+                    movie(media_id, f"Film by {person['name']}", creditRoles=["director"]),
+                    movie(media_id + 1, f"Cameo by {person['name']}", creditRoles=["cast"]),
+                    movie(media_id + 2, f"Second film by {person['name']}", creditRoles=["director"])]
+        fetcher = Fetcher(anchors, credits=credits)
+        shelves = recommend(self.store, fetcher, now=NOW)["shelves"]
+        self.assertEqual(len(fetcher.credit_calls), 8)
+        for anchor_id in range(1, 5):
+            self.assertEqual(sum(person_id // 10 == anchor_id for person_id in fetcher.credit_calls), 2)
+        creators = next(shelf for shelf in shelves if shelf["title"] == "From Creators You Love")
+        above_fold = {item["tmdbId"] for item in shelves[0]["items"][:6]}
+        self.assertFalse(above_fold & {item["tmdbId"] for item in creators["items"]})
+        self.assertTrue(all(item["tmdbId"] % 100 != 1 for item in creators["items"]))
+
+    def test_netflix_distinct_viewing_days_and_manual_override(self):
+        for media_id, days in [(1, (1, 2, 3, 4)), (2, (1, 1, 1, 1)), (3, (1, 2, 3, 4)), (4, (1, 2, 3))]:
+            for day in days:
+                self.store.record(movie(media_id, f"Netflix title {media_id}", source="netflix",
+                                        mediaType="tv", completed=True, ts=f"2026-12-{day:02d}"))
+        self.store.record(movie(3, "Netflix title 3", mediaType="tv", source="manual_watched", watched=False))
+        self.rate(movie(4, "Netflix title 4", mediaType="tv"), "dislike")
+        fetcher = Fetcher()
+        result = recommend(self.store, fetcher, now=NOW)
+        self.assertEqual(result["profile"]["signals"], {"netflix_multi_day": 1, "completed": 1, "dislike": 1})
+        self.assertEqual(result["profile"]["anchors"], ["Netflix title 1", "Netflix title 2"])
+        self.assertCountEqual(fetcher.related_calls, [("tv", 1), ("tv", 2), ("tv", 4)])
+
+    def test_hidden_gems_are_high_quality_personalized_and_outside_top_picks(self):
+        self.rate(movie(1, "Favorite"), "like")
+        related = [movie(2, "Hit", voteCount=4500, voteAverage=9.1),
+                   movie(3, "Another hit", voteCount=3100, voteAverage=8.8),
+                   movie(4, "Hidden", voteCount=240, voteAverage=7.7),
+                   movie(5, "Not a gem", voteCount=240, voteAverage=7.4)]
+        self.store.record(movie(6, "Rated", source="letterboxd", rating=5, completed=False))
+        fetcher = Fetcher(related={1: [*related, movie(6, "Rated")]})
+        shelves = recommend(self.store, fetcher, now=NOW)["shelves"]
+        self.assertEqual([row["title"] for row in shelves],
+                         ["Top Picks For You", "Because You Liked Favorite", "Hidden Gems For You"])
+        self.assertEqual([item["tmdbId"] for item in shelves[-1]["items"]], [4])
+        self.assertTrue(all(item["tmdbId"] != 6 for shelf in shelves for item in shelf["items"]))
 
     def test_loved_and_liked_titles_are_excluded_from_recommendations(self):
         loved = movie(10, "Project Hail Mary", genreIds=[878], genres=["Sci-Fi"])

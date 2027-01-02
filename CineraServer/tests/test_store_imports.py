@@ -192,6 +192,55 @@ class ImportTests(unittest.TestCase):
         rerun = import_history(self.store, "netflix", csv, resolve)
         self.assertEqual((rerun["imported"], rerun["skipped"]), (0, 1))
 
+    def test_netflix_reimport_changes_kind_and_title_without_changing_dedupe(self):
+        csv = "Title,Date\nOne Piece: East Blue,1/1/26\nOne Piece: East Blue,1/2/26\n"
+        import_history(self.store, "netflix", csv)
+        def resolve(kind, title, year):
+            return {"tmdbId": 42, "mediaType": "tv", "title": "ONE PIECE", "year": "1999"}
+        with patch("cinera_server.tmdb.TMDB.resolve_for_import", side_effect=resolve) as match:
+            result = import_history(self.store, "netflix", csv, match)
+        match.assert_called_once_with("movie", "One Piece: East Blue", None)
+        self.assertEqual((result["imported"], result["skipped"], result["matched"]), (2, 0, 2))
+        history = self.store.history()
+        self.assertEqual(history["watched"], {("tv", "42")})
+        self.assertEqual([event["title"] for event in history["entries"]], ["ONE PIECE"] * 2)
+        result = import_history(self.store, "netflix", csv, resolve)
+        self.assertEqual((result["imported"], result["skipped"], result["matched"]), (0, 2, 0))
+
+    def test_netflix_uses_full_numbered_movie_subtitle_for_resolution(self):
+        csv = "Title,Date\nAdventure: Part 2,1/1/26\n"
+        import_history(self.store, "netflix", csv)
+        self.store.cache_put("tmdb:search/movie?query=Adventure%3A+Part+2",
+                             {"results": [{"id": 44, "title": "Adventure: Part 2"}]})
+        client = TMDB("", self.store)
+        result = import_history(self.store, "netflix", csv,
+                                lambda *args: client.resolve_for_import(*args, source="netflix"))
+        self.assertEqual(result["matched"], 1)
+        event, = self.store.history()["entries"]
+        self.assertEqual((event["mediaType"], event["title"]), ("movie", "Adventure: Part 2"))
+
+    def test_backfill_groups_title_and_year_and_preserves_title_only_unwatch(self):
+        for year in (2020, 2020, 2021):
+            self.store.record({"tmdbId": "unknown", "title": "Example", "mediaType": "movie",
+                               "year": year, "completed": True})
+        self.store.record({"source": "manual_watched", "watched": False,
+                           "title": "example", "mediaType": "movie", "year": 2020})
+        version = self.store.version
+        calls = []
+        def resolve(kind, title, year):
+            calls.append((kind, title.casefold(), year))
+            return {"tmdbId": year, "title": "EXAMPLE", "mediaType": "tv", "year": year}
+        result = self.store.backfill_unlinked(resolve, limit=1)
+        self.assertEqual(result, {"checked": 1, "enrichedEvents": 3, "matchedTitles": 1, "remaining": 1})
+        self.assertEqual(calls, [("movie", "example", 2020)])
+        self.assertGreater(self.store.version, version)
+        history = self.store.history()
+        self.assertEqual(history["explicitlyUnwatched"], {("tv", "2020")})
+        self.assertEqual(history["watchedTmdbIds"], [])
+        self.assertEqual(history["watched"], {("movie", "title:example:2021")})
+        self.assertEqual(self.store.backfill_unlinked(resolve)["remaining"], 0)
+        self.assertEqual(self.store.history()["watchedTmdbIds"], [2021])
+
     def test_simkl_wrapped_items_and_user_ratings(self):
         payload = {"data": {"movies": [{"title": "Movie", "ids": {"tmdb": "10"},
                                         "status": "completed", "user_rating": 9}],

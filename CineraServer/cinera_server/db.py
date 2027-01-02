@@ -7,6 +7,7 @@ import logging
 import sqlite3
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -121,18 +122,20 @@ class Store:
             f"ON CONFLICT(kind, media_id) {update}", (kind, media_id, watched)
         )
 
-    def _record(self, conn, event: dict, key: str | None = None) -> int | None:
+    def _record(self, conn, event: dict, key: str | None = None,
+                *, bump_version: bool = True) -> int | None:
         cursor = conn.execute(
             "INSERT INTO watch_events(dedupe_key, payload) VALUES (?, ?) "
             "ON CONFLICT(dedupe_key) DO NOTHING", (key, json.dumps(event))
         )
         if cursor.rowcount:
             self._set_watched(conn, event, backfill=bool(key and key.startswith("import:")))
-            self._bump_version()
+            if bump_version:
+                self._bump_version()
             return cursor.lastrowid
         return None
 
-    def _enrich(self, conn, row, details: dict, *, backfill: bool) -> bool:
+    def _enrich(self, conn, row, details: dict, *, backfill: bool, stale=None) -> bool:
         if row is None or not details.get("tmdbId"):
             return False
         event = json.loads(row["payload"])
@@ -143,22 +146,22 @@ class Store:
             return False
         if enriched == event:
             return False
+        if backfill and conn.execute(
+            "SELECT 1 FROM watched_state WHERE kind=? AND media_id=? AND watched=0",
+            old_identity,
+        ).fetchone():
+            self._set_watched(conn, {**enriched, "source": "manual_watched", "watched": False},
+                              backfill=True)
         conn.execute("UPDATE watch_events SET payload=? WHERE id=?",
                      (json.dumps(enriched), row["id"]))
-        self._bump_version()
+        if stale is None:
+            self._bump_version()
         if identity == old_identity:
             return True
-        # Remove the stale title-only watched_state key if no remaining events still use it.
-        if old_identity[1]:
-            still_used = any(
-                media_identity(json.loads(r["payload"])) == old_identity
-                for r in conn.execute("SELECT payload FROM watch_events")
-            )
-            if not still_used:
-                conn.execute(
-                    "DELETE FROM watched_state WHERE kind=? AND media_id=?",
-                    old_identity,
-                )
+        if stale is not None:
+            stale.add(old_identity)
+        else:
+            self._remove_stale_watched(conn, {old_identity})
         if not backfill:
             # A manual update made while enrichment was pending takes precedence.
             for later in conn.execute("SELECT payload FROM watch_events WHERE id > ?", (row["id"],)):
@@ -167,6 +170,67 @@ class Store:
                     return True
         self._set_watched(conn, enriched, backfill=backfill)
         return True
+
+    @staticmethod
+    def _remove_stale_watched(conn, stale):
+        if stale:
+            remaining = {media_identity(json.loads(row[0]))
+                         for row in conn.execute("SELECT payload FROM watch_events")}
+            conn.executemany("DELETE FROM watched_state WHERE kind=? AND media_id=?",
+                             stale - remaining)
+
+    def backfill_unlinked(self, resolver, *, limit: int = 500, netflix_resolver=None) -> dict:
+        """Resolve each unlinked identity once and update history in place."""
+        if type(limit) is not int or limit <= 0:
+            raise ValueError("Expected positive integer limit")
+
+        with self._connection() as conn:
+            titles = {}
+            last_id = 0
+            for row in conn.execute("SELECT id, payload FROM watch_events ORDER BY id"):
+                last_id = row["id"]
+                event = json.loads(row["payload"])
+                identity = media_identity(event)
+                if not identity[1].startswith("title:"):
+                    continue
+                if identity not in titles and len(titles) < limit:
+                    titles[identity] = event
+                elif identity in titles and event.get("source") != "netflix":
+                    # A shared title with non-Netflix history needs an exact, same-kind match.
+                    titles[identity] = event
+
+        def lookup(pair):
+            (kind, _), event = pair
+            resolve = netflix_resolver if netflix_resolver and event.get("source") == "netflix" else resolver
+            match = resolve(kind, event["title"], event.get("year"))
+            if match and match.get("tmdbId"):
+                return {"tmdbId": match["tmdbId"], "mediaType": match.get("mediaType") or kind,
+                        "title": match.get("title") or event["title"],
+                        "year": match.get("year") or event.get("year")}
+            return None
+
+        with ThreadPoolExecutor(max_workers=8) as workers:
+            resolved = dict(zip(titles, workers.map(lookup, titles.items())))
+
+        enriched, remaining = 0, 0
+        stale = set()
+        with self._connection(write=True) as conn:
+            rows = conn.execute("SELECT id, payload FROM watch_events ORDER BY id").fetchall()
+            for row in rows:
+                event = json.loads(row["payload"])
+                identity = media_identity(event)
+                if identity[1].isdigit():
+                    continue
+                details = resolved.get(identity) if row["id"] <= last_id else None
+                if details and self._enrich(conn, row, details, backfill=True, stale=stale):
+                    enriched += 1
+                else:
+                    remaining += 1
+            self._remove_stale_watched(conn, stale)
+        if enriched:
+            self._bump_version()
+        return {"checked": len(titles), "enrichedEvents": enriched,
+                "matchedTitles": len(stale), "remaining": remaining}
 
     def _migrate_history(self, path: Path):
         with self._connection(write=True) as conn:
@@ -274,37 +338,48 @@ class Store:
                     legacy.setdefault(int(media_id), True)
                 else:
                     legacy[int(media_id)] = True
+        unwatched_ids = {media_id for _, media_id in explicitly_unwatched}
+        watched_ids = {media_id for _, media_id in watched}
         return {"entries": entries, "watchedTmdbIds": sorted(
             media_id for media_id, done in legacy.items() if done
+            and (str(media_id) not in unwatched_ids or str(media_id) in watched_ids)
         ), "watched": watched, "explicitlyUnwatched": explicitly_unwatched,
             "ratings": ratings, "ratingsByTmdbId": ratings_by_id}
 
     def import_events(self, source: str, events: list[tuple[str, dict]], *, completed=None) -> dict:
+        stale = set()
         with self._connection(write=True) as conn:
-            imported = 0
+            imported = matched = 0
             for key, event in events:
                 dedupe_key = f"import:{key}"
-                if self._record(conn, event, dedupe_key):
+                if self._record(conn, event, dedupe_key, bump_version=False):
                     imported += 1
                     changed = True
-                elif event.get("tmdbId"):
+                elif media_identity(event)[1].isdigit():
                     row = conn.execute("SELECT id, payload FROM watch_events WHERE dedupe_key=?",
                                        (dedupe_key,)).fetchone()
-                    details = {"tmdbId": event["tmdbId"], "year": event.get("year")}
-                    changed = self._enrich(conn, row, details, backfill=True)
+                    details = {key: event[key] for key in ("tmdbId", "year", "mediaType", "title")
+                               if key in event and event[key] is not None}
+                    changed = self._enrich(conn, row, details, backfill=True, stale=stale)
                     imported += changed
                 else:
                     changed = False
-                if changed and completed is not None and event.get("completed") and event.get("tmdbId"):
+                if changed:
                     kind, media_id = media_identity(event)
-                    completed.add((media_id, kind))
+                    if media_id.isdigit():
+                        matched += 1
+                        if completed is not None and event.get("completed"):
+                            completed.add((media_id, kind))
+            self._remove_stale_watched(conn, stale)
             run = {"source": source, "createdAt": timestamp(), "imported": imported,
                    "skipped": len(events) - imported}
             run["id"] = conn.execute(
                 "INSERT INTO import_runs(source, created_at, imported, skipped) VALUES (?, ?, ?, ?)",
                 tuple(run.values()),
             ).lastrowid
-        return run
+        if imported:
+            self._bump_version()
+        return {**run, "matched": matched}
 
     def import_runs(self) -> list[dict]:
         with self._connection() as conn:

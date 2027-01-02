@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import re
+import threading
 import time
 import urllib.parse
 import urllib.request
 
+from concurrent.futures import Future
+from http.client import HTTPException
 from urllib.error import HTTPError
 
-from .db import Store
+from .db import Store, media_identity
 
 
 class TMDB:
@@ -19,6 +23,9 @@ class TMDB:
         self.seerr_url = (seerr_url or "").rstrip("/")
         self.seerr_api_key = seerr_api_key or ""
         self.retry_at = float('-inf')
+        self._failures = 0
+        self._lock = threading.Lock()
+        self._inflight = {}
 
     def _get(self, path: str, **params) -> dict:
         query = urllib.parse.urlencode(params)
@@ -26,8 +33,29 @@ class TMDB:
         cached = self.store.cache_get(cache_key)
         if cached is not None:
             return cached
-        if time.monotonic() < self.retry_at:
-            return {}
+        with self._lock:
+            pending = self._inflight.get(cache_key)
+            if pending is None:
+                if time.monotonic() < self.retry_at:
+                    return {}
+                self._inflight[cache_key] = Future()
+        if pending is not None:
+            return pending.result()
+        try:
+            # A previous lookup may have finished between the first cache read and the lock.
+            cached = self.store.cache_get(cache_key)
+            result = cached if cached is not None else self._fetch(path, params, query, cache_key)
+        except Exception as exc:
+            self._inflight[cache_key].set_exception(exc)
+            raise
+        else:
+            self._inflight[cache_key].set_result(result)
+            return result
+        finally:
+            with self._lock:
+                del self._inflight[cache_key]
+
+    def _fetch(self, path: str, params: dict, query: str, cache_key: str) -> dict:
         if self.key:
             url = f"https://api.themoviedb.org/3/{path}?{query}"
             url += "&" + urllib.parse.urlencode({"api_key": self.key})
@@ -41,16 +69,31 @@ class TMDB:
             req = urllib.request.Request(url, headers={"X-Api-Key": self.seerr_api_key})
         else:
             return {}
-        try:
-            with urllib.request.urlopen(req, timeout=4) as response:
-                result = json.load(response)
-        except HTTPError as exc:
-            if exc.code in (401, 403, 429) or exc.code >= 500:
-                self.retry_at = time.monotonic() + 30
-            return {}
-        except (OSError, ValueError):
-            self.retry_at = time.monotonic() + 30
-            return {}
+        for attempt in range(2):
+            try:
+                with urllib.request.urlopen(req, timeout=4) as response:
+                    result = json.load(response)
+            except HTTPError as exc:
+                with self._lock:
+                    if exc.code >= 500:
+                        self._transport_failure()
+                    else:
+                        self._failures = 0
+                        if exc.code in (401, 403):
+                            self.retry_at = max(self.retry_at, time.monotonic() + 30)
+                if exc.code == 429 and attempt == 0:
+                    time.sleep(0.8)
+                    continue
+                return {}
+            except (OSError, HTTPException):
+                with self._lock:
+                    self._transport_failure()
+                return {}
+            except ValueError:
+                result = None
+            with self._lock:
+                self._failures = 0
+            break
         if isinstance(result, list) and path.startswith("genre/"):
             result = {"genres": result}
         if not isinstance(result, dict):
@@ -58,6 +101,12 @@ class TMDB:
         self.store.cache_put(cache_key, result, ttl=6 * 3600 if path.startswith("trending/")
                              else 7 * 86400)
         return result
+
+    def _transport_failure(self):
+        self._failures += 1
+        if self._failures >= 3:
+            self.retry_at = max(self.retry_at, time.monotonic() + 10)
+            self._failures = 0
 
     @staticmethod
     def _map_seerr(path: str, params: dict) -> tuple[str, dict]:
@@ -101,7 +150,14 @@ class TMDB:
                 "backdropPath": item.get("backdrop_path") or item.get("backdropPath"),
                 "voteAverage": item.get("vote_average") if item.get("vote_average") is not None else item.get("voteAverage"),
                 "voteCount": item.get("vote_count") if item.get("vote_count") is not None else item.get("voteCount"),
-                "overview": item.get("overview")}
+                "overview": item.get("overview"), "popularity": item.get("popularity")}
+
+    @staticmethod
+    def _title_key(title: str) -> str:
+        punctuation = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"',
+                                     "–": "-", "—": "-"})
+        normalized = " ".join(title.translate(punctuation).casefold().split())
+        return re.sub(r"\s*:\s*", ": ", normalized)
 
     def resolve(self, kind: str, title: str, year: int | None) -> dict | None:
         params = {"query": title}
@@ -109,11 +165,27 @@ class TMDB:
             params["first_air_date_year" if kind == "tv" else "year"] = year
         results = self._get(f"search/{kind}", **params).get("results", [])
         matches = [self._item(kind, result) for result in results
-                   if not result.get("mediaType") or result.get("mediaType") == kind]
-        exact = [item for item in matches
-                 if (item["title"] or "").casefold() == title.casefold()
+                   if (result.get("media_type") or result.get("mediaType") or kind) == kind]
+        title_key = self._title_key(title)
+        exact = [item for item in matches if media_identity(item)[1].isdigit()
+                 and self._title_key(item["title"] or "") == title_key
                  and (not year or str(year) == item["year"])]
-        return exact[0] if len(exact) == 1 else None
+        return max(exact, key=lambda item: (
+            item["voteCount"] or 0,
+            (item["popularity"] if year else item["voteAverage"]) or 0,
+        ), default=None)
+
+    def resolve_for_import(self, kind: str, title: str, year: int | None,
+                           *, source: str | None = None) -> dict | None:
+        match = self.resolve(kind, title, year)
+        if match or source != "netflix":
+            return match
+        other_kind = "tv" if kind == "movie" else "movie"
+        match = self.resolve(other_kind, title, year)
+        while not match and ":" in title:
+            title = title.rsplit(":", 1)[0].rstrip()
+            match = self.resolve("tv", title, year) or self.resolve("movie", title, year)
+        return match
 
     @staticmethod
     def _named(rows: list[dict]) -> list[dict]:
@@ -168,16 +240,34 @@ class TMDB:
 
     def person_credits(self, person_id: int) -> list[dict]:
         result = self._get(f"person/{person_id}/combined_credits")
-        items = {}
-        names = {}
-        for row in [*(result.get("cast") or []), *(result.get("crew") or [])]:
-            kind = row.get("media_type") or row.get("mediaType")
-            if kind not in ("movie", "tv") or not row.get("id"):
-                continue
-            if kind not in names:
-                names[kind] = self._genre_names(kind)
-            items[kind, row["id"]] = self._item(kind, row, names[kind])
-        return sorted(items.values(), key=lambda item: item.get("voteCount") or 0, reverse=True)
+        items, names = {}, {}
+        creator_jobs = {"Director": "director", "Creator": "creator", "Showrunner": "creator",
+                        "Writer": "writer", "Screenplay": "writer", "Story": "writer",
+                        "Teleplay": "writer", "Novel": "writer", "Book": "writer"}
+        for pool in ("cast", "crew"):
+            for row in result.get(pool) or []:
+                kind = row.get("media_type") or row.get("mediaType")
+                if kind not in ("movie", "tv") or not row.get("id"):
+                    continue
+                item = self._item(kind, row)
+                if ((item["voteCount"] or 0) < 40
+                        or {10767, 10763, 10764}.intersection(item["genreIds"])):
+                    continue
+                if kind not in names:
+                    names[kind] = self._genre_names(kind)
+                if named_genres := [names[kind][key] for key in item["genreIds"] if key in names[kind]]:
+                    item["genres"] = named_genres
+                # Combined credits include acting and unrelated crew jobs for the same person.
+                role = "cast" if pool == "cast" else creator_jobs.get(row.get("job"))
+                if role is None and row.get("department") == "Writing":
+                    role = "writer"
+                identity = kind, row["id"]
+                roles = set(items.get(identity, {}).get("creditRoles", []))
+                if role:
+                    roles.add(role)
+                item["creditRoles"] = sorted(roles)
+                items[identity] = item
+        return sorted(items.values(), key=lambda item: item["voteCount"], reverse=True)
 
     def discover(self, kind: str, *, genre_ids=None, keyword_ids=None, company_ids=None) -> list[dict]:
         params = {"vote_average.gte": 5.8, "vote_count.gte": 20}

@@ -37,7 +37,9 @@ export default function SettingsView({
       const content = await file.text();
       const result = await window.kunaAPI.cinera?.importHistory({ provider, content });
       if (result?.ok) {
-        setImportMessage(`Imported ${result.imported} titles (${result.skipped} skipped)`);
+        setImportMessage(result.skipped
+          ? `Imported ${result.imported} (${result.skipped} duplicates)`
+          : `Imported ${result.imported}`);
         onHistoryImported();
       } else {
         setImportMessage(result?.error || 'Watch history import is unavailable on this server.');

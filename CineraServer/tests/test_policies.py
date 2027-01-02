@@ -183,11 +183,12 @@ class SampleFetcher:
         return item(media_id, f"Anchor {media_id}", kind)
 
     def related(self, kind, media_id):
-        return [item(1, "Seen"), item(3, "Already on disk"), item(4, "Match"),
-                item(5, "Unresolved"), item(6, "Other genre", genres=("Action",))]
+        results = [item(1, "Seen"), item(3, "Already on disk"), item(4, "Match"),
+                   item(5, "Unresolved"), item(6, "Other genre", genres=("Action",))]
+        return [{**row, "voteCount": 200} for row in results]
 
     def popular(self, kind):
-        return [item(7, "Bestseller", kind)]
+        return [{**item(7, "Bestseller", kind), "voteCount": 200}]
 
 
 class RecommendationTests(unittest.TestCase):
@@ -203,7 +204,7 @@ class RecommendationTests(unittest.TestCase):
                                 datetime(2026, 12, 30, tzinfo=timezone.utc))
         rows = results["shelves"]
         self.assertEqual(rows[0]["title"], "Top Picks For You")
-        self.assertEqual(rows[1]["title"], "Because You Watched Anchor 1")
+        self.assertEqual(rows[1]["title"], "Because You Loved Anchor 1")
         self.assertEqual([entry["tmdbId"] for entry in rows[1]["items"]], [4, 6])
         self.assertEqual([entry["tmdbId"] for entry in rows[0]["items"]], [4, 6, 7])
         self.assertGreater(results["profile"]["genres"]["Drama"], 1)
