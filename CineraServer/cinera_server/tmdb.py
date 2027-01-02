@@ -64,7 +64,7 @@ class TMDB:
             seerr_path, seerr_params = self._map_seerr(path, params)
             if not seerr_path:
                 return {}
-            sq = urllib.parse.urlencode(seerr_params)
+            sq = urllib.parse.urlencode(seerr_params, quote_via=urllib.parse.quote, safe="")
             url = f"{self.seerr_url}/api/v1/{seerr_path}" + (f"?{sq}" if sq else "")
             req = urllib.request.Request(url, headers={"X-Api-Key": self.seerr_api_key})
         else:
@@ -182,6 +182,11 @@ class TMDB:
             return match
         other_kind = "tv" if kind == "movie" else "movie"
         match = self.resolve(other_kind, title, year)
+        if not match:
+            year_match = re.match(r"^(.*?)\s*\(((?:19|20)\d{2})\)$", title)
+            if year_match:
+                base, parsed_year = year_match.group(1).strip(), int(year_match.group(2))
+                match = self.resolve(kind, base, parsed_year) or self.resolve(other_kind, base, parsed_year)
         while not match and ":" in title:
             title = title.rsplit(":", 1)[0].rstrip()
             match = self.resolve("tv", title, year) or self.resolve("movie", title, year)

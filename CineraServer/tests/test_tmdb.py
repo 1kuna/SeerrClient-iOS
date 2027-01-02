@@ -57,6 +57,35 @@ class TMDBTests(unittest.TestCase):
             self.assertIsNone(self.client.resolve_for_import("movie", "One Piece: East Blue", None,
                                                              source="letterboxd"))
 
+    def test_netflix_resolves_parenthesized_year_suffix(self):
+        def search(path, *, query, **params):
+            if path == "search/tv" and query == "Hunter X Hunter" and params.get("first_air_date_year") == 2011:
+                return {"results": [{"id": 46298, "name": "Hunter x Hunter", "first_air_date": "2011-10-02",
+                                     "media_type": "tv", "vote_count": 1800}]}
+            return {"results": []}
+
+        with patch.object(self.client, "_get", side_effect=search):
+            item = self.client.resolve_for_import("tv", "Hunter X Hunter (2011)", None, source="netflix")
+        self.assertEqual(item["tmdbId"], 46298)
+
+    def test_seerr_search_percent_encodes_spaces_and_reserved_chars(self):
+        with tempfile.TemporaryDirectory() as folder:
+            client = TMDB("", Store(Path(folder) / "cinera.db"),
+                          seerr_url="https://seerr.example", seerr_api_key="test")
+            seen_urls = []
+
+            def fake_open(req, timeout):
+                seen_urls.append(req.full_url)
+                return io.BytesIO(json.dumps({
+                    "results": [{"id": 1402, "name": "The Walking Dead", "mediaType": "tv", "voteCount": 16000}]
+                }).encode())
+
+            with patch("cinera_server.tmdb.urllib.request.urlopen", side_effect=fake_open):
+                item = client.resolve("tv", "The Walking Dead", None)
+            self.assertEqual(item["tmdbId"], 1402)
+            self.assertEqual(seen_urls, ["https://seerr.example/api/v1/search?query=The%20Walking%20Dead&page=1"])
+            self.assertNotIn("+", seen_urls[0])
+
     def test_isolated_timeout_and_rate_limit_do_not_open_breaker(self):
         limit = HTTPError("https://example.test", 429, "", None, None)
         replies = [TimeoutError(), limit, limit, limit, io.BytesIO(b'{"results": []}'),
