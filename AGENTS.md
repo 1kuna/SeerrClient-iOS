@@ -29,10 +29,10 @@ command's exit status. The iOS test example uses an iPhone 17 Pro. If the worker
 has a different simulator model, use its name or run the iOS job in CI.
 
 - Cinera Server tests: `myce run --wait -- python3 -m unittest discover -s CineraServer/tests -v`
-- iOS build (Release): `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClient -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`
-- iOS tests: `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClient -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=latest' -only-testing:SeerrClientTests CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES test`
-- tvOS build (Release): `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClientTV -configuration Release -destination 'generic/platform=tvOS Simulator' CODE_SIGNING_ALLOWED=NO build`
-- macOS build (Release): `myce run --wait --os macos -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClientMac -configuration Release -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build`
+- iOS build (Release): `myce run --wait -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClient -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`
+- iOS tests: `myce run --wait -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClient -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=latest' -only-testing:SeerrClientTests CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES test`
+- tvOS build (Release): `myce run --wait -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClientTV -configuration Release -destination 'generic/platform=tvOS Simulator' CODE_SIGNING_ALLOWED=NO build`
+- macOS build (Release): `myce run --wait -- xcodebuild -project SeerrClient.xcodeproj -scheme SeerrClientMac -configuration Release -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build`
 - tvOS and macOS have no XCTest targets. After building, smoke-test sign-in,
   Library, and playback on a test simulator or Mac.
 - Windows install, test, build, and check startup: `myce run --wait -- bash -c 'cd SeerrClientWindows && npm install --no-audit --no-fund && npm test && npm run build && npm run check:start'`
@@ -84,6 +84,6 @@ Sandbox enabled through `SeerrClientMac/SeerrClientMac.entitlements`.
 - Windows testing: coordinate the `b70` Windows 11 guest with Valence via
   `/home/kuna/.local/share/valence/windows-selftest/vm.lock` on `b70`.
   Leave the Valence `prepared`, `prepared-selfstart`, and `baseline` VMs alone.
-- Get Zach's yes before touching his PC, phone, Apple TV, or live NAS gateway.
+- Get Zach's yes before touching his PC, phone, Apple TV, or live NAS gateway. Verified TestFlight builds can be pushed directly without asking first.
 - Read the main checkout's root `STATE.md` for live releases and holds and
   `RESULTS.md` for prior checks. Both are git-excluded local files.
